@@ -56,6 +56,7 @@ import {
 import { useCardStates } from "../hooks/useCardStates";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRecentSearches } from "../hooks/useRecentSearches";
+import { useSavedSearches } from "../hooks/useSavedSearches";
 import { usePendingRender } from "../local/copy";
 import { convertAhead } from "../local/pandoc";
 import { loginPath } from "../login";
@@ -410,6 +411,8 @@ export default function ReviewPage() {
   const [filterInput, setFilterInput] = useState(() => initialFilter(searchParams).input);
   const [activeFilter, setActiveFilter] = useState<ReviewFilter | undefined>(undefined);
   const [sessionInfo, setSessionInfo] = useState<string | null>(null);
+  // The searches saved on the Notes and Cards pages, to review the cards they find in one click
+  const savedSearches = useSavedSearches();
   const recentFilters = useRecentSearches<RecentFilter>("spares_review_recent_filters", sameFilter);
   const filterInputRef = useRef<HTMLInputElement>(null);
   // Find in queue, for the filter typed. Open when its query is in the URL, e.g. from a bookmark.
@@ -2008,6 +2011,24 @@ export default function ReviewPage() {
             onRemove={recentFilters.remove}
             selectTitle="Start reviewing this filter"
           />
+          {savedSearches.saved.length > 0 && (
+            <div className="saved-filters">
+              <span style={{ color: "var(--text-muted)" }}>Saved:</span>
+              {savedSearches.saved.map((search) => (
+                <button
+                  key={search.name}
+                  onClick={() => {
+                    setFilterMode("query");
+                    setFilterInput(search.query);
+                    startReview("query", search.query);
+                  }}
+                  title={`Review the cards due today that ${search.query} finds`}
+                >
+                  {search.name}
+                </button>
+              ))}
+            </div>
+          )}
           {filterMode === "query" && (
             <p style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>
               Queries using <code>limit</code> are saved to a filtered tag once per day, so running
