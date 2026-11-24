@@ -7,14 +7,11 @@ import {
   useRef,
   useState,
 } from "react";
+
 import { getSearchFields, listTagNames } from "../api/client";
-import SearchHelp from "./SearchHelp";
-import {
-  applyCompletion,
-  searchCompletions,
-  type Completion,
-} from "../searchCompletion";
+import { applyCompletion, searchCompletions, type Completion } from "../searchCompletion";
 import type { SearchField } from "../types/spares";
+import SearchHelp from "./SearchHelp";
 
 /** The styles that decide where the input's text is drawn, copied onto the underline. */
 const TEXT_STYLES = [
@@ -104,10 +101,7 @@ export default function SearchInput({
   }, []);
 
   const completions = useMemo(
-    () =>
-      focused && !dismissed
-        ? searchCompletions(value, caret, fields, tags)
-        : null,
+    () => (focused && !dismissed ? searchCompletions(value, caret, fields, tags) : null),
     [focused, dismissed, value, caret, fields, tags],
   );
 
@@ -128,8 +122,7 @@ export default function SearchInput({
     const underline = underlineRef.current;
     if (!input || !underline) return;
     const style = getComputedStyle(input);
-    for (const property of TEXT_STYLES)
-      underline.style[property] = style[property];
+    for (const property of TEXT_STYLES) underline.style[property] = style[property];
     underline.style.left = `${input.offsetLeft}px`;
     underline.style.top = `${input.offsetTop}px`;
     underline.style.width = `${input.offsetWidth}px`;
@@ -140,8 +133,7 @@ export default function SearchInput({
   function syncCaret() {
     const input = inputRef.current;
     if (input) setCaret(input.selectionStart ?? input.value.length);
-    if (input && underlineRef.current)
-      underlineRef.current.scrollLeft = input.scrollLeft;
+    if (input && underlineRef.current) underlineRef.current.scrollLeft = input.scrollLeft;
   }
 
   function accept(completion: Completion) {
@@ -158,9 +150,7 @@ export default function SearchInput({
     const count = completions?.items.length ?? 0;
     if (count > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       e.preventDefault();
-      setActive((i) =>
-        e.key === "ArrowDown" ? (i + 1) % count : i <= 0 ? count - 1 : i - 1,
-      );
+      setActive((i) => (e.key === "ArrowDown" ? (i + 1) % count : i <= 0 ? count - 1 : i - 1));
     } else if (count > 0 && e.key === "Tab" && !e.shiftKey) {
       e.preventDefault();
       accept(completions!.items[Math.max(active, 0)]);
@@ -224,9 +214,7 @@ export default function SearchInput({
         aria-expanded={open}
         aria-controls={listId}
         aria-autocomplete="list"
-        aria-activedescendant={
-          open && active >= 0 ? `${listId}-${active}` : undefined
-        }
+        aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
         aria-invalid={underlined !== null}
         // The right padding leaves room for the Syntax link
         style={{
@@ -239,13 +227,14 @@ export default function SearchInput({
         }}
       />
       {underlined && (
-        <div ref={underlineRef} aria-hidden="true" style={underlineStyle}>
+        <div
+          ref={underlineRef}
+          aria-hidden="true"
+          style={underlineStyle}
+        >
           {value.slice(0, underlined[0])}
           <span style={markStyle}>
-            {value.slice(
-              underlined[0],
-              Math.max(underlined[1], underlined[0] + 1),
-            ) || " "}
+            {value.slice(underlined[0], Math.max(underlined[1], underlined[0] + 1)) || " "}
           </span>
           {value.slice(Math.max(underlined[1], underlined[0] + 1))}
         </div>
@@ -264,7 +253,11 @@ export default function SearchInput({
       </button>
 
       {open && (
-        <ul id={listId} role="listbox" style={popupStyle}>
+        <ul
+          id={listId}
+          role="listbox"
+          style={popupStyle}
+        >
           {completions.items.map((item, i) => (
             <li
               key={item.label}
@@ -325,7 +318,7 @@ const popupStyle: React.CSSProperties = {
   background: "var(--bg)",
   border: "1px solid var(--border-strong)",
   borderRadius: 4,
-  boxShadow: "0 4px 12px rgb(0 0 0 / 0.15)",
+  boxShadow: "var(--shadow-popover)",
   fontSize: 13,
   maxHeight: 280,
   overflowY: "auto",
