@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+
 import {
   getCredentials,
   getSyncStatus,
@@ -36,8 +37,7 @@ function describeReport(report: SyncReport): string {
     report.conflicts.length > 0
       ? ` ${report.conflicts.length} conflicts (${report.conflicts.map(formatNoteId).join(", ")}): resolve them on the Conflicts page.`
       : "";
-  if (report.mode === "full_download")
-    return `Downloaded the server's collection.${conflicts}`;
+  if (report.mode === "full_download") return `Downloaded the server's collection.${conflicts}`;
   if (report.mode === "full_upload")
     return `Uploaded this device's collection. Other devices download it at their next sync.${conflicts}`;
   return report.mode === null
@@ -112,13 +112,9 @@ function ServerSyncButton({ onStatus }: { onStatus: OnStatus }) {
   }
 
   const title = [
-    status.last_sync_at
-      ? `Last synced ${ago(status.last_sync_at)}`
-      : "Never synced",
+    status.last_sync_at ? `Last synced ${ago(status.last_sync_at)}` : "Never synced",
     status.conflicts > 0 ? `${status.conflicts} unresolved conflicts` : null,
-    status.needs_full_sync
-      ? `Needs a full sync: ${status.needs_full_sync}`
-      : null,
+    status.needs_full_sync ? `Needs a full sync: ${status.needs_full_sync}` : null,
   ]
     .filter(Boolean)
     .join(". ");
@@ -129,13 +125,12 @@ function ServerSyncButton({ onStatus }: { onStatus: OnStatus }) {
         onClick={sync}
         disabled={syncing}
         className="navbar-button"
+        data-sync-button
         title={title}
       >
         {syncing ? "Syncing…" : "Sync"}
         {status.last_sync_at && !syncing && (
-          <span
-            style={{ fontSize: 11, color: "var(--text-muted)", marginLeft: 4 }}
-          >
+          <span style={{ fontSize: 11, color: "var(--text-muted)", marginLeft: 4 }}>
             {ago(status.last_sync_at)}
           </span>
         )}
@@ -165,9 +160,7 @@ function LocalSyncButton({ onStatus }: { onStatus: OnStatus }) {
     local.dirty > 0 ? `${local.dirty} changes to send` : null,
     local.conflicts > 0 ? `${local.conflicts} unresolved conflicts` : null,
     // The copy's sync errors already start with "Sync failed"
-    local.error
-      ? `Last sync failed: ${local.error.replace(/^Sync failed: /, "")}`
-      : null,
+    local.error ? `Last sync failed: ${local.error.replace(/^Sync failed: /, "")}` : null,
   ]
     .filter(Boolean)
     .join(". ");
@@ -178,13 +171,12 @@ function LocalSyncButton({ onStatus }: { onStatus: OnStatus }) {
         onClick={() => sync("normal")}
         disabled={local.syncing}
         className="navbar-button"
+        data-sync-button
         title={title}
       >
         {local.syncing ? "Syncing…" : "Sync"}
         {local.lastSyncAt && !local.syncing && (
-          <span
-            style={{ fontSize: 11, color: "var(--text-muted)", marginLeft: 4 }}
-          >
+          <span style={{ fontSize: 11, color: "var(--text-muted)", marginLeft: 4 }}>
             {ago(local.lastSyncAt)}
           </span>
         )}
@@ -212,9 +204,7 @@ function LocalSyncButton({ onStatus }: { onStatus: OnStatus }) {
                 }}
               >
                 Download the server's collection
-                {local.dirty > 0
-                  ? ` (discards ${local.dirty} changes made here)`
-                  : ""}
+                {local.dirty > 0 ? ` (discards ${local.dirty} changes made here)` : ""}
               </button>
               <button
                 onClick={() => {
@@ -222,8 +212,7 @@ function LocalSyncButton({ onStatus }: { onStatus: OnStatus }) {
                   sync("full_upload");
                 }}
               >
-                Upload this device's collection (other devices will need to
-                download it)
+                Upload this device's collection (other devices will need to download it)
               </button>
             </div>
           )}
