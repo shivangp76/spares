@@ -1,19 +1,20 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+
 import { describeReverted, redoEvent, undoEvent } from "../api/client";
+import { dataChanged } from "../dataVersion";
 import { PAGE_HELP } from "../help/pages";
 import type { Keybinding } from "../help/shortcuts";
 import { dialogOpen, keyName, takesKeys } from "../keys";
 import { NAV_LINKS, isOnPage, type NavPlace } from "../navLinks";
-import NavMenu from "./NavMenu";
+import { errorMessage } from "../utils";
 import { RedoIcon, UndoIcon } from "./Icons";
+import NavMenu from "./NavMenu";
 import OfflineIndicator from "./OfflineIndicator";
 import PageHelp from "./PageHelp";
 import SavedCopiesNotice from "./SavedCopiesNotice";
 import SyncButton from "./SyncButton";
 import UpdateIndicator from "./UpdateIndicator";
-import { errorMessage } from "../utils";
-import { dataChanged } from "../dataVersion";
 
 /** The help of a page that opens it itself, with `?`, and has shortcuts of its own. */
 interface Help {
@@ -29,16 +30,15 @@ const PageHelpContext = createContext<
 
 // How long after `g` its second key can be pressed
 const GO_TO_MS = 1500;
+// How long the status of an undo, redo or sync stays, and then takes to fade (see `.status-fading`)
+const STATUS_MS = 8000;
+const STATUS_FADE_MS = 300;
 
 /**
  * A page's help, with its shortcuts, which the navbar's Help button opens. Pages without
  * shortcuts of their own leave it out, and the navbar's `?` opens their help.
  */
-export function NavbarHelp({
-  help: { open, onOpenChange, bindings },
-}: {
-  help: Help;
-}) {
+export function NavbarHelp({ help: { open, onOpenChange, bindings } }: { help: Help }) {
   const { pathname } = useLocation();
   const setOpener = useContext(PageHelpContext);
   useEffect(() => {
@@ -105,17 +105,37 @@ export default function Navbar({
       }
     }
     window.addEventListener("keydown", handleKey, { capture: true });
-    return () =>
-      window.removeEventListener("keydown", handleKey, { capture: true });
+    return () => window.removeEventListener("keydown", handleKey, { capture: true });
   }, [navigate, pathname]);
 
   // What the last undo, redo or sync did
   const [status, setStatus] = useState<string | null>(null);
+  // Counts the statuses shown, so the same message again waits its own time before fading
+  const [statusSeq, setStatusSeq] = useState(0);
+  // Kept while the pointer or focus is on it, to read or reach its Redo
+  const [statusHeld, setStatusHeld] = useState(false);
+  const [statusFading, setStatusFading] = useState(false);
   /** Shows `message`, and if the action `changed` what pages show, has them fetch it again. */
   const showStatus = (message: string, changed = false) => {
     setStatus(message);
+    setStatusSeq((n) => n + 1);
+    setStatusFading(false);
     if (changed) dataChanged();
   };
+  // The status fades out after `STATUS_MS`, unless held, as Redo stays in the Undo menu
+  useEffect(() => {
+    if (status === null || statusHeld) return;
+    const fade = setTimeout(() => setStatusFading(true), STATUS_MS);
+    const hide = setTimeout(() => {
+      setStatus(null);
+      setStatusFading(false);
+    }, STATUS_MS + STATUS_FADE_MS);
+    return () => {
+      clearTimeout(fade);
+      clearTimeout(hide);
+      setStatusFading(false);
+    };
+  }, [status, statusSeq, statusHeld]);
   // The undo event made by this navbar's Undo, so Redo only reverses an undo the user knows about
   const [lastUndoId, setLastUndoId] = useState<number | null>(null);
   const currentLinkRef = useRef<HTMLSpanElement>(null);
@@ -135,12 +155,7 @@ export default function Navbar({
   async function undoLatest() {
     try {
       const res = await undoEvent(null);
-      showStatus(
-        res
-          ? describeReverted("Undone", res.undone_events)
-          : "No event to undo.",
-        !!res,
-      );
+      showStatus(res ? describeReverted("Undone", res.undone_events) : "No event to undo.", !!res);
       setLastUndoId(res?.undo_event_ids[0] ?? null);
     } catch (e) {
       showStatus(errorMessage(e));
@@ -153,23 +168,15 @@ export default function Navbar({
     try {
       const res = await redoEvent(lastUndoId);
       setLastUndoId(null);
-      showStatus(
-        res
-          ? describeReverted("Redone", res.redone_events)
-          : "No undo to redo.",
-        !!res,
-      );
+      showStatus(res ? describeReverted("Redone", res.redone_events) : "No undo to redo.", !!res);
     } catch (e) {
       showStatus(errorMessage(e));
     }
   }
 
-  const linksIn = (place: NavPlace) =>
-    NAV_LINKS.filter((l) => l.place === place);
+  const linksIn = (place: NavPlace) => NAV_LINKS.filter((l) => l.place === place);
   const currentMore = linksIn("more").find((l) => isOnPage(pathname, l.to));
-  const onAccountPage = linksIn("account").some((l) =>
-    isOnPage(pathname, l.to),
-  );
+  const onAccountPage = linksIn("account").some((l) => isOnPage(pathname, l.to));
 
   return (
     <PageHelpContext.Provider value={setPageHelpOpener}>
@@ -187,7 +194,11 @@ export default function Navbar({
                   {label}
                 </span>
               ) : (
-                <Link key={to} to={to} className="navbar-link">
+                <Link
+                  key={to}
+                  to={to}
+                  className="navbar-link"
+                >
                   {label}
                 </Link>
               ),
@@ -201,7 +212,11 @@ export default function Navbar({
                 title="Tags, parsers, keywords, image occlusion and the manual"
               >
                 {linksIn("more").map((link) => (
-                  <MenuLink key={link.to} link={link} pathname={pathname} />
+                  <MenuLink
+                    key={link.to}
+                    link={link}
+                    pathname={pathname}
+                  />
                 ))}
               </NavMenu>
             </span>
@@ -221,9 +236,7 @@ export default function Navbar({
                 Undo
               </button>
               <NavMenu
-                label={
-                  <span className="visually-hidden">Redo and history</span>
-                }
+                label={<span className="visually-hidden">Redo and history</span>}
                 title="Redo, and the history of every change"
                 className="navbar-button navbar-split-end"
                 align="right"
@@ -238,16 +251,18 @@ export default function Navbar({
                   Redo last undo
                 </button>
                 {linksIn("undo").map((link) => (
-                  <MenuLink key={link.to} link={link} pathname={pathname} />
+                  <MenuLink
+                    key={link.to}
+                    link={link}
+                    pathname={pathname}
+                  />
                 ))}
               </NavMenu>
             </span>
             {pageHelp && (
               <button
                 onClick={() =>
-                  pageHelpOpener
-                    ? pageHelpOpener.setOpen(true)
-                    : setHelpOpenOn(pathname)
+                  pageHelpOpener ? pageHelpOpener.setOpen(true) : setHelpOpenOn(pathname)
                 }
                 className="navbar-button"
                 title="What this page is for, its keyboard shortcuts, and the manual"
@@ -262,7 +277,11 @@ export default function Navbar({
               align="right"
             >
               {linksIn("account").map((link) => (
-                <MenuLink key={link.to} link={link} pathname={pathname} />
+                <MenuLink
+                  key={link.to}
+                  link={link}
+                  pathname={pathname}
+                />
               ))}
               <button
                 className="nav-menu-item"
@@ -274,18 +293,34 @@ export default function Navbar({
             </NavMenu>
           </div>
           {helpOpenOn === pathname && !pageHelpOpener && pageHelp && (
-            <PageHelp help={pageHelp} onClose={() => setHelpOpenOn(null)} />
+            <PageHelp
+              help={pageHelp}
+              onClose={() => setHelpOpenOn(null)}
+            />
           )}
           {status && (
-            <div className="navbar-status status-line">
+            <div
+              className={`navbar-status status-line${statusFading ? " status-fading" : ""}`}
+              role="status"
+              onMouseEnter={() => setStatusHeld(true)}
+              onMouseLeave={() => setStatusHeld(false)}
+              onFocus={() => setStatusHeld(true)}
+              onBlur={() => setStatusHeld(false)}
+            >
               <span>{status}</span>
               {lastUndoId !== null && (
-                <button onClick={redoLast} className="button-small">
+                <button
+                  onClick={redoLast}
+                  className="button-small"
+                >
                   <RedoIcon />
                   Redo
                 </button>
               )}
-              <button onClick={() => setStatus(null)} className="button-small">
+              <button
+                onClick={() => setStatus(null)}
+                className="button-small"
+              >
                 Dismiss
               </button>
             </div>
