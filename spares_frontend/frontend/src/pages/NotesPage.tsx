@@ -45,6 +45,7 @@ import { useTableSort } from "../hooks/useTableSort";
 import { useTableWidths } from "../hooks/useTableWidths";
 import { loginPath } from "../login";
 import { newNoteDraft } from "../noteDrafts";
+import { askNotesBefore } from "../notesBefore";
 import {
   setNoteColumns,
   setNotesPageSize,
@@ -1112,6 +1113,16 @@ export default function NotesPage() {
                   title="A new note with this one's parser, tags and keywords"
                 >
                   New note like this
+                </button>
+                <button
+                  onClick={async () => {
+                    const q = await askNotesBefore(selectedNote.id);
+                    if (q) handleSearch(q);
+                  }}
+                  className="touch-target-small"
+                  title="Search for the notes created in the days up to this one, such as those it builds on"
+                >
+                  Notes before this…
                 </button>
                 <button
                   onClick={deleteSelected}
