@@ -21,16 +21,19 @@
 // syncs or downloads in the background, while the copy and its files stay. It starts again once
 // logged in to its server.
 import { useSyncExternalStore } from "react";
+
 import {
   clearCaches,
   fileUrl,
   getCredentials,
+  hostUrl,
   listRenderPackages,
   onCredentialsChange,
   renderAssetUrl,
   type SyncReport,
 } from "../api/client";
 import { reportServerReachable } from "../api/reachability";
+import { COPY_PANDOC_CACHE, PANDOC_WASM_URL } from "./pandoc";
 import {
   call,
   canKeepCopy,
@@ -52,7 +55,6 @@ import {
   tellOtherTabs,
   usesLocalCopy,
 } from "./transport";
-import { COPY_PANDOC_CACHE, PANDOC_WASM_URL } from "./pandoc";
 import type { CollectionProgress } from "./worker";
 
 /** Syncs once nothing changed for this long */
@@ -207,33 +209,21 @@ export function usePendingRender(noteId: number | undefined): boolean {
 export const OCCLUSIONS_FROM_NOTES =
   "On a device that keeps a copy of the collection, insert image occlusions from a note's editor: the device sends them to the server with the note, at the next sync.";
 
-function currentServer(): { serverUrl: string; csrfToken: string } | null {
+/** The session's CSRF token, or `null` when logged out. */
+function sessionToken(): string | null {
   try {
-    return getCredentials();
+    return getCredentials().csrfToken;
   } catch {
     return null;
   }
 }
 
-/** The copy's server, with the session's CSRF token when logged in to it. Everything the copy sends goes there. */
-function copyServer(): { serverUrl: string; csrfToken: string | null } | null {
-  const copy = getLocalCopy();
-  if (!copy) return null;
-  const server = currentServer();
-  return {
-    serverUrl: copy.serverUrl,
-    csrfToken: server?.serverUrl === copy.serverUrl ? server.csrfToken : null,
-  };
-}
-
-/** `copyServer()`, throwing unless logged in to it. */
+/** The host the copy syncs with, and the session's CSRF token, throwing unless logged in. */
 function copyCredentials(): { serverUrl: string; csrfToken: string } {
-  const server = copyServer();
-  if (!server) throw new Error("This device doesn't keep a copy.");
-  const { serverUrl, csrfToken } = server;
-  if (csrfToken === null)
-    throw new Error(`Log in to ${serverUrl} to sync this device's copy.`);
-  return { serverUrl, csrfToken };
+  if (!getLocalCopy()) throw new Error("This device doesn't keep a copy.");
+  const csrfToken = sessionToken();
+  if (csrfToken === null) throw new Error("Log in to sync this device's copy.");
+  return { serverUrl: hostUrl(), csrfToken };
 }
 
 async function refreshStatus(): Promise<void> {
@@ -279,7 +269,7 @@ export async function syncLocalCopy(
 export async function runOnServer<T>(
   action: () => Promise<T>,
 ): Promise<{ result: T; local: boolean; syncError: string | null }> {
-  const local = usesLocalCopy(getCredentials().serverUrl);
+  const local = usesLocalCopy();
   if (local) await syncLocalCopy();
   const result = await action();
   let syncError: string | null = null;
@@ -296,9 +286,7 @@ export async function runOnServer<T>(
 handleInCopyTab("sync", syncHere);
 
 /** `syncLocalCopy` in the tab with the copy */
-function syncHere(
-  mode: "normal" | "full_download" | "full_upload",
-): Promise<SyncReport> {
+function syncHere(mode: "normal" | "full_download" | "full_upload"): Promise<SyncReport> {
   syncing ??= (async () => {
     // Inside the `try`, so a failure is never left in `syncing` for later syncs to return
     try {
@@ -343,18 +331,9 @@ async function syncWhileBusy(
   const started = Date.now();
   for (;;) {
     try {
-      return await call<SyncReport>(
-        "sync",
-        server.serverUrl,
-        server.csrfToken,
-        mode,
-      );
+      return await call<SyncReport>("sync", server.serverUrl, server.csrfToken, mode);
     } catch (e) {
-      if (
-        !(e instanceof LocalError && e.busy) ||
-        Date.now() - started > BUSY_RETRY_MS
-      )
-        throw e;
+      if (!(e instanceof LocalError && e.busy) || Date.now() - started > BUSY_RETRY_MS) throw e;
     }
     await new Promise((resolve) => setTimeout(resolve, BUSY_WAIT_MS));
   }
@@ -362,12 +341,7 @@ async function syncWhileBusy(
 
 function syncInBackground(): void {
   // Logged out, there is nothing to sync with, and no error worth showing
-  if (
-    !status.active ||
-    status.fullSyncRequired ||
-    status.notEnrolled ||
-    !copyServer()?.csrfToken
-  )
+  if (!status.active || status.fullSyncRequired || status.notEnrolled || sessionToken() === null)
     return;
   syncLocalCopy().catch(() => {
     // Kept in `status.error`, for the Sync button
@@ -377,9 +351,9 @@ function syncInBackground(): void {
 /** Whether there is something to sync: changes here, or the server's since long ago. */
 function worthSyncing(now: number): boolean {
   return (
-    status.dirty > 0 ||
-    status.lastSyncAt === null ||
-    now - status.lastSyncAt * 1000 >= PULL_EVERY_MS
+    status.dirty > 0
+    || status.lastSyncAt === null
+    || now - status.lastSyncAt * 1000 >= PULL_EVERY_MS
   );
 }
 
@@ -399,25 +373,19 @@ function syncWhenDue(): void {
     }, 300);
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden" && worthSyncing(Date.now()))
-      syncInBackground();
+    if (document.visibilityState === "hidden" && worthSyncing(Date.now())) syncInBackground();
   });
   window.addEventListener("online", syncInBackground);
   setInterval(() => {
     const now = Date.now();
-    if (
-      document.visibilityState === "visible" &&
-      now - lastWriteAt >= IDLE_MS &&
-      worthSyncing(now)
-    )
+    if (document.visibilityState === "visible" && now - lastWriteAt >= IDLE_MS && worthSyncing(now))
       syncInBackground();
   }, CHECK_EVERY_MS);
 }
 
-/** Opens the copy if this device keeps one for the server logged in to, syncs it, and keeps syncing it in the background. */
+/** Opens the copy if this device keeps one and is logged in, syncs it, and keeps syncing it in the background. */
 export async function startLocalCopy(): Promise<void> {
-  const server = currentServer();
-  if (status.active || !server || !usesLocalCopy(server.serverUrl)) return;
+  if (status.active || sessionToken() === null || !usesLocalCopy()) return;
   setStatus({ active: true });
   // In case the service worker was installed before the copy was set up
   navigator.serviceWorker?.controller?.postMessage("cacheLocalCopy");
@@ -486,18 +454,11 @@ export async function enableLocalCopy(
   onStep: (step: SetupStep) => void,
 ): Promise<void> {
   if (!(await canKeepCopy()))
-    throw new Error(
-      "This browser has no storage for a copy, as in a private window.",
-    );
-  const server = currentServer();
-  if (!server) throw new Error("Log in first.");
-  const { serverUrl, csrfToken } = server;
+    throw new Error("This browser has no storage for a copy, as in a private window.");
+  const csrfToken = sessionToken();
+  if (csrfToken === null) throw new Error("Log in first.");
+  const serverUrl = hostUrl();
   const existing = getLocalCopy();
-  if (existing && existing.serverUrl !== serverUrl) {
-    throw new Error(
-      `This device keeps a copy for ${existing.serverUrl}. Log in to it to turn the copy off first.`,
-    );
-  }
   onStep("Registering this device");
   let state = (await openCopy()) as CopyState;
   if (state.replica !== null && existing === null) {
@@ -509,16 +470,15 @@ export async function enableLocalCopy(
     state = (await openCopy()) as CopyState;
   }
   // Already enrolled when an earlier attempt stopped after it
-  const replica =
-    state.replica ?? (await call<number>("enroll", serverUrl, csrfToken, name));
-  setLocalCopy({ serverUrl, replica, ready: false });
+  const replica = state.replica ?? (await call<number>("enroll", serverUrl, csrfToken, name));
+  setLocalCopy({ replica, ready: false });
   onStep("Downloading the collection");
   try {
     await call<SyncReport>("sync", serverUrl, csrfToken, "full_download");
   } finally {
     setStatus({ collection: null });
   }
-  setLocalCopy({ serverUrl, replica, ready: true });
+  setLocalCopy({ replica, ready: true });
   clearCaches();
   await globalThis.caches
     ?.open(SERVICE_WORKER_MARKER)
@@ -560,9 +520,7 @@ async function dropCopy(): Promise<void> {
  * the user can choose to discard what it would have sent. Returns what to tell the user when the
  * server couldn't be told, e.g. offline.
  */
-export async function disableLocalCopy(
-  discardChanges: boolean,
-): Promise<string | null> {
+export async function disableLocalCopy(discardChanges: boolean): Promise<string | null> {
   return inCopyTab<string | null>("disable", discardChanges);
 }
 
@@ -616,9 +574,7 @@ interface FileListing {
 
 function readListing(): FileListing {
   try {
-    const listing = JSON.parse(
-      localStorage.getItem(LISTING_KEY) ?? "null",
-    ) as FileListing | null;
+    const listing = JSON.parse(localStorage.getItem(LISTING_KEY) ?? "null") as FileListing | null;
     if (listing?.buckets && listing.files) return listing;
   } catch {
     // Listed again
@@ -637,8 +593,7 @@ async function listFiles(
     headers: { ...headers, "Content-Type": "application/json" },
     body: JSON.stringify({ buckets: listing.buckets }),
   });
-  if (!res.ok)
-    throw new Error(`Listing the server's files failed: ${res.status}`);
+  if (!res.ok) throw new Error(`Listing the server's files failed: ${res.status}`);
   const { buckets, files } = (await res.json()) as {
     buckets: Record<string, string>;
     files: RenderedFile[];
@@ -647,8 +602,7 @@ async function listFiles(
   const changed: Record<string, string> = {};
   for (const [bucket, digest] of Object.entries(buckets))
     if (listing.buckets[bucket] !== digest) changed[bucket] = digest;
-  for (const bucket of Object.keys(listing.buckets))
-    if (!(bucket in buckets)) changed[bucket] = "";
+  for (const bucket of Object.keys(listing.buckets)) if (!(bucket in buckets)) changed[bucket] = "";
   for (const [path, file] of Object.entries(listing.files)) {
     if (file.bucket in changed) delete listing.files[path];
   }
@@ -720,7 +674,7 @@ async function downloadFiles(): Promise<void> {
   const current = new Set(files.map((file) => file.path));
   for (const path of Object.keys(knownFiles)) {
     if (current.has(path)) continue;
-    await filesCache.delete(fileUrl(path, serverUrl));
+    await filesCache.delete(fileUrl(path));
     delete knownFiles[path];
   }
   // Also those the device no longer needs, such as images of cards' image occlusions, which it makes itself
@@ -729,7 +683,7 @@ async function downloadFiles(): Promise<void> {
   const changedAssets = new Set<string>();
   for (const path of Object.keys(knownAssets)) {
     if (currentAssets.has(path)) continue;
-    await assetsCache.delete(renderAssetUrl(path, serverUrl));
+    await assetsCache.delete(renderAssetUrl(path));
     delete knownAssets[path];
     changedAssets.add(path);
   }
@@ -738,9 +692,7 @@ async function downloadFiles(): Promise<void> {
     localStorage.setItem(ASSETS_KEY, JSON.stringify(knownAssets));
     // A bucket counts as seen once each of its files is here, so one that failed is listed again
     const missing = new Set(
-      files
-        .filter((file) => knownFiles[file.path] !== file.mtime)
-        .map((file) => file.bucket),
+      files.filter((file) => knownFiles[file.path] !== file.mtime).map((file) => file.bucket),
     );
     for (const [bucket, digest] of Object.entries(changed)) {
       if (!digest) delete listing.buckets[bucket];
@@ -753,8 +705,7 @@ async function downloadFiles(): Promise<void> {
   let next = 0;
   let done = 0;
   let bytes = 0;
-  const showProgress = () =>
-    setStatus({ downloading: { done, total: tasks.length, bytes } });
+  const showProgress = () => setStatus({ downloading: { done, total: tasks.length, bytes } });
   // `response` with its body counted in `bytes` as `cache.put` reads it
   const counted = (response: Response): Response => {
     if (!response.body) return response;
@@ -798,7 +749,7 @@ async function downloadFiles(): Promise<void> {
     ...files
       .filter((file) => knownFiles[file.path] !== file.mtime)
       .map((file) => async () => {
-        const url = fileUrl(file.path, serverUrl);
+        const url = fileUrl(file.path);
         const response = await fetch(url, { headers, cache: "no-cache" });
         // A file that went away meanwhile is left for the next time
         if (!response.ok) return;
@@ -808,7 +759,7 @@ async function downloadFiles(): Promise<void> {
     ...assets
       .filter((asset) => knownAssets[asset.path] !== asset.hash)
       .map((asset) => async () => {
-        const url = renderAssetUrl(asset.path, serverUrl);
+        const url = renderAssetUrl(asset.path);
         const response = await fetch(url, { headers, cache: "no-cache" });
         if (!response.ok && response.status !== 404) return;
         // A 404 is fetched again at the next refresh: the server may only be missing the file for
@@ -835,12 +786,7 @@ async function downloadFiles(): Promise<void> {
     }
   };
   try {
-    await Promise.all(
-      Array.from(
-        { length: Math.min(DOWNLOAD_CONCURRENCY, tasks.length) },
-        worker,
-      ),
-    );
+    await Promise.all(Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, tasks.length) }, worker));
   } finally {
     save();
     if (changedAssets.size > 0) {
@@ -855,9 +801,7 @@ async function downloadFiles(): Promise<void> {
   if (session === started) {
     const webRenders = files.filter(
       (file) =>
-        file.path.endsWith(".html") &&
-        file.size > 0 &&
-        knownFiles[file.path] === file.mtime,
+        file.path.endsWith(".html") && file.size > 0 && knownFiles[file.path] === file.mtime,
     );
     await call(
       "web_renders",

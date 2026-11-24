@@ -13,11 +13,7 @@
 //
 // Some of what copy.ts does, such as syncing and downloading files, only the tab with the copy
 // does: other tabs ask it to (`inCopyTab`), and it tells them its status (`tellOtherTabs`).
-import type {
-  CollectionProgress,
-  WorkerMessage,
-  WorkerRequest,
-} from "./worker";
+import type { CollectionProgress, WorkerMessage, WorkerRequest } from "./worker";
 
 const COPY_KEY = "spares_local_copy";
 const LOCK_NAME = "spares-db";
@@ -26,10 +22,8 @@ const LOCK_NAME = "spares-db";
 export const COPY_FILES_CACHE = "spares-copy-files";
 export const COPY_RENDER_ASSETS_CACHE = "spares-copy-render-assets";
 
-/** The copy this device keeps, as set up in Settings. */
+/** The copy this device keeps, as set up in Settings. It syncs with the host that serves the page. */
 export interface LocalCopy {
-  /** The server it syncs with. Logged in to another, the device is a thin client again. */
-  serverUrl: string;
   replica: number;
   /** Whether its first full download has finished. Until then, requests go to the server. */
   ready: boolean;
@@ -49,20 +43,16 @@ export function setLocalCopy(copy: LocalCopy | null): void {
   else localStorage.removeItem(COPY_KEY);
 }
 
-/** Whether requests to `serverUrl` are answered by this device's copy. */
-export function usesLocalCopy(serverUrl: string): boolean {
-  const copy = getLocalCopy();
-  return copy !== null && copy.ready && copy.serverUrl === serverUrl;
+/** Whether requests to the host are answered by this device's copy. */
+export function usesLocalCopy(): boolean {
+  return getLocalCopy()?.ready === true;
 }
 
 let storageProbe: Promise<boolean> | null = null;
 
 /** Whether this browser can keep a copy: it needs workers, and storage only the origin can see (OPFS), which private windows may not have, or have and refuse, as WebKit's do. */
 export function canKeepCopy(): Promise<boolean> {
-  if (
-    typeof Worker === "undefined" ||
-    typeof navigator.storage?.getDirectory !== "function"
-  )
+  if (typeof Worker === "undefined" || typeof navigator.storage?.getDirectory !== "function")
     return Promise.resolve(false);
   storageProbe ??= navigator.storage.getDirectory().then(
     () => true,
@@ -145,8 +135,7 @@ function takeLock(): Promise<boolean> {
           return new Promise<void>(() => {});
         })
         .catch((e) => {
-          if (!(e instanceof DOMException && e.name === "AbortError"))
-            console.error(e);
+          if (!(e instanceof DOMException && e.name === "AbortError")) console.error(e);
         });
     }
     return held;
@@ -212,26 +201,18 @@ function openChannel(): void {
   if (channel || typeof BroadcastChannel === "undefined") return;
   channel = new BroadcastChannel(CHANNEL_NAME);
   channel.onmessage = ({ data }: MessageEvent<ChannelMessage>) => {
-    if (
-      owner === "this-tab" &&
-      (data.kind === "call" || data.kind === "command")
-    ) {
+    if (owner === "this-tab" && (data.kind === "call" || data.kind === "command")) {
       answer(data).catch(console.error);
-    } else if (
-      owner === "elsewhere" &&
-      (data.kind === "ack" || data.kind === "reply")
-    ) {
+    } else if (owner === "elsewhere" && (data.kind === "ack" || data.kind === "reply")) {
       const request = requests.get(data.id);
       if (!request) return;
       clearTimeout(request.timer);
       if (data.kind === "ack") return;
       requests.delete(data.id);
-      if ("error" in data)
-        request.reject(new LocalError(data.error.message, data.error.flags));
+      if ("error" in data) request.reject(new LocalError(data.error.message, data.error.flags));
       else request.resolve(data.result);
     } else if (owner === "elsewhere" && data.kind === "event") {
-      for (const listener of eventListeners.get(data.name) ?? [])
-        listener(data.data);
+      for (const listener of eventListeners.get(data.name) ?? []) listener(data.data);
     }
   };
 }
@@ -241,9 +222,7 @@ function closeChannel(): void {
   channel = null;
   for (const request of requests.values()) {
     clearTimeout(request.timer);
-    request.reject(
-      new LocalError("This page was left, so it has closed the copy."),
-    );
+    request.reject(new LocalError("This page was left, so it has closed the copy."));
   }
   requests.clear();
 }
@@ -270,10 +249,7 @@ async function answer(
     } else {
       await openCopy();
       // The copy's status, since it is already open
-      result = await post(
-        message.op === "open" ? "status" : message.op,
-        message.args,
-      );
+      result = await post(message.op === "open" ? "status" : message.op, message.args);
       const [method] = message.args;
       if (message.op === "handle" && method !== "GET") changed();
     }
@@ -339,13 +315,9 @@ export function handleInCopyTab<A extends unknown[], T>(
 }
 
 /** Runs the command `name` (see `handleInCopyTab`) in the tab with the copy: this one, or another. */
-export async function inCopyTab<T>(
-  name: string,
-  ...args: unknown[]
-): Promise<T> {
+export async function inCopyTab<T>(name: string, ...args: unknown[]): Promise<T> {
   await openCopy();
-  if (owner === "elsewhere")
-    return askCopyTab<T>({ kind: "command", name, args });
+  if (owner === "elsewhere") return askCopyTab<T>({ kind: "command", name, args });
   const command = commands.get(name);
   if (!command) throw new Error(`No command ${name}`);
   return (await command(...(args as never[]))) as T;
@@ -362,10 +334,7 @@ export function tellOtherTabs(name: string, data: unknown): void {
 }
 
 /** Calls `listener` with what the tab with the copy tells the other tabs (see `tellOtherTabs`), while this isn't it. */
-export function onCopyTab(
-  name: string,
-  listener: (data: unknown) => void,
-): () => void {
+export function onCopyTab(name: string, listener: (data: unknown) => void): () => void {
   let listeners = eventListeners.get(name);
   if (!listeners) eventListeners.set(name, (listeners = new Set()));
   listeners.add(listener);
@@ -380,9 +349,7 @@ const waiting = new Map<
   number,
   { resolve: (result: unknown) => void; reject: (error: Error) => void }
 >();
-const progressListeners = new Set<
-  (progress: CollectionProgress | null) => void
->();
+const progressListeners = new Set<(progress: CollectionProgress | null) => void>();
 
 /** Calls `listener` with a full download's progress while it runs, and `null` once it has the whole collection. */
 export function onCollectionProgress(
@@ -405,8 +372,7 @@ function startWorker(): Worker {
     if (!call) return;
     waiting.delete(data.id);
     if ("error" in data) {
-      const { message, full_sync_required, not_enrolled, unreachable, busy } =
-        data.error;
+      const { message, full_sync_required, not_enrolled, unreachable, busy } = data.error;
       call.reject(
         new LocalError(message, {
           fullSyncRequired: full_sync_required,
@@ -469,9 +435,7 @@ function storageStillHeld(e: unknown): boolean {
 /** Opens the copy in this tab, creating an empty one the first time, and returns its status (see `call('status')`). */
 export function openCopy(): Promise<unknown> {
   if (released)
-    return Promise.reject(
-      new LocalError("This page was left, so it has closed the copy."),
-    );
+    return Promise.reject(new LocalError("This page was left, so it has closed the copy."));
   opened ??= (async () => {
     // Through the tab that has it
     if (!(await takeLock())) return post("open", []);
@@ -480,8 +444,7 @@ export function openCopy(): Promise<unknown> {
       try {
         return await post("open", []);
       } catch (e) {
-        if (!storageStillHeld(e) || Date.now() - started > OPEN_RETRY_MS)
-          throw e;
+        if (!storageStillHeld(e) || Date.now() - started > OPEN_RETRY_MS) throw e;
       }
       // In a new worker, since the failed one may keep what it set up
       worker?.terminate();
@@ -558,48 +521,33 @@ onCopyTab("write", () => {
 const NULL_BODY_STATUSES = [101, 204, 205, 304];
 
 /** `fetch` of an API path (`/api/...`), answered by this device's copy. Requests it can't answer get `503 {needs_server: true}`. */
-export async function localFetch(
-  path: string,
-  init: RequestInit = {},
-): Promise<Response> {
+export async function localFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const method = init.method ?? "GET";
   const headers = new Headers(init.headers);
   const encoded = init.body == null ? null : new Response(init.body);
   // A `FormData` body's multipart type, with its boundary, as `fetch` would send it
   const bodyType = encoded?.headers.get("Content-Type");
-  if (bodyType && !headers.has("Content-Type"))
-    headers.set("Content-Type", bodyType);
-  const body = encoded
-    ? new Uint8Array(await encoded.arrayBuffer())
-    : undefined;
+  if (bodyType && !headers.has("Content-Type")) headers.set("Content-Type", bodyType);
+  const body = encoded ? new Uint8Array(await encoded.arrayBuffer()) : undefined;
   await openCopy();
   const res = await post<{
     status: number;
     headers: [string, string][];
     body: Uint8Array;
-  }>(
-    "handle",
-    [method, path, [...headers.entries()], body],
-    body ? [body.buffer] : [],
-  );
+  }>("handle", [method, path, [...headers.entries()], body], body ? [body.buffer] : []);
   if (method !== "GET") {
     // The tab with the copy tells the others
-    if (owner === "elsewhere")
-      for (const listener of writeListeners) listener();
+    if (owner === "elsewhere") for (const listener of writeListeners) listener();
     else changed();
   }
   return new Response(
-    NULL_BODY_STATUSES.includes(res.status)
-      ? null
-      : (res.body as Uint8Array<ArrayBuffer>),
+    NULL_BODY_STATUSES.includes(res.status) ? null : (res.body as Uint8Array<ArrayBuffer>),
     { status: res.status, headers: res.headers },
   );
 }
 
 /** An image, clip or image occlusion file this device has, by the path notes name it by (see `spares_wasm::media_file`). */
-export async function deviceMediaFile(
-  path: string,
-): Promise<Uint8Array | null> {
+export async function deviceMediaFile(path: string): Promise<Uint8Array | null> {
   return (await call<Uint8Array | undefined>("media_file", path)) ?? null;
 }
 
@@ -607,10 +555,7 @@ export async function deviceMediaFile(
 export async function needsServer(res: Response): Promise<boolean> {
   if (res.status !== 503) return false;
   try {
-    return (
-      ((await res.clone().json()) as { needs_server?: unknown })
-        .needs_server === true
-    );
+    return ((await res.clone().json()) as { needs_server?: unknown }).needs_server === true;
   } catch {
     return false;
   }
