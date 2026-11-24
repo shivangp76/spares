@@ -25,23 +25,13 @@
 //
 //   bun e2e/local_copy.ts [chromium|webkit|firefox ...]
 import { spawn, spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
-import {
-  chromium,
-  firefox,
-  webkit,
-  type BrowserContext,
-  type Page,
-} from "playwright-core";
+
+import { chromium, firefox, webkit, type BrowserContext, type Page } from "playwright-core";
+
 import { formatNoteId } from "../src/utils";
 
 const ROOT = join(import.meta.dir, "../../..");
@@ -59,15 +49,12 @@ const engines = (
 for (const engine of engines)
   if (!(engine in ENGINES)) throw new Error(`Unknown browser ${engine}`);
 if (!existsSync(join(DIST, "sw.js")))
-  throw new Error(
-    `Build the frontend first (bun run build): there is no ${DIST}`,
-  );
+  throw new Error(`Build the frontend first (bun run build): there is no ${DIST}`);
 
 // The host: built, and run on a root of its own, with one account, whose collection is the root
 // of its sync chain (replica 1)
 
-const SERVER_BIN =
-  process.env.SPARES_SERVER_BIN ?? join(ROOT, "target/debug/spares_server");
+const SERVER_BIN = process.env.SPARES_SERVER_BIN ?? join(ROOT, "target/debug/spares_server");
 if (!process.env.SPARES_SERVER_BIN) {
   const build = spawnSync("cargo", ["build", "-q", "-p", "spares_server"], {
     cwd: ROOT,
@@ -101,8 +88,7 @@ const init = spawnSync(
   ],
   { env, input: `${PASSWORD}\n`, encoding: "utf8" },
 );
-if (init.status !== 0)
-  throw new Error(`spares_server host init failed: ${init.stderr}`);
+if (init.status !== 0) throw new Error(`spares_server host init failed: ${init.stderr}`);
 const KEY = init.stdout.trim();
 writeFileSync(
   join(dir, "host/host.toml"),
@@ -119,8 +105,7 @@ async function logIn(page: Page): Promise<void> {
   const res = await page.request.post(`${ORIGIN}/api/auth/login`, {
     data: { user: USER, password: PASSWORD },
   });
-  if (!res.ok())
-    throw new Error(`Logging in: ${res.status()} ${await res.text()}`);
+  if (!res.ok()) throw new Error(`Logging in: ${res.status()} ${await res.text()}`);
   const { csrf_token: csrfToken } = (await res.json()) as {
     csrf_token: string;
   };
@@ -135,11 +120,7 @@ async function logIn(page: Page): Promise<void> {
   );
 }
 
-async function api<T>(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<T> {
+async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${ORIGIN}${path}`, {
     method,
     // Sync requests say which version of the protocol they speak (`spares_core::sync::protocol`).
@@ -150,8 +131,7 @@ async function api<T>(
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok)
-    throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
+  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
   const text = await res.text();
   return (text ? JSON.parse(text) : null) as T;
 }
@@ -172,11 +152,7 @@ const MARKUP_CLOZES_SVG = CLOZES_SVG.replace(
 );
 
 /** A `width`×`height` PNG of one color. Image occlusions in cards need an image the `image` crate reads, which an SVG isn't. */
-function png(
-  width: number,
-  height: number,
-  [r, g, b]: [number, number, number],
-): Buffer {
+function png(width: number, height: number, [r, g, b]: [number, number, number]): Buffer {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -206,30 +182,22 @@ function png(
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk("IHDR", header),
-    chunk(
-      "IDAT",
-      deflateSync(Buffer.concat(Array.from({ length: height }, () => row))),
-    ),
+    chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))),
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
 const IMAGE_PNG = png(400, 400, [249, 115, 22]);
 
 /** The names of the server's files of a kind (see `spares_core::sync::media`). */
-async function serverMedia(
-  kind: "image" | "image-occlusion",
-): Promise<string[]> {
-  return (await api<{ name: string }[]>("GET", `/api/sync/media/${kind}`)).map(
-    (file) => file.name,
-  );
+async function serverMedia(kind: "image" | "image-occlusion"): Promise<string[]> {
+  return (await api<{ name: string }[]>("GET", `/api/sync/media/${kind}`)).map((file) => file.name);
 }
 
 async function serverNotes(query: string): Promise<Note[]> {
-  const found = await api<{ Notes: [Note, string][] }>(
-    "POST",
-    "/api/notes/search",
-    { query, output_type: "Notes" },
-  );
+  const found = await api<{ Notes: [Note, string][] }>("POST", "/api/notes/search", {
+    query,
+    output_type: "Notes",
+  });
   return found.Notes.map(([note]) => note);
 }
 
@@ -249,12 +217,8 @@ async function seed(): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
   }
-  const typst = (
-    await api<{ id: number }>("POST", "/api/parsers", { name: "typst" })
-  ).id;
-  const markdown = (
-    await api<{ id: number }>("POST", "/api/parsers", { name: "markdown" })
-  ).id;
+  const typst = (await api<{ id: number }>("POST", "/api/parsers", { name: "typst" })).id;
+  const markdown = (await api<{ id: number }>("POST", "/api/parsers", { name: "markdown" })).id;
   await api("POST", "/api/notes", {
     parser_id: typst,
     requests: [
@@ -283,20 +247,14 @@ async function seed(): Promise<void> {
   // An image occlusion made on the server, whose files the device downloads
   const form = new FormData();
   form.append("parser_id", String(markdown));
-  form.append(
-    "image",
-    new File([IMAGE_PNG], "seed.png", { type: "image/png" }),
-  );
+  form.append("image", new File([IMAGE_PNG], "seed.png", { type: "image/png" }));
   form.append("clozes", MARKUP_CLOZES_SVG);
   const res = await fetch(`${ORIGIN}/api/image-occlusions`, {
     method: "POST",
     headers: { Authorization: `Bearer ${KEY}` },
     body: form,
   });
-  if (!res.ok)
-    throw new Error(
-      `POST /api/image-occlusions: ${res.status} ${await res.text()}`,
-    );
+  if (!res.ok) throw new Error(`POST /api/image-occlusions: ${res.status} ${await res.text()}`);
   const { snippet } = (await res.json()) as { snippet: string };
   await api("POST", "/api/notes", {
     parser_id: markdown,
@@ -313,10 +271,7 @@ async function seed(): Promise<void> {
   // A Typst one, whose card's image this server never renders: the device makes it
   const typstForm = new FormData();
   typstForm.append("parser_id", String(typst));
-  typstForm.append(
-    "image",
-    new File([IMAGE_PNG], "typst-seed.png", { type: "image/png" }),
-  );
+  typstForm.append("image", new File([IMAGE_PNG], "typst-seed.png", { type: "image/png" }));
   typstForm.append("clozes", CLOZES_SVG);
   const typstRes = await fetch(`${ORIGIN}/api/image-occlusions`, {
     method: "POST",
@@ -324,9 +279,7 @@ async function seed(): Promise<void> {
     body: typstForm,
   });
   if (!typstRes.ok)
-    throw new Error(
-      `POST /api/image-occlusions: ${typstRes.status} ${await typstRes.text()}`,
-    );
+    throw new Error(`POST /api/image-occlusions: ${typstRes.status} ${await typstRes.text()}`);
   const typstSnippet = ((await typstRes.json()) as { snippet: string }).snippet;
   await api("POST", "/api/notes", {
     parser_id: typst,
@@ -363,10 +316,7 @@ type ShownCard = {
 };
 
 /** The front of each card the Cards page finds for `query`, a Markdown card the device shows from its source. Navigates within the app, since a reload offline is what other steps test. */
-async function deviceMarkdownFronts(
-  page: Page,
-  query: string,
-): Promise<ShownCard[]> {
+async function deviceMarkdownFronts(page: Page, query: string): Promise<ShownCard[]> {
   await page.getByRole("link", { name: "Cards", exact: true }).click();
   await page.getByPlaceholder(/^Search cards/).fill(query);
   await page.getByRole("button", { name: "Search", exact: true }).click();
@@ -394,9 +344,8 @@ async function deviceMarkdownFronts(
     for (let tries = 0; ; tries++) {
       const front = await shown();
       if (
-        (front.text.trim() !== "" &&
-          (i === 0 || front.text !== fronts[i - 1].text)) ||
-        tries === 50
+        (front.text.trim() !== "" && (i === 0 || front.text !== fronts[i - 1].text))
+        || tries === 50
       ) {
         fronts.push(front);
         break;
@@ -453,17 +402,12 @@ async function seeUnmasked(
     .waitForFunction(
       () => {
         const images = [
-          ...document.querySelectorAll<HTMLImageElement>(
-            "dialog.unmasked-image-occlusions img",
-          ),
+          ...document.querySelectorAll<HTMLImageElement>("dialog.unmasked-image-occlusions img"),
         ];
         return (
-          images.length === 2 &&
-          images.every(
-            (image) =>
-              image.src.startsWith("blob:") &&
-              image.complete &&
-              image.naturalWidth > 0,
+          images.length === 2
+          && images.every(
+            (image) => image.src.startsWith("blob:") && image.complete && image.naturalWidth > 0,
           )
         );
       },
@@ -481,11 +425,7 @@ async function seeUnmasked(
   return shown && (await dialog.count()) === 0;
 }
 
-async function see(
-  page: Page,
-  text: string | RegExp,
-  timeout = TIMEOUT,
-): Promise<void> {
+async function see(page: Page, text: string | RegExp, timeout = TIMEOUT): Promise<void> {
   await page.getByText(text).first().waitFor({ timeout });
 }
 
@@ -497,9 +437,7 @@ async function typeInto(
 ): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     await editor.click();
-    await page.keyboard.press(
-      process.platform === "darwin" ? "Meta+A" : "Control+A",
-    );
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+A" : "Control+A");
     await page.keyboard.press("Backspace");
     // Typed as is: brackets the editor closes itself are typed over
     await page.keyboard.type(text);
@@ -507,8 +445,7 @@ async function typeInto(
     // An empty line reads as two line breaks
     const lines = (t: string) => t.trim().replace(/\n+/g, "\n");
     if (lines(typed) === lines(text)) return;
-    if (attempt === 3)
-      throw new Error(`Typing into the editor gave ${JSON.stringify(typed)}`);
+    if (attempt === 3) throw new Error(`Typing into the editor gave ${JSON.stringify(typed)}`);
     await page.waitForTimeout(500);
   }
 }
@@ -519,7 +456,7 @@ async function startNote(
   parser: string,
   text: string,
 ): Promise<ReturnType<Page["locator"]>> {
-  await page.getByRole("button", { name: "New note" }).click();
+  await page.getByRole("button", { name: "New note", exact: true }).click();
   const form = page
     .locator("div")
     .filter({ has: page.getByRole("heading", { name: "New Note" }) })
@@ -536,13 +473,9 @@ async function startNote(
   return form;
 }
 
-async function createNote(
-  page: Page,
-  parser: string,
-  text: string,
-): Promise<void> {
+async function createNote(page: Page, parser: string, text: string): Promise<void> {
   const form = await startNote(page, parser, text);
-  await form.getByRole("button", { name: "Create" }).click();
+  await form.getByRole("button", { name: "Create", exact: true }).click();
   await see(page, /Note \w+ created\./);
 }
 
@@ -581,24 +514,19 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
   console.log(`\n${engine}`);
   const profile = mkdtempSync(join(dir, `${engine}-`));
   // A persistent context, since WebKit has no OPFS in an ephemeral one
-  const context: BrowserContext = await ENGINES[engine].launchPersistentContext(
-    profile,
-    { headless: true },
-  );
+  const context: BrowserContext = await ENGINES[engine].launchPersistentContext(profile, {
+    headless: true,
+  });
   context.setDefaultTimeout(TIMEOUT);
   const page = await context.newPage();
   page.on("pageerror", (e) => console.log(`  [pageerror] ${e.message}`));
   if (process.env.SPARES_E2E_VERBOSE) {
-    page.on("console", (message) =>
-      console.log(`  [console.${message.type()}] ${message.text()}`),
-    );
+    page.on("console", (message) => console.log(`  [console.${message.type()}] ${message.text()}`));
     page.on("requestfailed", (request) =>
-      console.log(
-        `  [requestfailed] ${request.url()}: ${request.failure()?.errorText}`,
-      ),
+      console.log(`  [requestfailed] ${request.url()}: ${request.failure()?.errorText}`),
     );
   }
-  // Confirmations, e.g. of Stop Keeping a Copy
+  // The browser's own confirmations, if any; the app's are clicked through
   page.on("dialog", (dialog) => dialog.accept());
   try {
     await page.goto(`${ORIGIN}/login`);
@@ -615,24 +543,11 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
 
     // 1. Set up the copy
     const started = performance.now();
-    await page
-      .getByRole("button", { name: "Keep a Copy on This Device" })
-      .click();
+    await page.getByRole("button", { name: "Keep a Copy on This Device" }).click();
     await see(page, /now keeps a copy of the collection/);
-    check(
-      "set up the copy",
-      true,
-      `${Math.round(performance.now() - started)} ms`,
-    );
-    const devices = await api<{ replica: number; name: string }[]>(
-      "GET",
-      "/api/sync/devices",
-    );
-    check(
-      "the server has the device",
-      devices.length === 1,
-      JSON.stringify(devices),
-    );
+    check("set up the copy", true, `${Math.round(performance.now() - started)} ms`);
+    const devices = await api<{ replica: number; name: string }[]>("GET", "/api/sync/devices");
+    check("the server has the device", devices.length === 1, JSON.stringify(devices));
     await page.waitForFunction(
       () => document.body.innerText.match(/Downloading files/) === null,
       null,
@@ -644,11 +559,9 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
       async () => {
         const keys = await (await caches.open("spares-assets")).keys();
         return (
-          keys.some((request) => request.url.includes("spares_wasm_bg")) &&
-          keys.some((request) =>
-            request.url.includes("typst_ts_web_compiler"),
-          ) &&
-          (await caches.match("/svgedit/src/editor/index.html")) !== undefined
+          keys.some((request) => request.url.includes("spares_wasm_bg"))
+          && keys.some((request) => request.url.includes("typst_ts_web_compiler"))
+          && (await caches.match("/svgedit/src/editor/index.html")) !== undefined
         );
       },
       null,
@@ -659,23 +572,19 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     // it, and opens it again when shown. The events are dispatched, since whether a page is cached
     // is the browser's choice.
     await page.evaluate(() =>
-      window.dispatchEvent(
-        new PageTransitionEvent("pagehide", { persisted: true }),
-      ),
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
     );
     const next = await context.newPage();
     await next.goto(`${ORIGIN}/settings`);
     await next.getByRole("button", { name: "Stop Keeping a Copy" }).waitFor();
     const nextOpened = await next.evaluate(
       () =>
-        !document.body.innerText.includes("Open in another tab") &&
-        !document.querySelector('button[title*="Last sync failed"]'),
+        !document.body.innerText.includes("Open in another tab")
+        && !document.querySelector('button[title*="Last sync failed"]'),
     );
     await next.close();
     await page.evaluate(() =>
-      window.dispatchEvent(
-        new PageTransitionEvent("pageshow", { persisted: true }),
-      ),
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
     );
     const syncButton = page.getByRole("button", { name: /^Sync(?!ing)/ });
     await syncButton.click();
@@ -692,11 +601,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     const second = await context.newPage();
     await second.goto(`${ORIGIN}/notes`);
     await context.setOffline(true);
-    await createNote(
-      second,
-      "markdown",
-      `From a second tab in ${engine}: {{ second }}`,
-    );
+    await createNote(second, "markdown", `From a second tab in ${engine}: {{ second }}`);
     await see(page, /unsynced/);
     await see(second, /unsynced/);
     await second.close();
@@ -721,13 +626,9 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     await see(page, /unsynced/);
     check("opened the server's address offline", true);
 
-    await page.goto(
-      `${ORIGIN}/review?query=${encodeURIComponent('"Audio seed"')}`,
-    );
+    await page.goto(`${ORIGIN}/review?query=${encodeURIComponent('"Audio seed"')}`);
     await page.getByRole("button", { name: "Start Review" }).click();
-    await page
-      .locator('.audio-bar button[title="/clips/seed.mp3"]')
-      .waitFor({ timeout: TIMEOUT });
+    await page.locator('.audio-bar button[title="/clips/seed.mp3"]').waitFor({ timeout: TIMEOUT });
     check("a card from the copy has its audio clip", true);
 
     await page.goto(`${ORIGIN}/notes`);
@@ -745,12 +646,8 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     );
     // An image added offline, shown from the device until the server has it
     const imageForm = await startNote(page, "markdown", `# Image in ${engine}`);
-    await dropImage(
-      page,
-      imageForm.locator(".cm-content").first(),
-      `offline-${engine}.svg`,
-    );
-    await imageForm.getByRole("button", { name: "Create" }).click();
+    await dropImage(page, imageForm.locator(".cm-content").first(), `offline-${engine}.svg`);
+    await imageForm.getByRole("button", { name: "Create", exact: true }).click();
     await see(page, /Note \w+ created\./);
     await page
       .frameLocator('iframe[title="Rendered card"]')
@@ -759,24 +656,14 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
       .waitFor({ timeout: TIMEOUT });
     check("added an image offline, shown from the device", true);
 
-    await createNote(
-      page,
-      "typst",
-      `Device note in ${engine}: #cl[Rome] is in #cl[Italy].`,
-    );
-    await createNote(
-      page,
-      "typst",
-      `Undone in ${engine}: #cl[Bern] is in #cl[Switzerland].`,
-    );
+    await createNote(page, "typst", `Device note in ${engine}: #cl[Rome] is in #cl[Italy].`);
+    await createNote(page, "typst", `Undone in ${engine}: #cl[Bern] is in #cl[Switzerland].`);
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await see(page, /Undone:/);
     check("undid a note offline", true);
 
     // The seed note, edited here and on the server
-    const seedNote = (await serverNotes("Seed")).find((note) =>
-      note.data.startsWith("Seed:"),
-    )!;
+    const seedNote = (await serverNotes("Seed")).find((note) => note.data.startsWith("Seed:"))!;
     await api("PATCH", "/api/notes", {
       selector: { Ids: [seedNote.id] },
       data: `Seed: #cl[Paris] is the capital of #cl[France]. Server edit for ${engine}.`,
@@ -801,19 +688,11 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     // The server's image occlusion, parsed with the files the device downloaded
     await page.getByPlaceholder("Search notes…").fill("Occlusion seed");
     await page.keyboard.press("Enter");
-    await page
-      .getByRole("row")
-      .filter({ hasText: "Occlusion seed" })
-      .first()
-      .click();
-    await page
-      .getByRole("button", { name: /Edit image occlusion 1/ })
-      .waitFor();
+    await page.getByRole("row").filter({ hasText: "Occlusion seed" }).first().click();
+    await page.getByRole("button", { name: /Edit image occlusion 1/ }).waitFor();
     const occlusionEditor = page.locator(".cm-content").first();
     await occlusionEditor.click();
-    await page.keyboard.press(
-      process.platform === "darwin" ? "Meta+Home" : "Control+Home",
-    );
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+Home" : "Control+Home");
     await page.keyboard.press("End");
     await page.keyboard.type(` (${engine})`);
     await page.locator("button.button-primary", { hasText: /^Save$/ }).click();
@@ -823,10 +702,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     await page.getByPlaceholder("Search notes…").fill(engine);
     await page.keyboard.press("Enter");
     await see(page, `Device note in ${engine}`);
-    check(
-      "searched offline",
-      (await page.getByText(`Undone in ${engine}`).count()) === 0,
-    );
+    check("searched offline", (await page.getByText(`Undone in ${engine}`).count()) === 0);
     check(
       "a Typst card shows the server's image occlusion offline, made by the device",
       await seeTypstCardImage(page, '"Typst diagram seed"'),
@@ -834,10 +710,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
 
     await page.goto(`${ORIGIN}/statistics`);
     await page.waitForLoadState("networkidle");
-    check(
-      "opened the statistics offline",
-      (await page.getByText(/failed/i).count()) === 0,
-    );
+    check("opened the statistics offline", (await page.getByText(/failed/i).count()) === 0);
 
     // 3. Online again
     // It syncs by itself once the connection is back, so the button may find nothing left to do
@@ -846,10 +719,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     await see(page, /Synced: received|Already in sync/);
     await page.getByRole("link", { name: "1", exact: true }).waitFor();
     check("synced, with a conflict", true);
-    check(
-      "online again",
-      (await page.getByText("Offline", { exact: true }).count()) === 0,
-    );
+    check("online again", (await page.getByText("Offline", { exact: true }).count()) === 0);
     await page.goto(`${ORIGIN}/conflicts`);
     await page.getByRole("button", { name: "Keep This Side" }).click();
     await see(page, /Resolved the conflict/);
@@ -859,14 +729,8 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     // A new image occlusion, stored by the copy and uploaded with the note that names it
     const occlusionsBefore = await serverMedia("image-occlusion");
     await page.goto(`${ORIGIN}/notes`);
-    const occlusionForm = await startNote(
-      page,
-      "markdown",
-      `Occlusion from ${engine}`,
-    );
-    await occlusionForm
-      .getByRole("button", { name: /Insert image occlusion/ })
-      .click();
+    const occlusionForm = await startNote(page, "markdown", `Occlusion from ${engine}`);
+    await occlusionForm.getByRole("button", { name: /Insert image occlusion/ }).click();
     const dialog = page.getByRole("dialog", { name: "Image occlusion editor" });
     // Once svgedit has loaded, which enables the file input
     await dialog.getByText(/Choose, paste or drop an image/).waitFor();
@@ -882,12 +746,12 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
       "the server doesn't have the image occlusion before a note names it",
       (await serverMedia("image-occlusion")).length === occlusionsBefore.length,
     );
-    await occlusionForm.getByRole("button", { name: "Create" }).click();
+    await occlusionForm.getByRole("button", { name: "Create", exact: true }).click();
     await see(page, /Note \w+ created\./);
     await page.getByRole("button", { name: /^Sync/ }).click();
     await see(page, /Synced: received \d+ changes, sent [1-9]/);
-    const madeOcclusion = (await serverMedia("image-occlusion")).filter(
-      (name) => name.startsWith(`made_${engine}-`),
+    const madeOcclusion = (await serverMedia("image-occlusion")).filter((name) =>
+      name.startsWith(`made_${engine}-`),
     );
     check(
       "uploaded the image occlusion with its note",
@@ -897,14 +761,8 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
 
     // A Typst card with an image occlusion made here, shown before the server has its note
     await page.goto(`${ORIGIN}/notes`);
-    const typstOcclusionForm = await startNote(
-      page,
-      "typst",
-      `Typst diagram from ${engine}`,
-    );
-    await typstOcclusionForm
-      .getByRole("button", { name: /Insert image occlusion/ })
-      .click();
+    const typstOcclusionForm = await startNote(page, "typst", `Typst diagram from ${engine}`);
+    await typstOcclusionForm.getByRole("button", { name: /Insert image occlusion/ }).click();
     await dialog.getByText(/Choose, paste or drop an image/).waitFor();
     await dialog.locator('input[type="file"]').setInputFiles({
       name: `typst-${engine}.png`,
@@ -922,7 +780,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     }, CLOZES_SVG);
     await dialog.getByRole("button", { name: "Save and insert" }).click();
     await dialog.waitFor({ state: "detached" });
-    await typstOcclusionForm.getByRole("button", { name: "Create" }).click();
+    await typstOcclusionForm.getByRole("button", { name: "Create", exact: true }).click();
     await see(page, /Note \w+ created\./);
     check(
       "a Typst card shows an image occlusion made on the device before a sync",
@@ -939,9 +797,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
       "markdown",
       `{{Paris}} is in France, said ${engine}. $x^2$\n\n`,
     );
-    await markdownOcclusionForm
-      .getByRole("button", { name: /Insert image occlusion/ })
-      .click();
+    await markdownOcclusionForm.getByRole("button", { name: /Insert image occlusion/ }).click();
     await dialog.getByText(/Choose, paste or drop an image/).waitFor();
     await dialog.locator('input[type="file"]').setInputFiles({
       name: `markdown-${engine}.png`,
@@ -958,7 +814,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     }, CLOZES_SVG);
     await dialog.getByRole("button", { name: "Save and insert" }).click();
     await dialog.waitFor({ state: "detached" });
-    await markdownOcclusionForm.getByRole("button", { name: "Create" }).click();
+    await markdownOcclusionForm.getByRole("button", { name: "Create", exact: true }).click();
     await see(page, /Note \w+ created\./);
     const fronts = await deviceMarkdownFronts(page, `"said ${engine}"`);
     const clozeFront = fronts.find(
@@ -966,24 +822,18 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     );
     check(
       "a Markdown card made offline hides its cloze, from its source",
-      fronts.length === 2 &&
-        clozeFront !== undefined &&
-        !clozeFront.text.includes("Paris"),
+      fronts.length === 2 && clozeFront !== undefined && !clozeFront.text.includes("Paris"),
       JSON.stringify(fronts),
     );
     check(
       "without pandoc.wasm, a Markdown card shows as `marked` has it",
-      clozeFront !== undefined &&
-        clozeFront.math === 0 &&
-        clozeFront.text.includes("$x^2$"),
+      clozeFront !== undefined && clozeFront.math === 0 && clozeFront.text.includes("$x^2$"),
       JSON.stringify(clozeFront),
     );
     check(
       "a Markdown card made offline shows its image occlusion as the device makes it",
       fronts.some(
-        (front) =>
-          front.images.length > 0 &&
-          front.images.every((src) => src.startsWith("blob:")),
+        (front) => front.images.length > 0 && front.images.every((src) => src.startsWith("blob:")),
       ),
       JSON.stringify(fronts),
     );
@@ -995,13 +845,9 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
       .filter({ hasText: `said ${engine}` })
       .first()
       .click();
-    await page
-      .getByRole("button", { name: /Edit image occlusion 1/ })
-      .waitFor();
+    await page.getByRole("button", { name: /Edit image occlusion 1/ }).waitFor();
     await page.locator(".cm-content").first().click();
-    await page.keyboard.press(
-      process.platform === "darwin" ? "Meta+Home" : "Control+Home",
-    );
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+Home" : "Control+Home");
     await page.keyboard.press("End");
     await page.keyboard.type(" Edited offline.");
     await page.locator("button.button-primary", { hasText: /^Save$/ }).click();
@@ -1020,28 +866,23 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     await page.getByLabel("Server URL").fill(ORIGIN);
     await page.getByLabel("Name").fill(USER);
     await page.getByLabel("Password").fill(PASSWORD);
-    await page.getByRole("button", { name: "Login" }).click();
+    await page.getByRole("button", { name: "Log in" }).click();
     await page.getByRole("button", { name: /^Sync/ }).click();
     await see(page, /Synced: received|Already in sync/);
     check("synced after logging out and back in", true);
-    const rendered = (await serverNotes(engine)).find((note) =>
-      note.data.startsWith("# Offline"),
-    )!;
+    const rendered = (await serverNotes(engine)).find((note) => note.data.startsWith("# Offline"))!;
     await page.waitForFunction(
       async (letters) => {
         const keys = await (await caches.open("spares-copy-files")).keys();
         return keys.some(
-          (request) =>
-            request.url.includes(letters) && request.url.endsWith(".html"),
+          (request) => request.url.includes(letters) && request.url.endsWith(".html"),
         );
       },
       formatNoteId(rendered.id),
       { timeout: TIMEOUT, polling: 500 },
     );
     // After the downloads, the web app tells the device which HTML it has
-    await page
-      .getByText(/Downloading files/)
-      .waitFor({ state: "detached", timeout: TIMEOUT });
+    await page.getByText(/Downloading files/).waitFor({ state: "detached", timeout: TIMEOUT });
     await context.setOffline(true);
     await page.goto(`${ORIGIN}/notes`);
     await page.getByPlaceholder("Search notes…").fill(`Offline ${engine}`);
@@ -1069,9 +910,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     const mathFront = await deviceMathFront(page, `"Math from ${engine}"`);
     check(
       "a Markdown card made offline shows its math as MathML, with its cloze hidden",
-      mathFront.math >= 2 &&
-        mathFront.marks > 0 &&
-        !mathFront.text.includes("Paris"),
+      mathFront.math >= 2 && mathFront.marks > 0 && !mathFront.text.includes("Paris"),
       JSON.stringify(mathFront),
     );
     await context.setOffline(false);
@@ -1081,48 +920,38 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     const texts = deviceNotes.map((note) => note.data);
     check(
       "the server has the device notes",
-      texts.some((text) => text.startsWith("Device note")) &&
-        texts.some((text) => text.startsWith("# Offline")),
+      texts.some((text) => text.startsWith("Device note"))
+        && texts.some((text) => text.startsWith("# Offline")),
       JSON.stringify(texts),
     );
     check(
       "the undone note never reached the server",
       !texts.some((text) => text.startsWith("Undone")),
     );
-    const seedAfter = (await serverNotes("Seed")).find((note) =>
-      note.data.startsWith("Seed:"),
-    )!;
+    const seedAfter = (await serverNotes("Seed")).find((note) => note.data.startsWith("Seed:"))!;
     check(
       "the conflict resolution reached the server",
-      seedAfter.data.includes(`Device edit for ${engine}`) &&
-        !seedAfter.data.includes(`Server edit for ${engine}`),
+      seedAfter.data.includes(`Device edit for ${engine}`)
+        && !seedAfter.data.includes(`Server edit for ${engine}`),
       seedAfter.data,
     );
-    const imageNote = deviceNotes.find((note) =>
-      note.data.startsWith("# Image in"),
-    );
+    const imageNote = deviceNotes.find((note) => note.data.startsWith("# Image in"));
     const images = await serverMedia("image");
     check(
       "the server has the image added offline",
       images.some(
-        (name) =>
-          name.startsWith(`offline_${engine}-`) &&
-          imageNote?.data.includes(name),
+        (name) => name.startsWith(`offline_${engine}-`) && imageNote?.data.includes(name),
       ),
       images.join(", "),
     );
-    const occlusionNote = deviceNotes.find((note) =>
-      note.data.startsWith("Occlusion from"),
-    );
+    const occlusionNote = deviceNotes.find((note) => note.data.startsWith("Occlusion from"));
     const [occlusionSeed] = await serverNotes("Occlusion seed");
     check(
       "the server has the notes with image occlusions",
       occlusionNote !== undefined && occlusionSeed.data.includes(`(${engine})`),
       occlusionSeed.data,
     );
-    const markdownNote = deviceNotes.find((note) =>
-      note.data.startsWith("# Offline"),
-    )!;
+    const markdownNote = deviceNotes.find((note) => note.data.startsWith("# Offline"))!;
     const letters = formatNoteId(markdownNote.id);
     const files = (await api<{ path: string }[]>("GET", "/api/sync/files"))
       .map((file) => file.path)
@@ -1142,7 +971,14 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
       .filter({ hasText: "Lost phone" })
       .getByRole("button", { name: "Remove" })
       .click();
-    await page.getByText("Lost phone").waitFor({ state: "detached" });
+    await page
+      .getByRole("dialog", { name: /^Remove Lost phone/ })
+      .getByRole("button", { name: "Remove" })
+      .click();
+    await page
+      .getByRole("listitem")
+      .filter({ hasText: "Lost phone" })
+      .waitFor({ state: "detached" });
     check(
       "removed a lost device",
       (await api<{ name: string }[]>("GET", "/api/sync/devices")).every(
@@ -1152,8 +988,10 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
 
     await page.getByRole("button", { name: "Stop Keeping a Copy" }).click();
     await page
-      .getByRole("button", { name: "Keep a Copy on This Device" })
-      .waitFor();
+      .getByRole("dialog", { name: "Stop keeping a copy on this device?" })
+      .getByRole("button", { name: "Stop keeping a copy" })
+      .click();
+    await page.getByRole("button", { name: "Keep a Copy on This Device" }).waitFor();
     check(
       "stopped keeping a copy",
       (await api<unknown[]>("GET", "/api/sync/devices")).length === 0,
@@ -1171,9 +1009,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
       .getAttribute("title", { timeout: 1000 })
       .catch(() => null);
     if (syncButton) console.log(`  Sync button: ${syncButton}`);
-    await page
-      .screenshot({ path: join(dir, `${engine}-failure.png`) })
-      .catch(() => {});
+    await page.screenshot({ path: join(dir, `${engine}-failure.png`) }).catch(() => {});
     console.log(`  screenshot: ${join(dir, `${engine}-failure.png`)}`);
   } finally {
     await context.close();
@@ -1193,15 +1029,11 @@ async function privateWindow(): Promise<void> {
     await see(page, /can't keep a copy of the collection here/);
     check(
       "a window without storage says it can't keep a copy",
-      (await page
-        .getByRole("button", { name: "Keep a Copy on This Device" })
-        .count()) === 0,
+      (await page.getByRole("button", { name: "Keep a Copy on This Device" }).count()) === 0,
     );
   } catch (e) {
     failed += 1;
-    console.log(
-      `FAIL webkit without storage: ${e instanceof Error ? e.message : e}`,
-    );
+    console.log(`FAIL webkit without storage: ${e instanceof Error ? e.message : e}`);
   } finally {
     await browser.close();
   }
