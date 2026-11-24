@@ -1,4 +1,5 @@
 import type { EditorView } from "@uiw/react-codemirror";
+
 import type { GetReviewCardResponse } from "./types/spares";
 
 /** What to show for something thrown, without the `Error: ` that `String(e)` puts before an error's message. */
@@ -29,20 +30,26 @@ export function tagList(tags: string[]): string {
 /** The tag sync puts on notes that need a look (see `spares sync conflicts`). */
 export const SYNC_CONFLICT_TAG = "sync-conflict";
 
+/**
+ * A note's tags that say what it is about, without those that say how it is doing, which a new note
+ * like it shouldn't get: the flagged and leech tags (by their default names), `sync-conflict`, and
+ * the `live:` tags of live notes. As `spares note export --share` leaves out.
+ */
+export function topicTags(tags: string[]): string[] {
+  return tags.filter(
+    (t) => t !== SYNC_CONFLICT_TAG && t !== "flagged" && t !== "leech" && !t.startsWith("live:"),
+  );
+}
+
 /** Whether a note's text comes from a file on the laptop (`spares import --live`). */
-export function isLiveNote(note: {
-  custom_data: Record<string, unknown>;
-}): boolean {
+export function isLiveNote(note: { custom_data: Record<string, unknown> }): boolean {
   return typeof note.custom_data.live_sync_name === "string";
 }
 
 /** The note to show once `updated` is saved: `updated` if it is still the one shown. A note's pane
     hands its update over only after rendering it, by which time the pane may have been closed or
     moved to another note, which showing `updated` would undo. */
-export function keepShown<T extends { id: number }>(
-  shown: T | null,
-  updated: T,
-): T | null {
+export function keepShown<T extends { id: number }>(shown: T | null, updated: T): T | null {
   return shown?.id === updated.id ? updated : shown;
 }
 
@@ -72,10 +79,7 @@ export function formatNoteId(id: number): string {
   }
   const length = places.indexOf(0) === -1 ? NOTE_ID_PLACES : places.indexOf(0);
   const valid =
-    Number.isInteger(id) &&
-    rest === 0 &&
-    length > 0 &&
-    places.slice(length).every((p) => p === 0);
+    Number.isInteger(id) && rest === 0 && length > 0 && places.slice(length).every((p) => p === 0);
   if (!valid) return `#${id}`;
   return places
     .slice(0, length)
@@ -159,10 +163,7 @@ function backPathOf(b: { CardBack: string } | { Note: string }): string {
 }
 
 /** Sets or removes the search `q` in `params`, keeping the page to return to when it is cleared. */
-export function withSearch(
-  params: URLSearchParams,
-  q: string | null,
-): URLSearchParams {
+export function withSearch(params: URLSearchParams, q: string | null): URLSearchParams {
   const next = new URLSearchParams(params);
   if (q === null) next.delete("q");
   else next.set("q", q);
@@ -170,10 +171,7 @@ export function withSearch(
 }
 
 /** `params` with the results page set, or removed for `null`, keeping the search. */
-export function withPage(
-  params: URLSearchParams,
-  page: number | null,
-): URLSearchParams {
+export function withPage(params: URLSearchParams, page: number | null): URLSearchParams {
   const next = new URLSearchParams(params);
   if (page === null || page <= 1) next.delete("page");
   else next.set("page", String(page));
@@ -200,8 +198,7 @@ export function highlightPreview(
   const boundary = (i: number) =>
     i > 0 && i < text.length && /[\uDC00-\uDFFF]/.test(text[i]) ? i - 1 : i;
   const first = matches[0];
-  const start =
-    first && first[1] > maxLength ? boundary(Math.max(0, first[0] - 30)) : 0;
+  const start = first && first[1] > maxLength ? boundary(Math.max(0, first[0] - 30)) : 0;
   const end = boundary(Math.min(text.length, start + maxLength));
   const parts: PreviewPart[] = start > 0 ? [{ text: "…", mark: false }] : [];
   let at = start;
@@ -220,16 +217,9 @@ export function highlightPreview(
 
 /** Inserts a block of text at the editor's cursor, on its own line, and returns the editor's new
     contents. Without an editor, the block is appended to `value`. */
-export function insertBlock(
-  view: EditorView | undefined,
-  value: string,
-  block: string,
-): string {
+export function insertBlock(view: EditorView | undefined, value: string, block: string): string {
   const text = block.endsWith("\n") ? block : `${block}\n`;
-  if (!view)
-    return value === "" || value.endsWith("\n")
-      ? value + text
-      : `${value}\n${text}`;
+  if (!view) return value === "" || value.endsWith("\n") ? value + text : `${value}\n${text}`;
   const { doc, selection } = view.state;
   const line = doc.lineAt(selection.main.head);
   // Insert after the cursor's line so the block does not split it
@@ -245,15 +235,8 @@ export function insertBlock(
 
 /** Inserts text at the editor's cursor, in place of the selection, and returns the editor's new
     contents. Without an editor, the text is appended to `value` after a space. */
-export function insertInline(
-  view: EditorView | undefined,
-  value: string,
-  text: string,
-): string {
-  if (!view)
-    return value === "" || /\s$/.test(value)
-      ? value + text
-      : `${value} ${text}`;
+export function insertInline(view: EditorView | undefined, value: string, text: string): string {
+  if (!view) return value === "" || /\s$/.test(value) ? value + text : `${value} ${text}`;
   const { from, to } = view.state.selection.main;
   view.dispatch({
     changes: { from, to, insert: text },
@@ -265,11 +248,7 @@ export function insertInline(
 
 /** Inserts an example of a note's syntax: on lines of its own if it has several, else at the
     cursor. Returns the editor's new contents, as `insertBlock` and `insertInline` do. */
-export function insertSource(
-  view: EditorView | undefined,
-  value: string,
-  source: string,
-): string {
+export function insertSource(view: EditorView | undefined, value: string, source: string): string {
   return source.includes("\n")
     ? insertBlock(view, value, source)
     : insertInline(view, value, source);
@@ -290,22 +269,14 @@ const IMAGE_TYPE_EXTENSIONS: Record<string, string> = {
 export function imageMimeType(path: string): string | null {
   const extension = /\.([^./]*)$/.exec(path)?.[1].toLowerCase();
   if (extension === "jpeg") return "image/jpeg";
-  return (
-    Object.entries(IMAGE_TYPE_EXTENSIONS).find(
-      ([, e]) => e === extension,
-    )?.[0] ?? null
-  );
+  return Object.entries(IMAGE_TYPE_EXTENSIONS).find(([, e]) => e === extension)?.[0] ?? null;
 }
 
 /** The name to upload an image file under, or `null` if cards can't show its format. Pasted images
     often have a generic name or none, so without a supported extension, it comes from the type. */
-export function imageUploadName(file: {
-  name: string;
-  type: string;
-}): string | null {
+export function imageUploadName(file: { name: string; type: string }): string | null {
   const match = /^(.*)\.([^.]*)$/.exec(file.name);
-  if (match && IMAGE_EXTENSIONS.includes(match[2].toLowerCase()))
-    return file.name;
+  if (match && IMAGE_EXTENSIONS.includes(match[2].toLowerCase())) return file.name;
   const extension = IMAGE_TYPE_EXTENSIONS[file.type];
   if (!extension) return null;
   return `${(match ? match[1] : file.name) || "image"}.${extension}`;
@@ -314,16 +285,11 @@ export function imageUploadName(file: {
 /** The URL of the image in HTML dragged from a web page, which is all some browsers hand over for
     it. `null` if the HTML has no image with an http, https or data URL. */
 export function draggedImageUrl(html: string): string | null {
-  const match =
-    /<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(html);
-  const src = match
-    ? (match[1] ?? match[2] ?? match[3]).replace(/&amp;/g, "&")
-    : null;
+  const match = /<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(html);
+  const src = match ? (match[1] ?? match[2] ?? match[3]).replace(/&amp;/g, "&") : null;
   if (!src) return null;
   try {
-    return ["http:", "https:", "data:"].includes(new URL(src).protocol)
-      ? src
-      : null;
+    return ["http:", "https:", "data:"].includes(new URL(src).protocol) ? src : null;
   } catch {
     return null;
   }
