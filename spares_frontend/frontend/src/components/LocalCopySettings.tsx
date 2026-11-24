@@ -1,11 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import {
-  isNetworkError,
-  listSyncDevices,
-  removeSyncDevice,
-  type SyncDevice,
-} from "../api/client";
+
+import { isNetworkError, listSyncDevices, removeSyncDevice, type SyncDevice } from "../api/client";
 import { useServerReachable } from "../api/reachability";
 import {
   describeDownload,
@@ -15,7 +11,7 @@ import {
   type SetupStep,
 } from "../local/copy";
 import { canKeepCopy, getLocalCopy } from "../local/transport";
-import { errorMessage, sectionLabel } from "../utils";
+import { errorMessage } from "../utils";
 
 /** What the device is called in the server's list of devices, e.g. `iPhone (Firefox)`. */
 function defaultDeviceName(): string {
@@ -44,18 +40,16 @@ function defaultDeviceName(): string {
 /** iOS deletes a site's storage after 7 days without a visit, except for apps on the Home Screen. */
 function needsHomeScreen(): boolean {
   const ios =
-    /iPhone|iPad/.test(navigator.userAgent) ||
-    (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    /iPhone|iPad/.test(navigator.userAgent)
+    || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const standalone =
-    window.matchMedia("(display-mode: standalone)").matches ||
-    (navigator as { standalone?: boolean }).standalone === true;
+    window.matchMedia("(display-mode: standalone)").matches
+    || (navigator as { standalone?: boolean }).standalone === true;
   return ios && !standalone;
 }
 
 function formatBytes(bytes: number): string {
-  return bytes >= 1e9
-    ? `${(bytes / 1e9).toFixed(1)} GB`
-    : `${Math.round(bytes / 1e6)} MB`;
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 }
 
 const muted = {
@@ -121,9 +115,7 @@ function DeviceList({ active, own }: { active: boolean; own: number | null }) {
   if (devices === null) return null;
   return (
     <div style={{ marginTop: 16 }}>
-      <div style={{ fontSize: 13, fontWeight: 600 }}>
-        Devices keeping a copy
-      </div>
+      <div style={{ fontSize: 13, fontWeight: 600 }}>Devices keeping a copy</div>
       {devices.length === 0 && <p style={muted}>None.</p>}
       <ul style={{ listStyle: "none", padding: 0, margin: "4px 0 0" }}>
         {devices.map((device) => (
@@ -139,9 +131,7 @@ function DeviceList({ active, own }: { active: boolean; own: number | null }) {
           >
             <span>
               {device.name}{" "}
-              <span style={{ color: "var(--text-muted)" }}>
-                (replica {device.replica})
-              </span>
+              <span style={{ color: "var(--text-muted)" }}>(replica {device.replica})</span>
             </span>
             <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
               {device.last_sync_at !== null
@@ -149,11 +139,12 @@ function DeviceList({ active, own }: { active: boolean; own: number | null }) {
                 : "not synced since enrolling"}
             </span>
             {device.replica === own ? (
-              <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                This device
-              </span>
+              <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>This device</span>
             ) : (
-              <button onClick={() => remove(device)} style={{ fontSize: 12 }}>
+              <button
+                onClick={() => remove(device)}
+                style={{ fontSize: 12 }}
+              >
                 Remove
               </button>
             )}
@@ -195,9 +186,7 @@ export default function LocalCopySettings() {
       navigator.storage.estimate(),
       navigator.storage.persisted?.() ?? Promise.resolve(false),
     ])
-      .then(([estimate, persisted]) =>
-        setStorage({ usage: estimate.usage ?? 0, persisted }),
-      )
+      .then(([estimate, persisted]) => setStorage({ usage: estimate.usage ?? 0, persisted }))
       .catch(() => {});
   }, [local.active, local.lastSyncAt]);
 
@@ -217,9 +206,7 @@ export default function LocalCopySettings() {
   async function disable() {
     setError(null);
     const unsynced =
-      local.dirty > 0
-        ? ` Its ${local.dirty} changes are sent to the server first.`
-        : "";
+      local.dirty > 0 ? ` Its ${local.dirty} changes are sent to the server first.` : "";
     if (
       !window.confirm(
         `Stop keeping a copy on this device?${unsynced} Afterwards, this device works only while it can reach the server.`,
@@ -251,11 +238,7 @@ export default function LocalCopySettings() {
   }
 
   async function setUpAgain() {
-    if (
-      !window.confirm(
-        "Set up the copy again? Changes made here since the last sync are lost.",
-      )
-    )
+    if (!window.confirm("Set up the copy again? Changes made here since the last sync are lost."))
       return;
     try {
       await disableLocalCopy(true);
@@ -294,16 +277,18 @@ export default function LocalCopySettings() {
           flexWrap: "wrap",
         }}
       >
-        <button onClick={enable} disabled={step !== null}>
-          {copy && !copy.ready
-            ? "Finish Setting Up"
-            : "Keep a Copy on This Device"}
+        <button
+          onClick={enable}
+          disabled={step !== null}
+        >
+          {copy && !copy.ready ? "Finish Setting Up" : "Keep a Copy on This Device"}
         </button>
         {step && (
-          <span role="status" className="secondary-text">
-            {(step !== "Registering this device" && describeDownload(local)) ||
-              step}
-            …
+          <span
+            role="status"
+            className="secondary-text"
+          >
+            {(step !== "Registering this device" && describeDownload(local)) || step}…
           </span>
         )}
       </div>
@@ -315,8 +300,8 @@ export default function LocalCopySettings() {
     body = (
       <>
         <p style={{ margin: 0, color: "var(--warning)" }}>
-          The server no longer has this device, e.g. because it was removed
-          there. Its copy has to be set up again.
+          The server no longer has this device, e.g. because it was removed there. Its copy has to
+          be set up again.
         </p>
         <button
           onClick={setUpAgain}
@@ -334,9 +319,7 @@ export default function LocalCopySettings() {
               marginLeft: 12,
             }}
           >
-            {(step !== "Registering this device" && describeDownload(local)) ||
-              step}
-            …
+            {(step !== "Registering this device" && describeDownload(local)) || step}…
           </span>
         )}
       </>
@@ -350,30 +333,31 @@ export default function LocalCopySettings() {
           {local.lastSyncAt
             ? `, last synced ${new Date(local.lastSyncAt * 1000).toLocaleString()}`
             : ""}
-          .
-          {local.dirty > 0 && ` ${local.dirty} changes are waiting to be sent.`}
+          .{local.dirty > 0 && ` ${local.dirty} changes are waiting to be sent.`}
           {local.conflicts > 0 && (
             <>
               {" "}
-              <Link to="/conflicts">{local.conflicts} conflicts</Link> need
-              resolving.
+              <Link to="/conflicts">{local.conflicts} conflicts</Link> need resolving.
             </>
           )}
         </p>
         {storage && (
           <p style={muted}>
             Uses {formatBytes(storage.usage)} of this browser's storage.
-            {!storage.persisted &&
-              " The browser may delete it when storage runs low: sync before that can happen."}
+            {!storage.persisted
+              && " The browser may delete it when storage runs low: sync before that can happen."}
           </p>
         )}
         {needsHomeScreen() && (
           <p style={{ ...muted, color: "var(--warning)" }}>
-            Use spares from the Home Screen: Safari deletes a website's storage
-            after 7 days without a visit.
+            Use spares from the Home Screen: Safari deletes a website's storage after 7 days without
+            a visit.
           </p>
         )}
-        <button onClick={disable} style={{ marginTop: 8 }}>
+        <button
+          onClick={disable}
+          style={{ marginTop: 8 }}
+        >
           Stop Keeping a Copy
         </button>
       </>
@@ -381,29 +365,26 @@ export default function LocalCopySettings() {
   } else if (!canKeep) {
     body = (
       <p style={{ margin: 0 }}>
-        This browser can't keep a copy of the collection here, e.g. because
-        private windows have no storage for it.
+        This browser can't keep a copy of the collection here, e.g. because private windows have no
+        storage for it.
       </p>
     );
   } else {
     body = (
       <>
         <p style={{ margin: 0 }}>
-          Keep the whole collection on this device, so that every page works
-          offline: reviewing, searching, statistics, and adding and editing
-          notes and tags. It syncs with the server when the app opens, when it
-          is closed or idle, and with the Sync button.
+          Keep the whole collection on this device, so that every page works offline: reviewing,
+          searching, statistics, and adding and editing notes and tags. It syncs with the server
+          when the app opens, when it is closed or idle, and with the Sync button.
         </p>
         <p style={muted}>
-          Typst cards compile here. Other notes changed here are rendered by the
-          server after the next sync; until then they show as they were, or as
-          their text.
+          Typst cards compile here. Other notes changed here are rendered by the server after the
+          next sync; until then they show as they were, or as their text.
         </p>
         {needsHomeScreen() && (
           <p style={{ ...muted, color: "var(--warning)" }}>
-            On iPhone and iPad, add spares to the Home Screen first and set this
-            up there: Safari deletes a website's storage after 7 days without a
-            visit.
+            On iPhone and iPad, add spares to the Home Screen first and set this up there: Safari
+            deletes a website's storage after 7 days without a visit.
           </p>
         )}
         {setUp}
@@ -412,8 +393,8 @@ export default function LocalCopySettings() {
   }
 
   return (
-    <fieldset style={{ border: "none", padding: 0, margin: "24px 0 0" }}>
-      <legend style={{ ...sectionLabel, padding: 0 }}>This Device</legend>
+    <fieldset className="settings-section">
+      <legend className="section-label">This Device</legend>
       {body}
       <DeviceList
         active={local.active}
@@ -428,7 +409,10 @@ export default function LocalCopySettings() {
         </p>
       )}
       {error && (
-        <p role="alert" style={{ marginTop: 8, color: "var(--error)" }}>
+        <p
+          role="alert"
+          style={{ marginTop: 8, color: "var(--error)" }}
+        >
           {error}
         </p>
       )}

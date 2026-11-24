@@ -1,12 +1,6 @@
 import { useEffect, useState } from "react";
-import { sectionLabel } from "../utils";
-import {
-  checkVersion,
-  isOutdated,
-  PAGE_BUILD,
-  reloadToUpdate,
-  useServerVersion,
-} from "../version";
+
+import { checkVersion, isOutdated, PAGE_BUILD, reloadToUpdate, useServerVersion } from "../version";
 
 function formatTime(time: string | null): string {
   return time ? new Date(time).toLocaleString() : "unknown";
@@ -24,8 +18,8 @@ export default function VersionSettings() {
   const served = version?.frontend?.build;
 
   return (
-    <section style={{ marginTop: 24 }}>
-      <div style={sectionLabel}>Version</div>
+    <section className="settings-section">
+      <div className="section-label">Version</div>
       <dl
         style={{
           display: "grid",
@@ -53,8 +47,8 @@ export default function VersionSettings() {
           <>
             <dt>Server</dt>
             <dd style={{ margin: 0 }}>
-              {version.server.version}, built {formatTime(version.server.built)}
-              , running since {formatTime(version.server.started)}
+              {version.server.version}, built {formatTime(version.server.built)}, running since{" "}
+              {formatTime(version.server.started)}
             </dd>
           </>
         )}

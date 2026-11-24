@@ -1,12 +1,8 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  changePassword,
-  deleteAccount,
-  exportAccount,
-  getCredentials,
-} from "../api/client";
-import { errorMessage, sectionLabel } from "../utils";
+
+import { changePassword, deleteAccount, exportAccount, getCredentials } from "../api/client";
+import { errorMessage } from "../utils";
 import DeviceTokens from "./DeviceTokens";
 
 /** The account on the host: its password, its logged-in devices, exporting its collection, and deleting it. */
@@ -38,10 +34,8 @@ export default function AccountSettings() {
   }
 
   return (
-    <fieldset style={{ border: "none", padding: 0, margin: "24px 0 0" }}>
-      <legend style={{ ...sectionLabel, padding: 0 }}>
-        Account{user ? ` (${user})` : ""}
-      </legend>
+    <fieldset className="settings-section">
+      <legend className="section-label">Account{user ? ` (${user})` : ""}</legend>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -76,7 +70,10 @@ export default function AccountSettings() {
           minLength={8}
           required
         />
-        <button type="submit" disabled={busy}>
+        <button
+          type="submit"
+          disabled={busy}
+        >
           Change password
         </button>
       </form>
@@ -124,7 +121,10 @@ export default function AccountSettings() {
         </p>
       )}
       {error && (
-        <p role="alert" style={{ marginTop: 8, color: "var(--error)" }}>
+        <p
+          role="alert"
+          style={{ marginTop: 8, color: "var(--error)" }}
+        >
           {error}
         </p>
       )}
