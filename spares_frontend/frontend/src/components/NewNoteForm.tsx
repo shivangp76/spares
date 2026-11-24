@@ -1,18 +1,14 @@
-import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import CodeMirror, { type ReactCodeMirrorRef } from "@uiw/react-codemirror";
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
+
 import { createNotes, listParsers, renderNote } from "../api/client";
+import { askConfirm, showNotice } from "../ask";
 import { EDITOR_TIPS, useEditorSetup } from "../hooks/useEditorSetup";
 import { useParserSyntax } from "../hooks/useParserSyntax";
 import { useVimKeybindings } from "../preferences";
 import { useResolvedTheme } from "../theme";
 import type { NoteResponse, ParserResponse } from "../types/spares";
-import {
-  errorMessage,
-  formatNoteId,
-  insertBlock,
-  insertInline,
-  insertSource,
-} from "../utils";
+import { errorMessage, formatNoteId, insertBlock, insertInline, insertSource } from "../utils";
 import { NO_WRITE_WARNING, useVimCommands } from "../vimCommands";
 import InsertAudioButton from "./InsertAudioButton";
 import InsertImageButton from "./InsertImageButton";
@@ -58,10 +54,7 @@ export default function NewNoteForm({
   const theme = useResolvedTheme();
   const [parsers, setParsers] = useState<ParserResponse[] | null>(null);
   const [parserId, setParserId] = useState<number | null>(null);
-  const editor = useEditorSetup(
-    parsers?.find((p) => p.id === parserId)?.name,
-    parserId,
-  );
+  const editor = useEditorSetup(parsers?.find((p) => p.id === parserId)?.name, parserId);
   const vimEnabled = useVimKeybindings();
   const [data, setData] = useState("");
   const dataEditorRef = useRef<ReactCodeMirrorRef>(null);
@@ -83,8 +76,16 @@ export default function NewNoteForm({
       .catch((e) => setError(errorMessage(e)));
   }, []);
 
-  function cancel() {
-    if (!unsaved || window.confirm("Discard this new note?")) onCancel();
+  async function cancel() {
+    if (
+      !unsaved
+      || (await askConfirm({
+        title: "Discard this new note?",
+        confirmLabel: "Discard",
+        danger: true,
+      }))
+    )
+      onCancel();
   }
 
   useImperativeHandle(ref, () => ({
@@ -138,9 +139,10 @@ export default function NewNoteForm({
         await renderNote(note.id);
       } catch (e) {
         // The note exists, so still hand it over
-        window.alert(
-          `Note ${formatNoteId(note.id)} created, but ${errorMessage(e)}`,
-        );
+        void showNotice({
+          title: `Note ${formatNoteId(note.id)} created`,
+          message: `But ${errorMessage(e)}`,
+        });
       }
       onCreated(note);
     } catch (e) {
@@ -172,7 +174,10 @@ export default function NewNoteForm({
         >
           {!parsers && <option>Loading…</option>}
           {parsers?.map((p) => (
-            <option key={p.id} value={p.id}>
+            <option
+              key={p.id}
+              value={p.id}
+            >
               {p.name} ({p.id})
             </option>
           ))}
@@ -208,9 +213,7 @@ export default function NewNoteForm({
             <InsertAudioButton
               parserId={parserId}
               onInsert={(snippet) =>
-                setData(
-                  insertInline(dataEditorRef.current?.view, data, snippet),
-                )
+                setData(insertInline(dataEditorRef.current?.view, data, snippet))
               }
             />
             <InsertImageButton

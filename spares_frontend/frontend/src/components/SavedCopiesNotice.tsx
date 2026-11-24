@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { getNotesVcsStatus, removeSavedCopies, type NotesVcsStatus } from '../api/client';
-import { docUrl } from '../help/pages';
-import { errorMessage } from '../utils';
-import HelpDialog from './HelpDialog';
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 
-const MANUAL = { label: 'Files spares overwrote', file: 'workflows.md', heading: 'Files spares overwrote' };
+import { getNotesVcsStatus, removeSavedCopies, type NotesVcsStatus } from "../api/client";
+import { askConfirm } from "../ask";
+import { docUrl } from "../help/pages";
+import { errorMessage } from "../utils";
+import HelpDialog from "./HelpDialog";
+
+const MANUAL = {
+  label: "Files spares overwrote",
+  file: "workflows.md",
+  heading: "Files spares overwrote",
+};
 
 /**
  * Copies of files spares overwrote in its notes repository without having written them, which may
@@ -23,21 +29,30 @@ export default function SavedCopiesNotice() {
   // A push or a reconcile can save copies at any time, so look again when the tab is returned to
   useEffect(() => {
     refresh();
-    window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, [refresh]);
 
   const copies = status?.saved_copies ?? [];
   if (copies.length === 0) return null;
-  const differing = copies.filter(c => !c.matches_current).length;
+  const differing = copies.filter((c) => !c.matches_current).length;
 
   async function remove() {
-    const question = differing > 0
-      ? `Delete all ${copies.length} saved copies? ${differing} differ from the current file, so may hold edits that are nowhere else.`
-      : `Delete all ${copies.length} saved copies? Each matches the current file.`;
-    if (!window.confirm(question)) return;
+    const message =
+      differing > 0
+        ? `${differing} differ from the current file, so may hold edits that are nowhere else.`
+        : "Each matches the current file.";
+    if (
+      !(await askConfirm({
+        title: `Delete all ${copies.length} saved copies?`,
+        message,
+        confirmLabel: "Delete",
+        danger: true,
+      }))
+    )
+      return;
     try {
-      await removeSavedCopies(copies.map(c => c.path));
+      await removeSavedCopies(copies.map((c) => c.path));
       setOpen(false);
       setError(null);
       refresh();
@@ -51,7 +66,7 @@ export default function SavedCopiesNotice() {
       <button
         onClick={() => setOpen(true)}
         className="navbar-button"
-        style={{ color: 'var(--warning)' }}
+        style={{ color: "var(--warning)" }}
         title="Spares overwrote files in its notes repository that it did not write, and saved copies of them"
       >
         Overwritten files saved ({copies.length})
@@ -61,19 +76,28 @@ export default function SavedCopiesNotice() {
           title="Overwritten files saved"
           wide
           onClose={() => setOpen(false)}
-          intro={<>
-            Spares overwrote or removed these files in its notes repository, which it did not write
-            (for example, edits made there by hand instead of in your clone), and saved copies of
-            them in <code>{status?.overwritten_dir}</code>. See <Link to={docUrl(MANUAL)}>{MANUAL.label}</Link>.
-          </>}
+          intro={
+            <>
+              Spares overwrote or removed these files in its notes repository, which it did not
+              write (for example, edits made there by hand instead of in your clone), and saved
+              copies of them in <code>{status?.overwritten_dir}</code>. See{" "}
+              <Link to={docUrl(MANUAL)}>{MANUAL.label}</Link>.
+            </>
+          }
         >
           <ul style={{ fontSize: 14, paddingLeft: 18 }}>
-            {copies.map(c => (
+            {copies.map((c) => (
               <li key={c.path}>
-                <code>{c.path}</code>{' '}
-                {c.matches_current
-                  ? <span style={{ color: 'var(--text-secondary)' }}>same as the current file, so nothing is lost</span>
-                  : <span style={{ color: 'var(--warning)' }}>differs from the current file: check it for edits to keep</span>}
+                <code>{c.path}</code>{" "}
+                {c.matches_current ? (
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    same as the current file, so nothing is lost
+                  </span>
+                ) : (
+                  <span style={{ color: "var(--warning)" }}>
+                    differs from the current file: check it for edits to keep
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -81,7 +105,7 @@ export default function SavedCopiesNotice() {
             To keep an edit from a copy, copy it into your clone and push it. Once you have checked
             them, delete the copies.
           </p>
-          {error && <p style={{ fontSize: 14, color: 'var(--error)' }}>{error}</p>}
+          {error && <p style={{ fontSize: 14, color: "var(--error)" }}>{error}</p>}
           <button onClick={remove}>Delete these copies</button>
         </HelpDialog>
       )}

@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+
 import {
   createImageOcclusion,
   fetchImageOcclusionFile,
   getImageOcclusionEditorConfig,
 } from "../api/client";
-import type {
-  ImageOcclusionData,
-  ImageOcclusionEditorConfig,
-} from "../types/spares";
+import { askConfirm } from "../ask";
+import type { ImageOcclusionData, ImageOcclusionEditorConfig } from "../types/spares";
 import { errorMessage } from "../utils";
 
 /** Set on the editor's window by the `ext-spares` svgedit extension when it is embedded. */
@@ -46,8 +45,7 @@ const EDITOR_PATH = "/svgedit/src/editor/index.html";
 function imageSize(url: string): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () =>
-      resolve({ width: img.naturalWidth, height: img.naturalHeight });
+    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
     img.onerror = () => reject(new Error("The image could not be read"));
     img.src = url;
   });
@@ -101,17 +99,12 @@ export default function ImageOcclusionEditor(props: Props) {
   useEffect(() => {
     function connect() {
       const found = (
-        iframeRef.current?.contentWindow as
-          (Window & { sparesBridge?: SparesBridge }) | null
+        iframeRef.current?.contentWindow as (Window & { sparesBridge?: SparesBridge }) | null
       )?.sparesBridge;
       if (found) found.ready.then(() => setBridge(found));
     }
     function onMessage(event: MessageEvent) {
-      if (
-        event.origin === window.location.origin &&
-        event.data?.type === "spares:ready"
-      )
-        connect();
+      if (event.origin === window.location.origin && event.data?.type === "spares:ready") connect();
     }
     window.addEventListener("message", onMessage);
     const iframe = iframeRef.current;
@@ -165,11 +158,14 @@ export default function ImageOcclusionEditor(props: Props) {
       return;
     }
     if (
-      loaded &&
-      bridge.isDirty() &&
-      !window.confirm(
-        "Replace the image? The clozes drawn so far are discarded.",
-      )
+      loaded
+      && bridge.isDirty()
+      && !(await askConfirm({
+        title: "Replace the image?",
+        message: "The clozes drawn so far are discarded.",
+        confirmLabel: "Replace",
+        danger: true,
+      }))
     )
       return;
     setError(null);
@@ -212,11 +208,7 @@ export default function ImageOcclusionEditor(props: Props) {
       const svg = bridge.getClozesSvg();
       if (props.mode === "new") {
         if (!image) throw new Error("Choose an image first");
-        const { snippet } = await createImageOcclusion(
-          props.parserId,
-          image,
-          svg,
-        );
+        const { snippet } = await createImageOcclusion(props.parserId, image, svg);
         props.onCreated(snippet);
       } else {
         await props.onSave(svg);
@@ -228,11 +220,15 @@ export default function ImageOcclusionEditor(props: Props) {
     }
   }
 
-  function close() {
+  async function close() {
     if (
-      loaded &&
-      bridge?.isDirty() &&
-      !window.confirm("Discard the changes to this image occlusion?")
+      loaded
+      && bridge?.isDirty()
+      && !(await askConfirm({
+        title: "Discard the changes to this image occlusion?",
+        confirmLabel: "Discard",
+        danger: true,
+      }))
     )
       return;
     onClose();

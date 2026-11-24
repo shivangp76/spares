@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+
 import { uploadAudio } from "../api/client";
-import {
-  canRecordAudio,
-  recordingFile,
-  recordingMimeType,
-} from "../audioRecording";
+import { askConfirm } from "../ask";
+import { canRecordAudio, recordingFile, recordingMimeType } from "../audioRecording";
 import { errorMessage } from "../utils";
 
 type State = "idle" | "starting" | "recording" | "recorded" | "uploading";
@@ -88,10 +86,7 @@ export default function AudioRecorder({
     }
     streamRef.current = stream;
     const mimeType = recordingMimeType();
-    const recorder = new MediaRecorder(
-      stream,
-      mimeType ? { mimeType } : undefined,
-    );
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     const chunks: Blob[] = [];
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data);
@@ -119,10 +114,7 @@ export default function AudioRecorder({
     setError(null);
     setState("uploading");
     try {
-      const { snippet } = await uploadAudio(
-        parserId,
-        await recordingFile(recording),
-      );
+      const { snippet } = await uploadAudio(parserId, await recordingFile(recording));
       onInserted(snippet);
     } catch (e) {
       setError(errorMessage(e));
@@ -131,10 +123,14 @@ export default function AudioRecorder({
   }
 
   /** Asks before throwing a recording away. */
-  function confirmDiscard(): boolean {
+  async function confirmDiscard(): Promise<boolean> {
     return (
-      (state !== "recording" && !recording) ||
-      window.confirm("Discard the recording?")
+      (state !== "recording" && !recording)
+      || askConfirm({
+        title: "Discard the recording?",
+        confirmLabel: "Discard",
+        danger: true,
+      })
     );
   }
 
@@ -145,17 +141,25 @@ export default function AudioRecorder({
       aria-labelledby="audio-recorder-title"
       onClose={onClose}
       onCancel={(e) => {
-        if (state === "uploading" || !confirmDiscard()) e.preventDefault();
+        // Asked after the dialog is kept open, and closed once the answer is yes
+        if (state === "uploading") e.preventDefault();
+        else if (state === "recording" || recording) {
+          e.preventDefault();
+          void confirmDiscard().then((ok) => ok && dialogRef.current?.close());
+        }
       }}
     >
       <div className="audio-recorder-content">
-        <h3 id="audio-recorder-title" style={{ margin: "0 0 12px" }}>
+        <h3
+          id="audio-recorder-title"
+          style={{ margin: "0 0 12px" }}
+        >
           Record audio
         </h3>
         {!supported ? (
           <p className="secondary-text">
-            This browser can't record audio here. Microphones are only available
-            on pages served over HTTPS or from localhost.
+            This browser can't record audio here. Microphones are only available on pages served
+            over HTTPS or from localhost.
           </p>
         ) : (
           <>
@@ -179,7 +183,8 @@ export default function AudioRecorder({
               ) : (
                 <button
                   onClick={() => {
-                    if (!recording || confirmDiscard()) void start();
+                    if (!recording) void start();
+                    else void confirmDiscard().then((ok) => ok && void start());
                   }}
                   disabled={state === "starting" || state === "uploading"}
                   autoFocus
@@ -199,17 +204,16 @@ export default function AudioRecorder({
                     fontVariantNumeric: "tabular-nums",
                   }}
                 >
-                  <span className="audio-recorder-dot" aria-hidden="true" />
+                  <span
+                    className="audio-recorder-dot"
+                    aria-hidden="true"
+                  />
                   Recording {formatElapsed(elapsed)}
                 </span>
               )}
-              {state === "starting" && (
-                <span className="hint">Waiting for the microphone…</span>
-              )}
+              {state === "starting" && <span className="hint">Waiting for the microphone…</span>}
               {state === "idle" && !error && (
-                <span className="hint">
-                  The clip is inserted as a link at the cursor.
-                </span>
+                <span className="hint">The clip is inserted as a link at the cursor.</span>
               )}
             </div>
             {recordingUrl && state !== "recording" && (
@@ -222,11 +226,7 @@ export default function AudioRecorder({
           </>
         )}
         {error && (
-          <p
-            style={{ fontSize: 13, color: "var(--error)", margin: "12px 0 0" }}
-          >
-            {error}
-          </p>
+          <p style={{ fontSize: 13, color: "var(--error)", margin: "12px 0 0" }}>{error}</p>
         )}
         <div
           style={{
@@ -238,7 +238,7 @@ export default function AudioRecorder({
         >
           <button
             onClick={() => {
-              if (confirmDiscard()) dialogRef.current?.close();
+              void confirmDiscard().then((ok) => ok && dialogRef.current?.close());
             }}
             disabled={state === "uploading"}
             className="touch-target-small"

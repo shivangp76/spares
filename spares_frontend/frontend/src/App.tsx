@@ -1,5 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
+
+import { AskDialogHost } from "./components/AskDialog";
 import Navbar from "./components/Navbar";
 import { useAuth } from "./hooks/useAuth";
 
@@ -35,26 +37,83 @@ function NavbarLayout() {
 export default function App() {
   return (
     <Suspense fallback={<div style={{ padding: 24 }}>Loading…</div>}>
+      <AskDialogHost />
       <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/signup" element={<SignupPage />} />
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route
+          path="/login"
+          element={<LoginPage />}
+        />
+        <Route
+          path="/signup"
+          element={<SignupPage />}
+        />
+        <Route
+          path="/reset-password"
+          element={<ResetPasswordPage />}
+        />
         <Route element={<NavbarLayout />}>
-          <Route path="/notes" element={<NotesPage />} />
-          <Route path="/graph" element={<GraphPage />} />
-          <Route path="/cards" element={<CardsPage />} />
-          <Route path="/tags" element={<TagsPage />} />
-          <Route path="/parsers" element={<ParsersPage />} />
-          <Route path="/keywords" element={<KeywordsPage />} />
-          <Route path="/image-occlusion" element={<ImageOcclusionPage />} />
-          <Route path="/review" element={<ReviewPage />} />
-          <Route path="/statistics" element={<StatisticsPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/conflicts" element={<ConflictsPage />} />
-          <Route path="/history" element={<HistoryPage />} />
-          <Route path="/manual/:page?" element={<ManualPage />} />
+          <Route
+            path="/notes"
+            element={<NotesPage />}
+          />
+          <Route
+            path="/graph"
+            element={<GraphPage />}
+          />
+          <Route
+            path="/cards"
+            element={<CardsPage />}
+          />
+          <Route
+            path="/tags"
+            element={<TagsPage />}
+          />
+          <Route
+            path="/parsers"
+            element={<ParsersPage />}
+          />
+          <Route
+            path="/keywords"
+            element={<KeywordsPage />}
+          />
+          <Route
+            path="/image-occlusion"
+            element={<ImageOcclusionPage />}
+          />
+          <Route
+            path="/review"
+            element={<ReviewPage />}
+          />
+          <Route
+            path="/statistics"
+            element={<StatisticsPage />}
+          />
+          <Route
+            path="/settings"
+            element={<SettingsPage />}
+          />
+          <Route
+            path="/conflicts"
+            element={<ConflictsPage />}
+          />
+          <Route
+            path="/history"
+            element={<HistoryPage />}
+          />
+          <Route
+            path="/manual/:page?"
+            element={<ManualPage />}
+          />
         </Route>
-        <Route path="*" element={<Navigate to="/review" replace />} />
+        <Route
+          path="*"
+          element={
+            <Navigate
+              to="/review"
+              replace
+            />
+          }
+        />
       </Routes>
     </Suspense>
   );

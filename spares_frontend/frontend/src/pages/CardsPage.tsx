@@ -16,6 +16,7 @@ import {
   searchCardsPage,
   updateCards,
 } from "../api/client";
+import { askText } from "../ask";
 import BulkActionBar, {
   Checkbox,
   type BulkAction,
@@ -588,14 +589,19 @@ export default function CardsPage() {
 
   const savedSearches = useSavedSearches();
 
-  function handleSaveSearch() {
+  async function handleSaveSearch() {
     const q = query.trim();
     if (!q) return;
-    const name = window.prompt(
-      "Save this search as:",
-      savedSearches.saved.find((s) => s.query === q)?.name ?? "",
-    );
-    if (name?.trim()) void savedSearches.save(name.trim(), q);
+    const name = await askText({
+      title: "Save this search",
+      message: q,
+      confirmLabel: "Save",
+      input: {
+        label: "Name",
+        initial: savedSearches.saved.find((s) => s.query === q)?.name ?? "",
+      },
+    });
+    if (name) void savedSearches.save(name, q);
   }
 
   function handleClear() {

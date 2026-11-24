@@ -19,6 +19,7 @@ import {
   searchNotes,
   searchNotesPage,
 } from "../api/client";
+import { askConfirm, askText } from "../ask";
 import ActionResult, { type ActionOutcome } from "../components/ActionResult";
 import BulkActionBar, { Checkbox, type BulkAction } from "../components/BulkActionBar";
 import { FILTERED_TAG_ACTION } from "../components/bulkActions";
@@ -434,14 +435,19 @@ export default function NotesPage() {
 
   const savedSearches = useSavedSearches();
 
-  function handleSaveSearch() {
+  async function handleSaveSearch() {
     const q = query.trim();
     if (!q) return;
-    const name = window.prompt(
-      "Save this search as:",
-      savedSearches.saved.find((s) => s.query === q)?.name ?? "",
-    );
-    if (name?.trim()) void savedSearches.save(name.trim(), q);
+    const name = await askText({
+      title: "Save this search",
+      message: q,
+      confirmLabel: "Save",
+      input: {
+        label: "Name",
+        initial: savedSearches.saved.find((s) => s.query === q)?.name ?? "",
+      },
+    });
+    if (name) void savedSearches.save(name, q);
   }
 
   function startNewNote() {
@@ -575,7 +581,13 @@ export default function NotesPage() {
           };
         }
         const summary = shareSummary(await fetchShareSummary(query), count);
-        if (!window.confirm(`${summary}\n\nDownload shared.zip?`))
+        if (
+          !(await askConfirm({
+            title: "Download shared.zip?",
+            message: summary,
+            confirmLabel: "Download",
+          }))
+        )
           return { message: "Not exported.", eventIds: [] };
         downloadBlob("shared.zip", await shareBundle(query));
         return { message: `Exported to shared.zip. ${summary}`, eventIds: [] };

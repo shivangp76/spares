@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { changePassword, deleteAccount, exportAccount, getCredentials } from "../api/client";
+import { askText } from "../ask";
 import { errorMessage } from "../utils";
 import DeviceTokens from "./DeviceTokens";
 
@@ -97,10 +98,14 @@ export default function AccountSettings() {
         <button
           disabled={busy}
           className="error-text"
-          onClick={() => {
-            const password = window.prompt(
-              "This deletes your account and your whole collection on this host. Type your password to delete it.",
-            );
+          onClick={async () => {
+            const password = await askText({
+              title: "Delete your account?",
+              message: "This deletes your account and your whole collection on this host.",
+              confirmLabel: "Delete my account",
+              danger: true,
+              input: { label: "Password", type: "password" },
+            });
             if (!password) return;
             void run(async () => {
               await deleteAccount(password);

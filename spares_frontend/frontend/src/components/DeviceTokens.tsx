@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
-import {
-  listDeviceTokens,
-  revokeDeviceToken,
-  type DeviceToken,
-} from "../api/client";
+
+import { listDeviceTokens, revokeDeviceToken, type DeviceToken } from "../api/client";
+import { askConfirm } from "../ask";
 import { errorMessage, td, th } from "../utils";
 
 const formatTime = (at: number | null) =>
@@ -40,9 +38,12 @@ export default function DeviceTokens() {
         ? ""
         : ` Its copy of the collection (replica ${device.replica}) can no longer sync, so changes it has not synced are lost.`;
     if (
-      !window.confirm(
-        `Log out "${device.name}"? It needs \`spares login\` to reach this host again.${copy}`,
-      )
+      !(await askConfirm({
+        title: `Log out "${device.name}"?`,
+        message: `It needs \`spares login\` to reach this host again.${copy}`,
+        confirmLabel: "Log out",
+        danger: true,
+      }))
     )
       return;
     setBusy(device.id);
@@ -63,9 +64,7 @@ export default function DeviceTokens() {
     <div style={{ marginTop: 16 }}>
       <div style={{ fontSize: 14, fontWeight: 600 }}>Logged-in devices</div>
       {devices && devices.length === 0 && (
-        <p
-          style={{ fontSize: 13, color: "var(--text-muted)", margin: "4px 0" }}
-        >
+        <p style={{ fontSize: 13, color: "var(--text-muted)", margin: "4px 0" }}>
           No device is logged in with <code>spares login</code>.
         </p>
       )}
@@ -87,9 +86,7 @@ export default function DeviceTokens() {
                   <td style={td}>{device.name}</td>
                   <td style={td}>
                     {device.scope === "sync" ? "Sync only" : "Everything"}
-                    {device.replica === null
-                      ? ""
-                      : `, keeps a copy (replica ${device.replica})`}
+                    {device.replica === null ? "" : `, keeps a copy (replica ${device.replica})`}
                   </td>
                   <td style={td}>{formatTime(device.created_at)}</td>
                   <td style={td}>{formatTime(device.last_used_at)}</td>
@@ -117,7 +114,10 @@ export default function DeviceTokens() {
         </p>
       )}
       {error && (
-        <p role="alert" style={{ marginTop: 8, color: "var(--error)" }}>
+        <p
+          role="alert"
+          style={{ marginTop: 8, color: "var(--error)" }}
+        >
           {error}
         </p>
       )}

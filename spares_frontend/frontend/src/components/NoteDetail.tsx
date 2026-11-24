@@ -1,15 +1,7 @@
-import {
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import CodeMirror, {
-  EditorView,
-  type ReactCodeMirrorRef,
-} from "@uiw/react-codemirror";
 import { getCM } from "@replit/codemirror-vim";
+import CodeMirror, { EditorView, type ReactCodeMirrorRef } from "@uiw/react-codemirror";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+
 import {
   getNoteRender,
   isNetworkError,
@@ -18,14 +10,11 @@ import {
   updateNote,
   updateNoteImageOcclusion,
 } from "../api/client";
+import { askConfirm } from "../ask";
 import { EDITOR_TIPS, useEditorSetup } from "../hooks/useEditorSetup";
 import { useVimKeybindings } from "../preferences";
 import { useResolvedTheme } from "../theme";
-import type {
-  ImageOcclusionData,
-  NoteRenderResponse,
-  NoteResponse,
-} from "../types/spares";
+import type { ImageOcclusionData, NoteRenderResponse, NoteResponse } from "../types/spares";
 import {
   SYNC_CONFLICT_TAG,
   errorMessage,
@@ -120,40 +109,26 @@ export default function NoteDetail({
         : editor.dataExtensions,
     [live, editor.dataExtensions],
   );
-  const [imageOcclusions, setImageOcclusions] = useState<ImageOcclusionData[]>(
-    [],
-  );
-  const [imageOcclusionsError, setImageOcclusionsError] = useState<
-    string | null
-  >(null);
+  const [imageOcclusions, setImageOcclusions] = useState<ImageOcclusionData[]>([]);
+  const [imageOcclusionsError, setImageOcclusionsError] = useState<string | null>(null);
   const [editingOcclusion, setEditingOcclusion] = useState<{
     index: number;
     occlusion: ImageOcclusionData;
   } | null>(null);
   const [tagsContent, setTagsContent] = useState(note.tags.join("\n"));
   const [savedTags, setSavedTags] = useState(tagsContent);
-  const [keywordsContent, setKeywordsContent] = useState(
-    note.keywords.join("\n"),
-  );
+  const [keywordsContent, setKeywordsContent] = useState(note.keywords.join("\n"));
   const [savedKeywords, setSavedKeywords] = useState(keywordsContent);
   const unsaved =
-    dataContent !== savedData ||
-    tagsContent !== savedTags ||
-    keywordsContent !== savedKeywords;
-  const [saveStatus, setSaveStatus] = useState<
-    "idle" | "saving" | "saved" | "error"
-  >("idle");
+    dataContent !== savedData || tagsContent !== savedTags || keywordsContent !== savedKeywords;
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   // Bumped after each save so the compiled note is refetched
   const [renderVersion, setRenderVersion] = useState(0);
   const [render, setRender] = useState<
-    | { version: number; result: NoteRenderResponse }
-    | { version: number; error: string }
-    | null
+    { version: number; result: NoteRenderResponse } | { version: number; error: string } | null
   >(null);
-  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">(
-    "idle",
-  );
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
 
   useEffect(() => {
     let cancelled = false;
@@ -162,8 +137,7 @@ export default function NoteDetail({
         if (!cancelled) setRender({ version: renderVersion, result });
       },
       (e: unknown) => {
-        if (!cancelled)
-          setRender({ version: renderVersion, error: errorMessage(e) });
+        if (!cancelled) setRender({ version: renderVersion, error: errorMessage(e) });
       },
     );
     return () => {
@@ -181,8 +155,7 @@ export default function NoteDetail({
         }
       },
       (e: unknown) => {
-        if (!cancelled && !isNetworkError(e))
-          setImageOcclusionsError(errorMessage(e));
+        if (!cancelled && !isNetworkError(e)) setImageOcclusionsError(errorMessage(e));
       },
     );
     return () => {
@@ -219,9 +192,7 @@ export default function NoteDetail({
   });
 
   /** Renders the updated note and hands it to the caller. Returns the render error, if any. */
-  async function renderAndNotify(
-    updated: NoteResponse,
-  ): Promise<string | null> {
+  async function renderAndNotify(updated: NoteResponse): Promise<string | null> {
     // Render before notifying so callers see the regenerated files
     let renderError: string | null = null;
     try {
@@ -292,8 +263,15 @@ export default function NoteDetail({
     setTimeout(() => setCopyStatus("idle"), 2000);
   }
 
-  function close() {
-    if (!unsaved || window.confirm("Discard the unsaved changes to this note?"))
+  async function close() {
+    if (
+      !unsaved
+      || (await askConfirm({
+        title: "Discard the unsaved changes to this note?",
+        confirmLabel: "Discard",
+        danger: true,
+      }))
+    )
       onClose();
   }
 
@@ -321,9 +299,7 @@ export default function NoteDetail({
           marginBottom: saveStatus === "error" ? 8 : 16,
         }}
       >
-        <h3 style={{ margin: 0, fontSize: 16, flex: 1 }}>
-          Note {formatNoteId(note.id)}
-        </h3>
+        <h3 style={{ margin: 0, fontSize: 16, flex: 1 }}>Note {formatNoteId(note.id)}</h3>
         {saveStatus === "saved" && (
           <span style={{ fontSize: 13, color: "var(--success)" }}>Saved</span>
         )}
@@ -350,15 +326,12 @@ export default function NoteDetail({
       </div>
       {/* Below the header so a long error wraps instead of squeezing the title */}
       {saveStatus === "error" && (
-        <div style={{ marginBottom: 16, fontSize: 13, color: "var(--error)" }}>
-          {saveError}
-        </div>
+        <div style={{ marginBottom: 16, fontSize: 13, color: "var(--error)" }}>{saveError}</div>
       )}
       {note.tags.includes(SYNC_CONFLICT_TAG) && (
         <div style={{ marginBottom: 12, fontSize: 13 }}>
-          <span className="sync-conflict-badge">conflict</span> A sync could not
-          merge this note. Resolve it on the laptop with{" "}
-          <code>spares sync conflicts</code>.
+          <span className="sync-conflict-badge">conflict</span> A sync could not merge this note.
+          Resolve it on the laptop with <code>spares sync conflicts</code>.
         </div>
       )}
       {live && (
@@ -369,13 +342,9 @@ export default function NoteDetail({
             padding: "8px 10px",
             borderRadius: 4,
             fontSize: 13,
-            color: liveEditTried
-              ? "var(--tone-red-fg)"
-              : "var(--tone-orange-fg)",
+            color: liveEditTried ? "var(--tone-red-fg)" : "var(--tone-orange-fg)",
             border: `1px solid ${liveEditTried ? "var(--tone-red-border)" : "var(--tone-orange-border)"}`,
-            background: liveEditTried
-              ? "var(--tone-red-bg)"
-              : "var(--tone-orange-bg)",
+            background: liveEditTried ? "var(--tone-red-bg)" : "var(--tone-orange-bg)",
           }}
         >
           {liveEditTried ? (
@@ -383,10 +352,9 @@ export default function NoteDetail({
           ) : (
             <strong>Live note: the data is read-only here. </strong>
           )}
-          Its text comes from{" "}
-          <code>{String(note.custom_data.live_sync_name)}</code> on the laptop,
-          which would overwrite edits made here, so edit that file instead. Tags
-          and keywords can be edited here.
+          Its text comes from <code>{String(note.custom_data.live_sync_name)}</code> on the laptop,
+          which would overwrite edits made here, so edit that file instead. Tags and keywords can be
+          edited here.
         </div>
       )}
 
@@ -434,11 +402,7 @@ export default function NoteDetail({
               }}
             >
               <span aria-hidden="true">📋</span>{" "}
-              {copyStatus === "copied"
-                ? "Copied"
-                : copyStatus === "error"
-                  ? "Copy failed"
-                  : "Copy"}
+              {copyStatus === "copied" ? "Copied" : copyStatus === "error" ? "Copy failed" : "Copy"}
             </button>
             {!live && (
               <>
@@ -446,25 +410,13 @@ export default function NoteDetail({
                   parserId={note.parser_id}
                   tips={vimEnabled ? [...EDITOR_TIPS, VIM_TIP] : EDITOR_TIPS}
                   onInsert={(source) =>
-                    setDataContent(
-                      insertSource(
-                        dataEditorRef.current?.view,
-                        dataContent,
-                        source,
-                      ),
-                    )
+                    setDataContent(insertSource(dataEditorRef.current?.view, dataContent, source))
                   }
                 />
                 <InsertAudioButton
                   parserId={note.parser_id}
                   onInsert={(snippet) =>
-                    setDataContent(
-                      insertInline(
-                        dataEditorRef.current?.view,
-                        dataContent,
-                        snippet,
-                      ),
-                    )
+                    setDataContent(insertInline(dataEditorRef.current?.view, dataContent, snippet))
                   }
                 />
                 <InsertImageButton
@@ -474,13 +426,7 @@ export default function NoteDetail({
                 <InsertImageOcclusionButton
                   parserId={note.parser_id}
                   onInsert={(snippet) =>
-                    setDataContent(
-                      insertBlock(
-                        dataEditorRef.current?.view,
-                        dataContent,
-                        snippet,
-                      ),
-                    )
+                    setDataContent(insertBlock(dataEditorRef.current?.view, dataContent, snippet))
                   }
                 />
               </>
@@ -562,27 +508,19 @@ export default function NoteDetail({
         </div>
         <div>
           <div style={metaLabel}>Created At</div>
-          <div style={{ fontSize: 13 }}>
-            {new Date(note.created_at).toLocaleString()}
-          </div>
+          <div style={{ fontSize: 13 }}>{new Date(note.created_at).toLocaleString()}</div>
         </div>
         <div>
           <div style={metaLabel}>Updated At</div>
-          <div style={{ fontSize: 13 }}>
-            {new Date(note.updated_at).toLocaleString()}
-          </div>
+          <div style={{ fontSize: 13 }}>{new Date(note.updated_at).toLocaleString()}</div>
         </div>
       </div>
 
       {(imageOcclusions.length > 0 || imageOcclusionsError) && (
         <div style={{ marginBottom: 16 }}>
           <div style={metaLabel}>Image Occlusions</div>
-          {imageOcclusionsError && (
-            <div className="error-text-small">{imageOcclusionsError}</div>
-          )}
-          <div
-            style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}
-          >
+          {imageOcclusionsError && <div className="error-text-small">{imageOcclusionsError}</div>}
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
             {imageOcclusions.map((occlusion, index) => (
               <button
                 key={occlusion.clozes_filepath}
@@ -597,8 +535,7 @@ export default function NoteDetail({
                 className="button-tool tool-purple"
                 style={{ padding: "4px 8px", fontSize: 12 }}
               >
-                <span aria-hidden="true">🖼️</span> Edit image occlusion{" "}
-                {index + 1}
+                <span aria-hidden="true">🖼️</span> Edit image occlusion {index + 1}
               </button>
             ))}
           </div>
@@ -616,9 +553,7 @@ export default function NoteDetail({
       {onOpenNote && note.linked_notes && note.linked_notes.length > 0 && (
         <div style={{ marginBottom: 16 }}>
           <div style={metaLabel}>Linked Notes</div>
-          <div
-            style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}
-          >
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
             {note.linked_notes.map((ln, i) => {
               const id = ln.linked_note_id;
               return (
@@ -627,14 +562,11 @@ export default function NoteDetail({
                   onClick={id === null ? undefined : () => onOpenNote(id)}
                   disabled={id === null}
                   title={
-                    id === null
-                      ? "No note matches this keyword"
-                      : (ln.matched_keyword ?? undefined)
+                    id === null ? "No note matches this keyword" : (ln.matched_keyword ?? undefined)
                   }
                   className="button-link button-small"
                 >
-                  {ln.searched_keyword} (
-                  {id === null ? "unmatched" : formatNoteId(id)})
+                  {ln.searched_keyword} ({id === null ? "unmatched" : formatNoteId(id)})
                 </button>
               );
             })}
@@ -649,7 +581,10 @@ export default function NoteDetail({
         />
       )}
       {onOpenNote && localGraph && (
-        <LocalGraph noteId={note.id} onOpenNote={onOpenNote} />
+        <LocalGraph
+          noteId={note.id}
+          onOpenNote={onOpenNote}
+        />
       )}
 
       <div>
@@ -662,10 +597,13 @@ export default function NoteDetail({
             backgroundColor: "var(--bg)",
           }}
         >
-          {render === null && <Skeleton block={160} lines={0} />}
-          {render && "error" in render && (
-            <div className="error-text-small">{render.error}</div>
+          {render === null && (
+            <Skeleton
+              block={160}
+              lines={0}
+            />
           )}
+          {render && "error" in render && <div className="error-text-small">{render.error}</div>}
           {render && "result" in render && (
             <CardRenderer
               path={render.result.rendered_path}
