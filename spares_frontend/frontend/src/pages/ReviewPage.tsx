@@ -1,14 +1,6 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { onDataChanged } from "../dataVersion";
+
 import {
   ApiError,
   cachedReviewHistory,
@@ -34,37 +26,37 @@ import {
   undoEvent,
   updateCards,
 } from "../api/client";
-import { usePendingRender } from "../local/copy";
-import { convertAhead } from "../local/pandoc";
-import { prepareNextCard } from "../nextCard";
 import { withoutSpeech } from "../audio";
+import AudioBar from "../components/AudioBar";
 import CardInfo from "../components/CardInfo";
 import CardRenderer from "../components/CardRenderer";
 import CodeText from "../components/CodeText";
 import { RedoIcon, UndoIcon } from "../components/Icons";
+import { NavbarHelp } from "../components/Navbar";
+import PageTitle from "../components/PageTitle";
 import FindInQueue from "../components/QueuePositions";
 import RecentSearches from "../components/RecentSearches";
-import SearchInput, { type SearchInputError } from "../components/SearchInput";
-import {
-  TypedAnswerInputs,
-  TypedAnswerResult,
-} from "../components/TypedAnswer";
-import UnmaskedImageOcclusions from "../components/UnmaskedImageOcclusions";
-import AudioBar from "../components/AudioBar";
 import ReviewHeatmap from "../components/ReviewHeatmap";
-import { NavbarHelp } from "../components/Navbar";
+import SearchInput, { type SearchInputError } from "../components/SearchInput";
+import Skeleton from "../components/Skeleton";
+import { TypedAnswerInputs, TypedAnswerResult } from "../components/TypedAnswer";
+import UnmaskedImageOcclusions from "../components/UnmaskedImageOcclusions";
+import { onDataChanged } from "../dataVersion";
+import { TYPED_ANSWER_SHORTCUTS, type Keybinding } from "../help/shortcuts";
 import { useAudioPlayer } from "../hooks/useAudioPlayer";
 import { useAuth } from "../hooks/useAuth";
-import { useCardStates } from "../hooks/useCardStates";
 import {
   dayAfter,
   formatBuryUntil,
   localDateString,
   useBuryUntilDate,
 } from "../hooks/useBuryUntilDate";
+import { useCardStates } from "../hooks/useCardStates";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRecentSearches } from "../hooks/useRecentSearches";
-import { TYPED_ANSWER_SHORTCUTS, type Keybinding } from "../help/shortcuts";
+import { usePendingRender } from "../local/copy";
+import { convertAhead } from "../local/pandoc";
+import { prepareNextCard } from "../nextCard";
 import {
   CARD_ZOOMS,
   PAGE_WIDTH_LABELS,
@@ -81,7 +73,6 @@ import {
   useShowReviewTimer,
   useVimKeybindings,
 } from "../preferences";
-import { rememberReviewWidth } from "../typst/width";
 import {
   type GetReviewCardResponse,
   type NoteResponse,
@@ -91,6 +82,7 @@ import {
   type ReviewHistoryResponse,
   type StatisticsResponse,
 } from "../types/spares";
+import { rememberReviewWidth } from "../typst/width";
 import {
   backPath,
   backWebPath,
@@ -101,16 +93,12 @@ import {
   noteChangedSince,
   sectionLabel,
 } from "../utils";
-import PageTitle from "../components/PageTitle";
-import Skeleton from "../components/Skeleton";
 
 /** A wait of `ms` milliseconds, like "4m 05s". */
 function formatWait(ms: number): string {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
   const minutes = Math.floor(seconds / 60);
-  return minutes > 0
-    ? `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`
-    : `${seconds}s`;
+  return minutes > 0 ? `${minutes}m ${String(seconds % 60).padStart(2, "0")}s` : `${seconds}s`;
 }
 
 type Phase =
@@ -131,16 +119,15 @@ const filterInputStyle: React.CSSProperties = {
   borderRadius: 4,
 };
 
-const FILTER_MODES: { mode: FilterMode; label: string; placeholder: string }[] =
-  [
-    {
-      mode: "query",
-      label: "Query",
-      placeholder: "Filter cards due today, e.g. (tag=a limit=5) or tag=b…",
-    },
-    { mode: "tagName", label: "Tag name", placeholder: "Filtered tag name" },
-    { mode: "tagId", label: "Tag id", placeholder: "Filtered tag id" },
-  ];
+const FILTER_MODES: { mode: FilterMode; label: string; placeholder: string }[] = [
+  {
+    mode: "query",
+    label: "Query",
+    placeholder: "Filter cards due today, e.g. (tag=a limit=5) or tag=b…",
+  },
+  { mode: "tagName", label: "Tag name", placeholder: "Filtered tag name" },
+  { mode: "tagId", label: "Tag id", placeholder: "Filtered tag id" },
+];
 
 // The note editor (CodeMirror) is only needed once a note is opened, so it is loaded separately
 const loadNoteDetail = () => import("../components/NoteDetail");
@@ -193,10 +180,7 @@ const TONES = {
   },
 } satisfies Record<string, Tone>;
 
-function toned(
-  tone: Tone,
-  base: React.CSSProperties = actionButton,
-): React.CSSProperties {
+function toned(tone: Tone, base: React.CSSProperties = actionButton): React.CSSProperties {
   return {
     ...base,
     color: tone.fg,
@@ -227,9 +211,7 @@ function ratingTone(rating: Rating, index: number, count: number): Tone {
   const named = RATING_TONES[rating.description.toLowerCase()];
   if (named) return named;
   const scale = [TONES.red, TONES.orange, TONES.green, TONES.blue];
-  return scale[
-    Math.round((index / Math.max(1, count - 1)) * (scale.length - 1))
-  ];
+  return scale[Math.round((index / Math.max(1, count - 1)) * (scale.length - 1))];
 }
 
 /** A labelled row of related actions, set apart by a coloured rule on its left. */
@@ -244,9 +226,7 @@ function ActionGroup({
 }) {
   return (
     <div style={{ borderLeft: `3px solid ${tone.border}`, paddingLeft: 10 }}>
-      <div style={{ ...sectionLabel, color: tone.fg, marginBottom: 4 }}>
-        {label}
-      </div>
+      <div style={{ ...sectionLabel, color: tone.fg, marginBottom: 4 }}>{label}</div>
       <div
         style={{
           display: "flex",
@@ -282,13 +262,7 @@ interface Stopwatch {
 }
 
 /** Counts the recall time on the front, then the rate time on the back, as they would be submitted. */
-function ReviewTimer({
-  stopwatch,
-  flipped,
-}: {
-  stopwatch: Stopwatch;
-  flipped: boolean;
-}) {
+function ReviewTimer({ stopwatch, flipped }: { stopwatch: Stopwatch; flipped: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 250);
@@ -307,6 +281,16 @@ function ReviewTimer({
 /** Heuristic mirror of `spares_core::search::query_has_limit`. A false positive only means the snapshot endpoint reports the error. */
 function queryHasLimit(query: string): boolean {
   return /(^|[\s(])limit\s*=/.test(query);
+}
+
+/** A card as it was when it was rated, to show again at once if the rating is undone. */
+interface RatedCard {
+  card: GetReviewCardResponse;
+  /** The rating's event */
+  eventId: number;
+  recallMs: number;
+  rateMs: number;
+  typedAnswers: string[];
 }
 
 /** How long typing in the filter pauses before the next card for it is compiled. */
@@ -328,19 +312,14 @@ async function landingFilter(
 ): Promise<ReviewFilter | null | undefined> {
   const input = rawInput.trim();
   if (!input) return null;
-  if (mode === "query")
-    return queryHasLimit(input) ? undefined : { Query: input };
-  if (mode === "tagName")
-    return { FilteredTag: { tag_id: (await getTagByName(input)).id } };
+  if (mode === "query") return queryHasLimit(input) ? undefined : { Query: input };
+  if (mode === "tagName") return { FilteredTag: { tag_id: (await getTagByName(input)).id } };
   const id = Number(input);
   return Number.isInteger(id) ? { FilteredTag: { tag_id: id } } : undefined;
 }
 
 /** Prepares the next card in the background: a failure only means it isn't ready ahead of time. */
-function prepareNextCardQuietly(
-  filter: ReviewFilter | null,
-  shownCardId?: number,
-): void {
+function prepareNextCardQuietly(filter: ReviewFilter | null, shownCardId?: number): void {
   prepareNextCard(filter, shownCardId).catch((e) => {
     // E.g. a query still being typed, or no server
     if (!isNetworkError(e) && !(e instanceof ApiError)) console.error(e);
@@ -387,8 +366,7 @@ const RECENT_FILTER_PREFIX: Record<FilterMode, string> = {
   tagName: "tag: ",
   tagId: "tag id: ",
 };
-const sameFilter = (a: RecentFilter, b: RecentFilter) =>
-  a.mode === b.mode && a.input === b.input;
+const sameFilter = (a: RecentFilter, b: RecentFilter) => a.mode === b.mode && a.input === b.input;
 
 export default function ReviewPage() {
   const { credentials } = useAuth();
@@ -420,8 +398,7 @@ export default function ReviewPage() {
   const statusExpanded = status !== null && expandedStatus === status;
   // Shown from the last visit while they are refetched, so the landing page appears straight away
   const [statistics, setStatistics] = useState<StatisticsResponse | null>(
-    () =>
-      (credentials && cachedTodayStatistics(credentials.schedulerName)) ?? null,
+    () => (credentials && cachedTodayStatistics(credentials.schedulerName)) ?? null,
   );
   const [history, setHistory] = useState<ReviewHistoryResponse | null>(
     () => cachedReviewHistory() ?? null,
@@ -433,20 +410,11 @@ export default function ReviewPage() {
   // Filter, resolved once per session like the CLI's `resolve_filtered_tag_id`. Prefilled from
   // `?tagId=`, `?tagName=` or `?query=`, e.g. by a tag's Review link, and written back on start.
   const [searchParams, setSearchParams] = useSearchParams();
-  const [filterMode, setFilterMode] = useState<FilterMode>(
-    () => initialFilter(searchParams).mode,
-  );
-  const [filterInput, setFilterInput] = useState(
-    () => initialFilter(searchParams).input,
-  );
-  const [activeFilter, setActiveFilter] = useState<ReviewFilter | undefined>(
-    undefined,
-  );
+  const [filterMode, setFilterMode] = useState<FilterMode>(() => initialFilter(searchParams).mode);
+  const [filterInput, setFilterInput] = useState(() => initialFilter(searchParams).input);
+  const [activeFilter, setActiveFilter] = useState<ReviewFilter | undefined>(undefined);
   const [sessionInfo, setSessionInfo] = useState<string | null>(null);
-  const recentFilters = useRecentSearches<RecentFilter>(
-    "spares_review_recent_filters",
-    sameFilter,
-  );
+  const recentFilters = useRecentSearches<RecentFilter>("spares_review_recent_filters", sameFilter);
   const filterInputRef = useRef<HTMLInputElement>(null);
   // Find in queue, for the filter typed. Open when its query is in the URL, e.g. from a bookmark.
   const [showQueue, setShowQueue] = useState(() => searchParams.has("match"));
@@ -460,14 +428,10 @@ export default function ReviewPage() {
     keyword: string;
     notes: NoteResponse[];
   } | null>(null);
-  const [dueDatePicker, setDueDatePicker] = useState<"card" | "note" | null>(
-    null,
-  );
+  const [dueDatePicker, setDueDatePicker] = useState<"card" | "note" | null>(null);
   const [dueDateValue, setDueDateValue] = useState("");
   // Asking for the date to bury cards until: to bury the card once it is picked, or only to change it
-  const [buryUntilPicker, setBuryUntilPicker] = useState<
-    "bury" | "change" | null
-  >(null);
+  const [buryUntilPicker, setBuryUntilPicker] = useState<"bury" | "change" | null>(null);
   const [buryUntilValue, setBuryUntilValue] = useState("");
 
   // Session summary
@@ -479,9 +443,7 @@ export default function ReviewPage() {
   // Whether the session has shown a card, so one that failed to start, e.g. on a query error, has no summary
   const [sessionShowedCard, setSessionShowedCard] = useState(false);
   // The summary fades out an hour after the session ends, then is gone until the next one
-  const [summaryFade, setSummaryFade] = useState<"shown" | "fading" | "gone">(
-    "shown",
-  );
+  const [summaryFade, setSummaryFade] = useState<"shown" | "fading" | "gone">("shown");
   // Whether auto advance (`queue.auto_advance`) is on for this session, which `a` turns off and on
   const [autoAdvanceOn, setAutoAdvanceOn] = useState(true);
   // Whether the page has the focus, without which auto advance waits
@@ -523,6 +485,17 @@ export default function ReviewPage() {
 
   const lastEventId = useRef<number | null>(null);
   const lastActionWasRating = useRef(false);
+  // The card rated last, while its rating is `lastEventId`, so that undoing the rating shows it again
+  // at once
+  const ratedCard = useRef<RatedCard | null>(null);
+  // An undo sent in the background, resolving to whether it went through. Actions wait for it, so
+  // that they don't act on what it hasn't reverted yet.
+  const pendingUndo = useRef<Promise<boolean> | null>(null);
+  // A rating being sent, while its card is still shown
+  const pendingRating = useRef<Promise<void> | null>(null);
+  // Bumped by each card load, and by showing a card without one, so that an earlier load still
+  // under way doesn't replace the card shown
+  const loadGeneration = useRef(0);
   // The filter as entered, so the date to bury cards until is read again for each session
   const [sessionKey, setSessionKey] = useState(() => filterKey("query", ""));
   const [buryUntil, setBuryUntil] = useBuryUntilDate(sessionKey);
@@ -531,6 +504,8 @@ export default function ReviewPage() {
     eventId: number;
     wasRating: boolean;
     ratedCardId: number | null;
+    // The undone rating's card, to undo its redo at once
+    rated: RatedCard | null;
   } | null>(null);
   // The card rated last, for Previous Card Info. `version` is bumped on every rating so the panel
   // refetches even when the same card comes back, e.g. during relearning.
@@ -543,16 +518,14 @@ export default function ReviewPage() {
   const [showFindInQueue, setShowFindInQueue] = useState(false);
   // The card whose image occlusions are shown without masks, on its back. Any other card or side
   // closes them, so the next card starts with its masks.
-  const [unmaskedCard, setUnmaskedCard] =
-    useState<GetReviewCardResponse | null>(null);
+  const [unmaskedCard, setUnmaskedCard] = useState<GetReviewCardResponse | null>(null);
 
   const tagId =
-    activeFilter && "FilteredTag" in activeFilter
-      ? activeFilter.FilteredTag.tag_id
-      : null;
+    activeFilter && "FilteredTag" in activeFilter ? activeFilter.FilteredTag.tag_id : null;
 
   const loadCard = useCallback(
     async (filter: ReviewFilter | undefined) => {
+      const generation = ++loadGeneration.current;
       setPhase("loading");
       setFrontRendered(false);
       setTypedAnswers([]);
@@ -562,8 +535,10 @@ export default function ReviewPage() {
       setBuryUntilPicker(null);
       try {
         const next = await postReview(filter);
+        if (generation !== loadGeneration.current) return;
         if (!next) {
           const availableAt = await nextReviewAvailableAt(filter);
+          if (generation !== loadGeneration.current) return;
           if (availableAt) {
             setCard(null);
             setWaitingUntil(Date.parse(availableAt));
@@ -585,6 +560,7 @@ export default function ReviewPage() {
         syncStopwatch();
         setPhase("front");
       } catch (e) {
+        if (generation !== loadGeneration.current) return;
         setError(errorMessage(e));
         if (filter && "Query" in filter && e instanceof ApiError && e.span) {
           setQueryError({ query: filter.Query, span: e.span });
@@ -611,23 +587,14 @@ export default function ReviewPage() {
   }, [card, cardAudio, phase, playAudio, stopAudio]);
   const replayAudio = useCallback(() => {
     if (!cardAudio) return;
-    playAudio(
-      phase === "back"
-        ? [...cardAudio.front, ...cardAudio.back]
-        : cardAudio.front,
-    );
+    playAudio(phase === "back" ? [...cardAudio.front, ...cardAudio.back] : cardAudio.front);
   }, [cardAudio, phase, playAudio]);
-  const playAudioClip = useCallback(
-    (path: string) => playAudio([path]),
-    [playAudio],
-  );
+  const playAudioClip = useCallback((path: string) => playAudio([path]), [playAudio]);
 
   const refreshStatistics = useCallback(() => {
     if (!credentials) return Promise.resolve();
     getReviewHistory().then(setHistory).catch(console.error);
-    return getTodayStatistics(credentials.schedulerName)
-      .then(setStatistics)
-      .catch(console.error);
+    return getTodayStatistics(credentials.schedulerName).then(setStatistics).catch(console.error);
   }, [credentials]);
 
   useEffect(() => {
@@ -635,9 +602,7 @@ export default function ReviewPage() {
       navigate("/login");
       return;
     }
-    getSchedulerRatings(credentials.schedulerName)
-      .then(setRatings)
-      .catch(console.error);
+    getSchedulerRatings(credentials.schedulerName).then(setRatings).catch(console.error);
     getReviewConfig().then(setConfig).catch(console.error);
     refreshStatistics();
   }, [credentials, navigate, refreshStatistics]);
@@ -646,10 +611,7 @@ export default function ReviewPage() {
   useEffect(() => {
     if (phase !== "waiting" || waitingUntil === null) return;
     const tick = setInterval(() => setWaitTick((t) => t + 1), 1000);
-    const show = setTimeout(
-      () => loadCard(activeFilter),
-      Math.max(0, waitingUntil - Date.now()),
-    );
+    const show = setTimeout(() => loadCard(activeFilter), Math.max(0, waitingUntil - Date.now()));
     return () => {
       clearInterval(tick);
       clearTimeout(show);
@@ -662,8 +624,7 @@ export default function ReviewPage() {
     if (sessionEnd === null) return;
     const fadeAt = sessionEnd + SUMMARY_FADE_AFTER_MS;
     const check = () => {
-      if (Date.now() >= fadeAt)
-        setSummaryFade((f) => (f === "shown" ? "fading" : f));
+      if (Date.now() >= fadeAt) setSummaryFade((f) => (f === "shown" ? "fading" : f));
     };
     const timer = setTimeout(check, Math.max(0, fadeAt - Date.now()));
     document.addEventListener("visibilitychange", check);
@@ -691,11 +652,8 @@ export default function ReviewPage() {
         const { panelNote, phase, activeFilter } = reloadState.current;
         refreshStatistics();
         if (
-          panelNote === null &&
-          (phase === "front" ||
-            phase === "back" ||
-            phase === "waiting" ||
-            phase === "done")
+          panelNote === null
+          && (phase === "front" || phase === "back" || phase === "waiting" || phase === "done")
         )
           loadCard(activeFilter);
       }),
@@ -762,6 +720,7 @@ export default function ReviewPage() {
     setSummaryFade("shown");
     lastEventId.current = null;
     lastActionWasRating.current = false;
+    ratedCard.current = null;
     setLastUndo(null);
     loadCard(filter);
   }
@@ -795,10 +754,24 @@ export default function ReviewPage() {
   }
 
   async function rate(ratingId: number) {
+    // One at a time, e.g. if a rating's key is pressed twice
+    if (pendingRating.current) return;
+    const rating = rateNow(ratingId);
+    pendingRating.current = rating;
+    try {
+      await rating;
+    } finally {
+      if (pendingRating.current === rating) pendingRating.current = null;
+    }
+  }
+
+  async function rateNow(ratingId: number) {
     if (!card || !credentials || recallDuration.current === null) return;
     const rateMs = rateDuration.current ?? Date.now() - rateStart.current;
-    const recallSeconds = msToSeconds(recallDuration.current);
+    const recallMs = recallDuration.current;
+    const recallSeconds = msToSeconds(recallMs);
     const rateSeconds = msToSeconds(rateMs);
+    if (!(await undoWentThrough())) return;
     try {
       const res = await submitAction({
         scheduler_name: credentials.schedulerName,
@@ -816,6 +789,16 @@ export default function ReviewPage() {
       setReviewedCount((c) => c + 1);
       lastEventId.current = res.event_id;
       lastActionWasRating.current = true;
+      ratedCard.current =
+        res.event_id === null
+          ? null
+          : {
+              card,
+              eventId: res.event_id,
+              recallMs,
+              rateMs,
+              typedAnswers,
+            };
       setLastUndo(null);
       const ratedCardId = card.card_id;
       setPreviousCard((prev) => ({
@@ -852,11 +835,9 @@ export default function ReviewPage() {
   }
 
   /** Runs an action that removes the current card from today's queue, then advances. */
-  async function runCardAction(
-    action: () => Promise<number | null>,
-    message?: string,
-  ) {
+  async function runCardAction(action: () => Promise<number | null>, message?: string) {
     if (!card) return;
+    if (!(await undoWentThrough())) return;
     try {
       lastEventId.current = await action();
       lastActionWasRating.current = false;
@@ -885,12 +866,8 @@ export default function ReviewPage() {
     if (!card) return;
     runCardAction(async () => {
       const cards = await getCardsForNote(card.note_id);
-      const ids = cards
-        .filter((c) => c.special_state === null)
-        .map((c) => c.id);
-      return (
-        await updateCards({ selector: { Ids: ids }, special_state: "Buried" })
-      ).event_id;
+      const ids = cards.filter((c) => c.special_state === null).map((c) => c.id);
+      return (await updateCards({ selector: { Ids: ids }, special_state: "Buried" })).event_id;
     }, "Note buried.");
   }
 
@@ -945,11 +922,7 @@ export default function ReviewPage() {
     );
   }
 
-  function setDueDate(
-    target: "card" | "note",
-    due: Date,
-    message = "Due date updated.",
-  ) {
+  function setDueDate(target: "card" | "note", due: Date, message = "Due date updated.") {
     if (!card) return;
     runCardAction(async () => {
       let ids = [card.card_id];
@@ -958,9 +931,7 @@ export default function ReviewPage() {
         const cards = await getCardsForNote(card.note_id);
         ids = cards.filter((c) => new Date(c.due) <= due).map((c) => c.id);
       }
-      return (
-        await updateCards({ selector: { Ids: ids }, due: due.toISOString() })
-      ).event_id;
+      return (await updateCards({ selector: { Ids: ids }, due: due.toISOString() })).event_id;
     }, message);
   }
 
@@ -972,10 +943,7 @@ export default function ReviewPage() {
 
   function setDueDateIn(target: "card" | "note") {
     if (!config) return;
-    setDueDate(
-      target,
-      new Date(Date.now() + config.set_card_due_date_duration * 1000),
-    );
+    setDueDate(target, new Date(Date.now() + config.set_card_due_date_duration * 1000));
   }
 
   /** Pushes the card past the session's bury-until date, e.g. an exam's, asking for it if unset. */
@@ -988,11 +956,7 @@ export default function ReviewPage() {
   }
 
   function buryCardUntil(date: string) {
-    setDueDate(
-      "card",
-      dayAfter(date),
-      `Card buried until after ${formatBuryUntil(date)}.`,
-    );
+    setDueDate("card", dayAfter(date), `Card buried until after ${formatBuryUntil(date)}.`);
   }
 
   function openBuryUntilPicker(mode: "bury" | "change") {
@@ -1009,11 +973,9 @@ export default function ReviewPage() {
 
   async function flagNote() {
     if (!card || !config) return;
+    if (!(await undoWentThrough())) return;
     try {
-      lastEventId.current = await tagNote(
-        card.note_id,
-        config.flagged_tag_name,
-      );
+      lastEventId.current = await tagNote(card.note_id, config.flagged_tag_name);
       lastActionWasRating.current = false;
       setLastUndo(null);
       setStatus(`Note tagged \`${config.flagged_tag_name}\`.`);
@@ -1023,6 +985,14 @@ export default function ReviewPage() {
   }
 
   async function undo() {
+    if (pendingRating.current) {
+      // Pressed while the card is being rated: undo the rating, not the flip, once it is recorded
+      await pendingRating.current;
+      const rated = ratedCard.current;
+      if (lastActionWasRating.current && rated && rated.eventId === lastEventId.current)
+        undoRatingAtOnce(rated);
+      return;
+    }
     if (phase === "back") {
       // Undo the flip: discard the recorded recall duration and restart the recall timer
       if (recallDuration.current !== null) {
@@ -1036,19 +1006,19 @@ export default function ReviewPage() {
       setPhase("front");
       return;
     }
+    const rated = ratedCard.current;
+    if (lastActionWasRating.current && rated && rated.eventId === lastEventId.current) {
+      undoRatingAtOnce(rated);
+      return;
+    }
+    if (!(await undoWentThrough())) return;
     try {
       // Use the tracked event id so syncs from elsewhere don't cause the wrong event to be undone
       const res = await undoEvent(lastEventId.current);
       lastEventId.current = null;
-      setStatus(
-        res
-          ? describeReverted("Undone", res.undone_events)
-          : "No event to undo.",
-      );
+      setStatus(res ? describeReverted("Undone", res.undone_events) : "No event to undo.");
       const undoId = res?.undo_event_ids[0];
-      const ratedCardId = lastActionWasRating.current
-        ? (previousCard?.id ?? null)
-        : null;
+      const ratedCardId = lastActionWasRating.current ? (previousCard?.id ?? null) : null;
       setLastUndo(
         undoId === undefined
           ? null
@@ -1056,6 +1026,7 @@ export default function ReviewPage() {
               eventId: undoId,
               wasRating: lastActionWasRating.current,
               ratedCardId,
+              rated: null,
             },
       );
       if (lastActionWasRating.current) {
@@ -1069,6 +1040,78 @@ export default function ReviewPage() {
     } catch (e) {
       setStatus(errorMessage(e));
     }
+  }
+
+  /** Waits for an undo sent in the background. False if it failed, after which the review shows its next card again. */
+  async function undoWentThrough(): Promise<boolean> {
+    return (await pendingUndo.current) ?? true;
+  }
+
+  /**
+   * Undoes the rating of `rated`, the card rated last, showing it again on its back at once with
+   * the recall time it had, to rate it again, while the undo is sent. Without waiting for the
+   * server, or for the next card's load, which this drops.
+   */
+  function undoRatingAtOnce(rated: RatedCard) {
+    loadGeneration.current += 1;
+    ratedCard.current = null;
+    lastEventId.current = null;
+    lastActionWasRating.current = false;
+    setLastUndo(null);
+    setReviewedCount((c) => Math.max(0, c - 1));
+    setSessionRateMs((ms) => Math.max(0, ms - rated.rateMs));
+    // The rated card is back on screen, and the one rated before it isn't tracked
+    setPreviousCard(null);
+    timebox.current.cards = Math.max(0, timebox.current.cards - 1);
+    setTimeboxOver(null);
+    setSessionEnd(null);
+    setPanelNote(null);
+    setKeywordResults(null);
+    setDueDatePicker(null);
+    setBuryUntilPicker(null);
+    setUnmaskedCard(null);
+    setFrontRendered(false);
+    setCard(rated.card);
+    setTypedAnswers(rated.typedAnswers);
+    recallDuration.current = rated.recallMs;
+    rateStart.current = Date.now();
+    rateDuration.current = null;
+    syncStopwatch();
+    setPhase("back");
+    setStatus("Undoing the rating…");
+    const undone = (async () => {
+      try {
+        const res = await undoEvent(rated.eventId);
+        if (res) {
+          setStatus(describeReverted("Undone", res.undone_events));
+          const undoId = res.undo_event_ids[0];
+          if (undoId !== undefined)
+            setLastUndo({
+              eventId: undoId,
+              wasRating: true,
+              ratedCardId: rated.card.card_id,
+              rated,
+            });
+          return true;
+        }
+        setStatus("No event to undo.");
+      } catch (e) {
+        setStatus(errorMessage(e));
+        // The rating stands
+        lastEventId.current = rated.eventId;
+        lastActionWasRating.current = true;
+        ratedCard.current = rated;
+        setReviewedCount((c) => c + 1);
+        setSessionRateMs((ms) => ms + rated.rateMs);
+      }
+      // Show what the review shows next, rather than a card that may not be due any more
+      loadCard(activeFilter);
+      return false;
+    })();
+    pendingUndo.current = undone;
+    undone.then(() => {
+      if (pendingUndo.current === undone) pendingUndo.current = null;
+    });
   }
 
   async function redo() {
@@ -1088,6 +1131,10 @@ export default function ReviewPage() {
       lastEventId.current = res.redo_event_ids[0] ?? null;
       lastActionWasRating.current = lastUndo.wasRating;
       if (lastUndo.wasRating) setReviewedCount((c) => c + 1);
+      const { rated } = lastUndo;
+      const redoId = res.redo_event_ids[0];
+      ratedCard.current = rated && redoId !== undefined ? { ...rated, eventId: redoId } : null;
+      if (rated) setSessionRateMs((ms) => ms + rated.rateMs);
       const redoneCardId = lastUndo.ratedCardId;
       if (redoneCardId !== null)
         setPreviousCard((prev) => ({
@@ -1106,8 +1153,7 @@ export default function ReviewPage() {
     // freeze the rate timer since editing the note isn't representative of a normal review.
     if (card && noteId === card.note_id) {
       if (phase === "back") {
-        if (rateDuration.current === null)
-          rateDuration.current = Date.now() - rateStart.current;
+        if (rateDuration.current === null) rateDuration.current = Date.now() - rateStart.current;
       } else if (recallDuration.current === null) {
         const d = Date.now() - recallStart.current;
         recallDuration.current = d;
@@ -1162,8 +1208,7 @@ export default function ReviewPage() {
     const timer = setTimeout(() => {
       landingFilter(filterMode, filterInput).then(
         (filter) => {
-          if (!cancelled && filter !== undefined)
-            prepareNextCardQuietly(filter);
+          if (!cancelled && filter !== undefined) prepareNextCardQuietly(filter);
         },
         () => {
           // A tag that doesn't exist (yet), or no server
@@ -1191,10 +1236,7 @@ export default function ReviewPage() {
   // A Markdown card of a note changed on this device: its back is converted with pandoc while the
   // front is shown, so showing the answer doesn't wait for it (see src/local/pandoc.ts)
   const pendingRender = usePendingRender(card?.note_id);
-  const deviceBack =
-    frontRendered && pendingRender
-      ? card?.device_sources?.card_back
-      : undefined;
+  const deviceBack = frontRendered && pendingRender ? card?.device_sources?.card_back : undefined;
   useEffect(() => {
     if (deviceBack !== undefined) convertAhead(deviceBack);
   }, [deviceBack]);
@@ -1207,14 +1249,12 @@ export default function ReviewPage() {
   // Likewise the Vim answer box, for cards with typed answers
   const vimKeybindings = useVimKeybindings();
   useEffect(() => {
-    if (reviewing && vimKeybindings)
-      import("../components/VimAnswerInput").catch(console.error);
+    if (reviewing && vimKeybindings) import("../components/VimAnswerInput").catch(console.error);
   }, [reviewing, vimKeybindings]);
 
   // The page leaves room below the card for the pinned answer bar, which grows with the typed
   // answer boxes
-  const hasAnswerBar =
-    card !== null && ((phase === "front" && !card.cli) || phase === "back");
+  const hasAnswerBar = card !== null && ((phase === "front" && !card.cli) || phase === "back");
   useEffect(() => {
     const bar = answerBarRef.current;
     if (!hasAnswerBar || !bar) return;
@@ -1269,10 +1309,7 @@ export default function ReviewPage() {
 
   /** Shows the card as it is now, e.g. after its file was edited and imported again. */
   function reloadCard() {
-    refreshCurrentCard(
-      "Card reloaded.",
-      "The card no longer exists. Advancing to next card.",
-    );
+    refreshCurrentCard("Card reloaded.", "The card no longer exists. Advancing to next card.");
   }
 
   // Coming back to the page, e.g. from the terminal after `spares import` of the card's file,
@@ -1284,8 +1321,7 @@ export default function ReviewPage() {
     if (!reviewing || !card) return;
     const shown = card;
     async function checkNote() {
-      if (document.visibilityState !== "visible" || checkingNote.current)
-        return;
+      if (document.visibilityState !== "visible" || checkingNote.current) return;
       checkingNote.current = true;
       try {
         if (noteChangedSince(shown, await getNote(shown.note_id))) {
@@ -1312,10 +1348,8 @@ export default function ReviewPage() {
   function onFrontClick(e: React.MouseEvent) {
     if (phase !== "front" || card?.cli) return;
     if (
-      e.target instanceof Element &&
-      e.target.closest(
-        "a, button, input, select, textarea, summary, .cm-editor",
-      )
+      e.target instanceof Element
+      && e.target.closest("a, button, input, select, textarea, summary, .cm-editor")
     )
       return;
     // Selecting text shouldn't flip the card
@@ -1336,23 +1370,18 @@ export default function ReviewPage() {
   const [showKeybindings, setShowKeybindings] = useState(false);
   const cardShown = reviewing && card !== null;
   const hasAudio =
-    !!cardAudio &&
-    (cardAudio.front.length > 0 ||
-      (phase === "back" && cardAudio.back.length > 0));
+    !!cardAudio && (cardAudio.front.length > 0 || (phase === "back" && cardAudio.back.length > 0));
   // Only on the back, since the front would give the answer away
   const canUnmask = phase === "back" && !!card?.image_occlusions?.length;
   const showUnmasked = canUnmask && unmaskedCard === card;
   const toggleUnmasked = () => setUnmaskedCard(showUnmasked ? null : card);
   const pageWidth = usePageWidth();
   function cyclePageWidth() {
-    setPageWidth(
-      PAGE_WIDTHS[(PAGE_WIDTHS.indexOf(pageWidth) + 1) % PAGE_WIDTHS.length],
-    );
+    setPageWidth(PAGE_WIDTHS[(PAGE_WIDTHS.indexOf(pageWidth) + 1) % PAGE_WIDTHS.length]);
   }
   const cardZoom = useCardZoom();
   const zoomIndex = CARD_ZOOMS.indexOf(cardZoom);
-  const zoomIn = () =>
-    setCardZoom(CARD_ZOOMS[Math.min(zoomIndex + 1, CARD_ZOOMS.length - 1)]);
+  const zoomIn = () => setCardZoom(CARD_ZOOMS[Math.min(zoomIndex + 1, CARD_ZOOMS.length - 1)]);
   const zoomOut = () => setCardZoom(CARD_ZOOMS[Math.max(zoomIndex - 1, 0)]);
   const pagesPerRow = usePagesPerRow();
   const keybindings: Keybinding[] = [
@@ -1368,7 +1397,10 @@ export default function ReviewPage() {
     })),
     {
       keys: ["u"],
-      description: phase === "back" ? "Undo (hide the answer)" : "Undo",
+      description:
+        phase === "back"
+          ? "Undo (hide the answer)"
+          : "Undo (a rating shows its card's answer again)",
       available: reviewing,
     },
     {
@@ -1397,10 +1429,7 @@ export default function ReviewPage() {
     { keys: ["s"], description: "Suspend card", available: cardShown },
     {
       keys: ["e"],
-      description:
-        cardShown && panelNote?.id === card.note_id
-          ? "Close note"
-          : "Edit note",
+      description: cardShown && panelNote?.id === card.note_id ? "Close note" : "Edit note",
       available: cardShown,
     },
     {
@@ -1423,9 +1452,7 @@ export default function ReviewPage() {
     { keys: ["q"], description: "Switch query", available: reviewing },
     {
       keys: ["Q"],
-      description: showFindInQueue
-        ? "Close Find in queue"
-        : "Find cards in this session's queue",
+      description: showFindInQueue ? "Close Find in queue" : "Find cards in this session's queue",
       available: reviewing,
     },
     {
@@ -1460,8 +1487,7 @@ export default function ReviewPage() {
   // Auto advance waits while the page is not focused, so it never acts on a card nobody looks at,
   // and starts again from the beginning when it is
   useEffect(() => {
-    const update = () =>
-      setPageFocused(document.hasFocus() && !document.hidden);
+    const update = () => setPageFocused(document.hasFocus() && !document.hidden);
     window.addEventListener("focus", update);
     window.addEventListener("blur", update);
     document.addEventListener("visibilitychange", update);
@@ -1485,19 +1511,17 @@ export default function ReviewPage() {
         buryCard();
         return;
       }
-      const rating = ratings.find(
-        (r) => r.description.toLowerCase() === action,
-      );
+      const rating = ratings.find((r) => r.description.toLowerCase() === action);
       if (rating) rate(rating.id);
     };
   });
   const autoAdvance = autoAdvanceOn ? (config?.auto_advance ?? null) : null;
   const autoAdvanceWaits =
-    !pageFocused ||
-    panelNote !== null ||
-    dueDatePicker !== null ||
-    buryUntilPicker !== null ||
-    showKeybindings;
+    !pageFocused
+    || panelNote !== null
+    || dueDatePicker !== null
+    || buryUntilPicker !== null
+    || showKeybindings;
   useEffect(() => {
     if (!autoAdvance || autoAdvanceWaits || !card) return;
     const seconds =
@@ -1512,22 +1536,14 @@ export default function ReviewPage() {
   }, [autoAdvance, autoAdvanceWaits, card, cardVersion, phase]);
   function toggleAutoAdvance() {
     setAutoAdvanceOn((on) => !on);
-    setStatus(
-      autoAdvanceOn
-        ? "Auto advance is off for this session."
-        : "Auto advance is on.",
-    );
+    setStatus(autoAdvanceOn ? "Auto advance is off for this session." : "Auto advance is on.");
   }
 
   // Re-bound on every render so closures are current
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
       const target = e.target;
-      if (
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement
-      )
-        return;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
       if (target instanceof Element && target.closest(".cm-editor")) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "?") {
@@ -1537,6 +1553,16 @@ export default function ReviewPage() {
       }
       // The popup covers the card, so nothing should change behind it
       if (showKeybindings) return;
+      // Undoing a rating brings its card back without waiting for the next card to show
+      if (
+        e.key === "u"
+        && (phase === "loading" || phase === "waiting" || phase === "timebox" || phase === "done")
+        && lastActionWasRating.current
+        && ratedCard.current?.eventId === lastEventId.current
+      ) {
+        undo();
+        return;
+      }
       if (phase === "timebox") {
         if (e.code === "Space" || e.key === "Enter") {
           e.preventDefault();
@@ -1547,11 +1573,7 @@ export default function ReviewPage() {
       if (phase !== "front" && phase !== "back") return;
       // Space shows the answer, so it must not also click a button (or toggle a section) left
       // focused by a mouse click, e.g. Bury Card when pressed on the back
-      if (
-        e.code === "Space" &&
-        target instanceof Element &&
-        target.closest("button, summary")
-      )
+      if (e.code === "Space" && target instanceof Element && target.closest("button, summary"))
         e.preventDefault();
       const key = e.code === "Space" ? "Space" : e.key;
       if (!keybindings.some((b) => b.available && b.keys.includes(key))) return;
@@ -1600,14 +1622,15 @@ export default function ReviewPage() {
     TONES.gray,
     isNarrow ? { padding: "4px 8px", fontSize: 12 } : actionButton,
   );
-  const dueInLabel = config
-    ? formatDuration(config.set_card_due_date_duration)
-    : "…";
+  const dueInLabel = config ? formatDuration(config.set_card_due_date_duration) : "…";
   const sessionStarted = sessionStart !== null;
 
   // A stat in the summary, styled like the due counts' cards on the landing page
   const summaryStat = (value: React.ReactNode, label: string) => (
-    <div key={label} style={{ minWidth: 64 }}>
+    <div
+      key={label}
+      style={{ minWidth: 64 }}
+    >
       <div
         style={{
           fontSize: 20,
@@ -1632,11 +1655,7 @@ export default function ReviewPage() {
   const summaryGroup = (label: string, stats: React.ReactNode[]) => (
     <div>
       <div style={sectionLabel}>{label}</div>
-      <div
-        style={{ display: "flex", gap: isNarrow ? 16 : 24, flexWrap: "wrap" }}
-      >
-        {stats}
-      </div>
+      <div style={{ display: "flex", gap: isNarrow ? 16 : 24, flexWrap: "wrap" }}>{stats}</div>
     </div>
   );
   const summary = sessionStarted && summaryFade !== "gone" && (
@@ -1658,26 +1677,16 @@ export default function ReviewPage() {
       {summaryGroup("Session", [
         summaryStat(reviewedCount, "Cards reviewed"),
         summaryStat(
-          formatDuration(
-            msToSeconds(
-              (sessionEnd ?? sessionStart ?? 0) - (sessionStart ?? 0),
-            ),
-          ),
+          formatDuration(msToSeconds((sessionEnd ?? sessionStart ?? 0) - (sessionStart ?? 0))),
           "Total time",
         ),
-        summaryStat(
-          formatDuration(msToSeconds(sessionRecallMs)),
-          "Recall time",
-        ),
+        summaryStat(formatDuration(msToSeconds(sessionRecallMs)), "Recall time"),
         summaryStat(formatDuration(msToSeconds(sessionRateMs)), "Rate time"),
       ])}
-      {statistics &&
-        summaryGroup("Today", [
+      {statistics
+        && summaryGroup("Today", [
           summaryStat(statistics.cards_studied_count, "Cards studied"),
-          summaryStat(
-            formatDuration(statistics.recall_duration),
-            "Recall time",
-          ),
+          summaryStat(formatDuration(statistics.recall_duration), "Recall time"),
           summaryStat(formatDuration(statistics.rate_duration), "Rate time"),
           ...(statistics.cram_count > 0
             ? [
@@ -1729,9 +1738,7 @@ export default function ReviewPage() {
           marginBottom: isNarrow ? 8 : 0,
         }}
       >
-        <PageTitle style={isNarrow ? { margin: 0 } : undefined}>
-          Review
-        </PageTitle>
+        <PageTitle style={isNarrow ? { margin: 0 } : undefined}>Review</PageTitle>
         {/* The session's actions, out of the way of the card's at the top right */}
         {cardShown && (
           <div
@@ -1749,8 +1756,7 @@ export default function ReviewPage() {
               className="touch-target-small"
               style={sessionButton}
             >
-              {isNarrow ? "Switch" : "Switch query"}{" "}
-              <span className="key-hint">(q)</span>
+              {isNarrow ? "Switch" : "Switch query"} <span className="key-hint">(q)</span>
             </button>
             <button
               onClick={() => setShowPreviousCardInfo((v) => !v)}
@@ -1774,9 +1780,7 @@ export default function ReviewPage() {
 
       {phase === "landing" && (
         <div style={{ marginTop: summary && sessionShowedCard ? 0 : 24 }}>
-          {summary && sessionShowedCard && (
-            <div style={{ marginBottom: 20 }}>{summary}</div>
-          )}
+          {summary && sessionShowedCard && <div style={{ marginBottom: 20 }}>{summary}</div>}
           {/* Rendered before the statistics load, at the height of one row of cards, so the search bar below does not shift.
               On phones the four states' cards are narrowed to fit on that one row. */}
           <div
@@ -1789,8 +1793,8 @@ export default function ReviewPage() {
               minHeight: DUE_CARD_HEIGHT,
             }}
           >
-            {statistics &&
-              Object.entries(statistics.due_count_by_state)
+            {statistics
+              && Object.entries(statistics.due_count_by_state)
                 .filter(([, count]) => count > 0)
                 .map(([stateId, count]) => (
                   <div
@@ -1825,20 +1829,16 @@ export default function ReviewPage() {
                     </div>
                   </div>
                 ))}
-            {statistics &&
-              Object.values(statistics.due_count_by_state).every(
-                (c) => c === 0,
-              ) && (
-                <p style={{ color: "var(--text-secondary)", margin: 0 }}>
-                  Nothing due to review.
-                </p>
-              )}
+            {statistics && Object.values(statistics.due_count_by_state).every((c) => c === 0) && (
+              <p style={{ color: "var(--text-secondary)", margin: 0 }}>Nothing due to review.</p>
+            )}
           </div>
-          <div
-            style={{ display: "flex", gap: 16, marginBottom: 8, fontSize: 14 }}
-          >
+          <div style={{ display: "flex", gap: 16, marginBottom: 8, fontSize: 14 }}>
             {FILTER_MODES.map(({ mode, label }) => (
-              <label key={mode} style={{ cursor: "pointer" }}>
+              <label
+                key={mode}
+                style={{ cursor: "pointer" }}
+              >
                 <input
                   type="radio"
                   name="filter-mode"
@@ -1857,9 +1857,7 @@ export default function ReviewPage() {
             {filterMode === "query" ? (
               <SearchInput
                 ref={filterInputRef}
-                placeholder={
-                  FILTER_MODES.find((m) => m.mode === filterMode)?.placeholder
-                }
+                placeholder={FILTER_MODES.find((m) => m.mode === filterMode)?.placeholder}
                 value={filterInput}
                 onChange={setFilterInput}
                 onSubmit={(input) => startReview(filterMode, input)}
@@ -1871,9 +1869,7 @@ export default function ReviewPage() {
               <input
                 ref={filterInputRef}
                 type={filterMode === "tagId" ? "number" : "text"}
-                placeholder={
-                  FILTER_MODES.find((m) => m.mode === filterMode)?.placeholder
-                }
+                placeholder={FILTER_MODES.find((m) => m.mode === filterMode)?.placeholder}
                 value={filterInput}
                 onChange={(e) => setFilterInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1924,9 +1920,8 @@ export default function ReviewPage() {
           />
           {filterMode === "query" && (
             <p style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>
-              Queries using <code>limit</code> are saved to a filtered tag once
-              per day, so running the same query again later that day resumes
-              it.
+              Queries using <code>limit</code> are saved to a filtered tag once per day, so running
+              the same query again later that day resumes it.
             </p>
           )}
           {showQueue && (
@@ -1936,7 +1931,12 @@ export default function ReviewPage() {
               onClose={() => setShowQueue(false)}
             />
           )}
-          {noteLoading && <Skeleton lines={4} style={{ marginTop: 12 }} />}
+          {noteLoading && (
+            <Skeleton
+              lines={4}
+              style={{ marginTop: 12 }}
+            />
+          )}
           {notePanel}
           {history && (
             <div style={{ marginTop: 40 }}>
@@ -1950,7 +1950,12 @@ export default function ReviewPage() {
         </div>
       )}
 
-      {phase === "loading" && <Skeleton block={220} lines={2} />}
+      {phase === "loading" && (
+        <Skeleton
+          block={220}
+          lines={2}
+        />
+      )}
 
       {phase === "waiting" && waitingUntil !== null && (
         <div
@@ -1966,8 +1971,7 @@ export default function ReviewPage() {
               hour: "2-digit",
               minute: "2-digit",
             })}{" "}
-            (in {formatWait(waitingUntil - Date.now())}), and will be once it
-            can.
+            (in {formatWait(waitingUntil - Date.now())}), and will be once it can.
           </p>
           <p
             style={{
@@ -2004,7 +2008,10 @@ export default function ReviewPage() {
               justifyContent: "center",
             }}
           >
-            <button onClick={continueAfterTimebox} autoFocus>
+            <button
+              onClick={continueAfterTimebox}
+              autoFocus
+            >
               Continue (Space)
             </button>
             <button onClick={switchQuery}>End session</button>
@@ -2057,15 +2064,14 @@ export default function ReviewPage() {
             {error}
           </pre>
           <button
-            onClick={() =>
-              card || sessionStarted
-                ? loadCard(activeFilter)
-                : setPhase("landing")
-            }
+            onClick={() => (card || sessionStarted ? loadCard(activeFilter) : setPhase("landing"))}
           >
             Retry
           </button>
-          <button onClick={() => setPhase("landing")} style={{ marginLeft: 8 }}>
+          <button
+            onClick={() => setPhase("landing")}
+            style={{ marginLeft: 8 }}
+          >
             Back
           </button>
         </div>
@@ -2078,17 +2084,15 @@ export default function ReviewPage() {
           {status && (
             <div
               onClick={
-                isNarrow
-                  ? () => setExpandedStatus(statusExpanded ? null : status)
-                  : undefined
+                isNarrow ? () => setExpandedStatus(statusExpanded ? null : status) : undefined
               }
               title={isNarrow && !statusExpanded ? status : undefined}
               style={{
                 marginBottom: 8,
                 fontSize: isNarrow ? 12 : 13,
                 color: "var(--text-secondary)",
-                ...(isNarrow &&
-                  !statusExpanded && {
+                ...(isNarrow
+                  && !statusExpanded && {
                     whiteSpace: "nowrap",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
@@ -2111,9 +2115,7 @@ export default function ReviewPage() {
                 overflowY: "auto",
               }}
             >
-              <div style={sectionLabel}>
-                Previous Card Info (card {previousCard.id})
-              </div>
+              <div style={sectionLabel}>Previous Card Info (card {previousCard.id})</div>
               <CardInfo
                 cardId={previousCard.id}
                 version={previousCard.version}
@@ -2165,23 +2167,24 @@ export default function ReviewPage() {
               Note {formatNoteId(card.note_id)} · Card {card.card_id} (#
               {card.card_order}) · {card.parser_name}
             </span>
-            {cardCounts && (
-              <span style={{ color: "var(--text-secondary)" }}>
-                {cardCounts}
-              </span>
-            )}
-            <span className="review-meta-right" style={{ marginLeft: "auto" }}>
-              Reviewed {reviewedCount} · ~{formatDuration(card.time_estimate)}{" "}
-              left
+            {cardCounts && <span style={{ color: "var(--text-secondary)" }}>{cardCounts}</span>}
+            <span
+              className="review-meta-right"
+              style={{ marginLeft: "auto" }}
+            >
+              Reviewed {reviewedCount} · ~{formatDuration(card.time_estimate)} left
             </span>
             {showTimer && stopwatch && (
-              <ReviewTimer stopwatch={stopwatch} flipped={phase === "back"} />
+              <ReviewTimer
+                stopwatch={stopwatch}
+                flipped={phase === "back"}
+              />
             )}
           </div>
           {/* Shown here, as the rendered card leaves them out. Each on its own line. */}
-          {(card.keywords.length > 0 ||
-            card.tags.length > 0 ||
-            (card.card_tags?.length ?? 0) > 0) && (
+          {(card.keywords.length > 0
+            || card.tags.length > 0
+            || (card.card_tags?.length ?? 0) > 0) && (
             <div
               style={{
                 marginTop: -4,
@@ -2191,9 +2194,7 @@ export default function ReviewPage() {
                 overflowWrap: "anywhere",
               }}
             >
-              {card.keywords.length > 0 && (
-                <div>Keywords: {card.keywords.join(", ")}</div>
-              )}
+              {card.keywords.length > 0 && <div>Keywords: {card.keywords.join(", ")}</div>}
               {card.tags.length > 0 && <div>Tags: {card.tags.join(", ")}</div>}
               {card.card_tags && card.card_tags.length > 0 && (
                 <div>Card tags: {card.card_tags.join(", ")}</div>
@@ -2216,9 +2217,7 @@ export default function ReviewPage() {
                   marginBottom: 16,
                 }}
               >
-                <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>
-                  {card.cli.surrounding}
-                </pre>
+                <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{card.cli.surrounding}</pre>
                 <p
                   style={{
                     color: "var(--warning)",
@@ -2226,9 +2225,8 @@ export default function ReviewPage() {
                     marginBottom: 0,
                   }}
                 >
-                  This card is reviewed by running <code>{card.cli.exec}</code>,
-                  which only the CLI can do. Bury it or review it in the
-                  terminal with:
+                  This card is reviewed by running <code>{card.cli.exec}</code>, which only the CLI
+                  can do. Bury it or review it in the terminal with:
                 </p>
                 {/* `user-select: all` so a click or double-click selects the whole command, not one word */}
                 <pre
@@ -2287,7 +2285,11 @@ export default function ReviewPage() {
               aria-hidden={phase !== "back"}
             >
               {phase === "back" && cardAudio && (
-                <AudioBar audio={cardAudio} flipped player={audioPlayer} />
+                <AudioBar
+                  audio={cardAudio}
+                  flipped
+                  player={audioPlayer}
+                />
               )}
               {phase === "back" && card.typed_answer && (
                 <TypedAnswerResult
@@ -2340,7 +2342,10 @@ export default function ReviewPage() {
           )}
 
           {((phase === "front" && !card.cli) || phase === "back") && (
-            <div ref={answerBarRef} className="review-answer-bar">
+            <div
+              ref={answerBarRef}
+              className="review-answer-bar"
+            >
               {/* Pinned within thumb's reach on phones, rather than below a card that may be long */}
               {isNarrow && (
                 <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
@@ -2437,7 +2442,12 @@ export default function ReviewPage() {
             </div>
           )}
 
-          {noteLoading && <Skeleton lines={4} style={{ marginTop: 12 }} />}
+          {noteLoading && (
+            <Skeleton
+              lines={4}
+              style={{ marginTop: 12 }}
+            />
+          )}
           {notePanel}
 
           <div
@@ -2527,24 +2537,34 @@ export default function ReviewPage() {
                   marginTop: isNarrow ? 8 : 0,
                 }}
               >
-                <ActionGroup label="Note" tone={TONES.blue}>
+                <ActionGroup
+                  label="Note"
+                  tone={TONES.blue}
+                >
                   {!isNarrow && (
-                    <button onClick={undo} style={toned(TONES.gray)}>
+                    <button
+                      onClick={undo}
+                      style={toned(TONES.gray)}
+                    >
                       <UndoIcon />
                       Undo <span className="key-hint">(u)</span>
                     </button>
                   )}
                   {!isNarrow && lastUndo && (
-                    <button onClick={redo} style={toned(TONES.gray)}>
+                    <button
+                      onClick={redo}
+                      style={toned(TONES.gray)}
+                    >
                       <RedoIcon />
                       Redo <span className="key-hint">(U)</span>
                     </button>
                   )}
                   {!isNarrow && (
-                    <button onClick={toggleCardNote} style={toned(TONES.blue)}>
-                      {panelNote?.id === card.note_id
-                        ? "Close Note"
-                        : "Edit Note"}{" "}
+                    <button
+                      onClick={toggleCardNote}
+                      style={toned(TONES.blue)}
+                    >
+                      {panelNote?.id === card.note_id ? "Close Note" : "Edit Note"}{" "}
                       <span className="key-hint">(e)</span>
                     </button>
                   )}
@@ -2565,7 +2585,10 @@ export default function ReviewPage() {
                     Reload Card <span className="key-hint">(R)</span>
                   </button>
                 </ActionGroup>
-                <ActionGroup label="Queue" tone={TONES.gray}>
+                <ActionGroup
+                  label="Queue"
+                  tone={TONES.gray}
+                >
                   <button
                     onClick={() => setShowFindInQueue((v) => !v)}
                     aria-pressed={showFindInQueue}
@@ -2581,13 +2604,18 @@ export default function ReviewPage() {
                   tone={TONES.orange}
                 >
                   {!isNarrow && (
-                    <button onClick={buryCard} style={toned(TONES.orange)}>
+                    <button
+                      onClick={buryCard}
+                      style={toned(TONES.orange)}
+                    >
                       Bury Card <span className="key-hint">(b)</span>
                     </button>
                   )}
-                  <button onClick={buryNote} style={toned(TONES.orange)}>
-                    Bury Note (card + siblings){" "}
-                    <span className="key-hint">(B)</span>
+                  <button
+                    onClick={buryNote}
+                    style={toned(TONES.orange)}
+                  >
+                    Bury Note (card + siblings) <span className="key-hint">(B)</span>
                   </button>
                   <button
                     onClick={buryUntilLaterToday}
@@ -2631,8 +2659,7 @@ export default function ReviewPage() {
                       }}
                     >
                       <span>
-                        Bury cards until after (e.g. the exam), remembered for
-                        this query or tag:
+                        Bury cards until after (e.g. the exam), remembered for this query or tag:
                       </span>
                       <input
                         type="date"
@@ -2670,15 +2697,24 @@ export default function ReviewPage() {
                     </form>
                   )}
                   {!isNarrow && (
-                    <button onClick={suspendCard} style={toned(TONES.purple)}>
+                    <button
+                      onClick={suspendCard}
+                      style={toned(TONES.purple)}
+                    >
                       Suspend Card <span className="key-hint">(s)</span>
                     </button>
                   )}
-                  <button onClick={suspendNote} style={toned(TONES.purple)}>
+                  <button
+                    onClick={suspendNote}
+                    style={toned(TONES.purple)}
+                  >
                     Suspend Note (card + siblings)
                   </button>
                 </ActionGroup>
-                <ActionGroup label="Reschedule" tone={TONES.teal}>
+                <ActionGroup
+                  label="Reschedule"
+                  tone={TONES.teal}
+                >
                   <button
                     onClick={() => setDueDatePicker("card")}
                     style={toned(TONES.teal)}
@@ -2715,9 +2751,7 @@ export default function ReviewPage() {
                         flexBasis: "100%",
                       }}
                     >
-                      <span>
-                        {dueDatePicker === "card" ? "Card" : "Note"} due date:
-                      </span>
+                      <span>{dueDatePicker === "card" ? "Card" : "Note"} due date:</span>
                       <input
                         type="date"
                         value={dueDateValue}
@@ -2739,7 +2773,10 @@ export default function ReviewPage() {
                     </div>
                   )}
                 </ActionGroup>
-                <ActionGroup label="Display" tone={TONES.gray}>
+                <ActionGroup
+                  label="Display"
+                  tone={TONES.gray}
+                >
                   {/* Phones use their whole width already */}
                   {!isNarrow && (
                     <>
@@ -2756,9 +2793,7 @@ export default function ReviewPage() {
                           {PAGE_WIDTH_LABELS[width]}
                         </button>
                       ))}
-                      <span style={{ fontSize: 13, marginLeft: 8 }}>
-                        Pages per row
-                      </span>
+                      <span style={{ fontSize: 13, marginLeft: 8 }}>Pages per row</span>
                       {PAGES_PER_ROW.map((pages) => (
                         <button
                           key={pages}
@@ -2771,9 +2806,7 @@ export default function ReviewPage() {
                       ))}
                     </>
                   )}
-                  <span style={{ fontSize: 13, marginLeft: isNarrow ? 0 : 8 }}>
-                    Text size
-                  </span>
+                  <span style={{ fontSize: 13, marginLeft: isNarrow ? 0 : 8 }}>Text size</span>
                   <button
                     onClick={zoomOut}
                     disabled={zoomIndex === 0}
@@ -2803,8 +2836,14 @@ export default function ReviewPage() {
                 </ActionGroup>
                 {/* Last and on its own, away from the buttons that only put the card off, since
                     it throws away the card's schedule */}
-                <ActionGroup label="Reset scheduling" tone={TONES.red}>
-                  <button onClick={forget} style={toned(TONES.red)}>
+                <ActionGroup
+                  label="Reset scheduling"
+                  tone={TONES.red}
+                >
+                  <button
+                    onClick={forget}
+                    style={toned(TONES.red)}
+                  >
                     Forget Card
                   </button>
                   <span className="hint">
@@ -2839,13 +2878,9 @@ export default function ReviewPage() {
                 </div>
                 {keywordResults && (
                   <div style={{ marginTop: 8, fontSize: 13 }}>
-                    <div style={sectionLabel}>
-                      Notes linked to “{keywordResults.keyword}”
-                    </div>
+                    <div style={sectionLabel}>Notes linked to “{keywordResults.keyword}”</div>
                     {keywordResults.notes.length === 0 && (
-                      <div style={{ color: "var(--text-muted)" }}>
-                        No notes found.
-                      </div>
+                      <div style={{ color: "var(--text-muted)" }}>No notes found.</div>
                     )}
                     {keywordResults.notes.map((n) => (
                       <div key={n.id}>
@@ -2858,10 +2893,7 @@ export default function ReviewPage() {
                         >
                           Note {n.id}
                         </a>
-                        <span style={{ color: "var(--text-muted)" }}>
-                          {" "}
-                          — {n.data.slice(0, 80)}
-                        </span>
+                        <span style={{ color: "var(--text-muted)" }}> — {n.data.slice(0, 80)}</span>
                       </div>
                     ))}
                   </div>
