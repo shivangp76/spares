@@ -7,6 +7,7 @@ export interface Credentials {
   csrfToken: string;
   /** The account's name */
   user: string;
+  /** Picked with the host on logging in, and changed on the Settings page (`chooseScheduler`). */
   schedulerName: string;
 }
 
@@ -144,8 +145,7 @@ export interface SubmitStudyActionResponse {
 }
 
 // Externally-tagged serde enum
-export type ReviewFilter =
-  { Query: string } | { FilteredTag: { tag_id: number } };
+export type ReviewFilter = { Query: string } | { FilteredTag: { tag_id: number } };
 
 export interface QueuePositionRequest {
   // `null` for the default review
@@ -267,10 +267,8 @@ export interface ParserResponse {
   name: string;
 }
 
-export type SpecialState =
-  "Suspended" | "UserBuried" | "SchedulerBuried" | "BuriedUntilLaterToday";
-export type SpecialStateUpdate =
-  "Suspended" | "Buried" | "BuriedUntilLaterToday";
+export type SpecialState = "Suspended" | "UserBuried" | "SchedulerBuried" | "BuriedUntilLaterToday";
+export type SpecialStateUpdate = "Suspended" | "Buried" | "BuriedUntilLaterToday";
 
 export interface CardResponse {
   id: number;
@@ -526,8 +524,7 @@ export interface StepsStatsRequest {
   period_days: number | null;
 }
 
-export type StepsGroupKind =
-  "again" | "hard" | "good" | "again_then_good" | "relearning";
+export type StepsGroupKind = "again" | "hard" | "good" | "again_then_good" | "relearning";
 
 export interface StepsGroup {
   kind: StepsGroupKind;
@@ -686,8 +683,7 @@ export interface GraphNode {
 }
 
 /** Why a note is in a graph: the query found it, a note found builds on it, or it builds on one. */
-export type GraphRelation =
-  "found" | "prerequisite" | "dependent" | "unmatched";
+export type GraphRelation = "found" | "prerequisite" | "dependent" | "unmatched";
 
 export interface UnmatchedLink {
   /** The note with the link. */
