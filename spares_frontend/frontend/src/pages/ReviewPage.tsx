@@ -56,6 +56,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRecentSearches } from "../hooks/useRecentSearches";
 import { usePendingRender } from "../local/copy";
 import { convertAhead } from "../local/pandoc";
+import { loginPath } from "../login";
 import { prepareNextCard } from "../nextCard";
 import {
   CARD_ZOOMS,
@@ -603,7 +604,7 @@ export default function ReviewPage() {
 
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
     getSchedulerRatings(credentials.schedulerName).then(setRatings).catch(console.error);

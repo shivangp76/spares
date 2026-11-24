@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useDataVersion } from "../dataVersion";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+
 import {
   ApiError,
   cachedNotesPage,
@@ -19,27 +19,30 @@ import {
   searchNotes,
   searchNotesPage,
 } from "../api/client";
-import { useAuth } from "../hooks/useAuth";
-import { useDetailView } from "../hooks/useDetailView";
-import { useRecentSearches } from "../hooks/useRecentSearches";
-import { useRowSelection } from "../hooks/useRowSelection";
-import { useListKeys } from "../hooks/useListKeys";
-import { useSavedSearches } from "../hooks/useSavedSearches";
 import ActionResult, { type ActionOutcome } from "../components/ActionResult";
-import BulkActionBar, {
-  Checkbox,
-  type BulkAction,
-} from "../components/BulkActionBar";
+import BulkActionBar, { Checkbox, type BulkAction } from "../components/BulkActionBar";
 import { FILTERED_TAG_ACTION } from "../components/bulkActions";
 import ImportDialog from "../components/ImportDialog";
 import { NavbarHelp } from "../components/Navbar";
+import NewNoteForm from "../components/NewNoteForm";
+import NoteDetail, { type NotePaneHandle } from "../components/NoteDetail";
+import PageTitle from "../components/PageTitle";
+import Pagination from "../components/Pagination";
 import RecentSearches from "../components/RecentSearches";
 import SavedSearches from "../components/SavedSearches";
 import SearchInput, { type SearchInputError } from "../components/SearchInput";
-import type { IdsOrQuery, RowSelection } from "../selection";
-import NewNoteForm from "../components/NewNoteForm";
-import NoteDetail, { type NotePaneHandle } from "../components/NoteDetail";
-import Pagination from "../components/Pagination";
+import Skeleton from "../components/Skeleton";
+import { ColumnHeader, ColumnPicker, type Column } from "../components/tableColumns";
+import { useDataVersion } from "../dataVersion";
+import { useAuth } from "../hooks/useAuth";
+import { useDetailView } from "../hooks/useDetailView";
+import { useListKeys } from "../hooks/useListKeys";
+import { useRecentSearches } from "../hooks/useRecentSearches";
+import { useRowSelection } from "../hooks/useRowSelection";
+import { useSavedSearches } from "../hooks/useSavedSearches";
+import { useTableSort } from "../hooks/useTableSort";
+import { useTableWidths } from "../hooks/useTableWidths";
+import { loginPath } from "../login";
 import {
   setNoteColumns,
   setNotesPageSize,
@@ -48,13 +51,7 @@ import {
   type NoteColumn,
   type PageSize,
 } from "../preferences";
-import {
-  ColumnHeader,
-  ColumnPicker,
-  type Column,
-} from "../components/tableColumns";
-import { useTableSort } from "../hooks/useTableSort";
-import { useTableWidths } from "../hooks/useTableWidths";
+import type { IdsOrQuery, RowSelection } from "../selection";
 import type { NoteResponse, ShareSummary } from "../types/spares";
 import {
   SYNC_CONFLICT_TAG,
@@ -72,8 +69,6 @@ import {
   withPage,
   withSearch,
 } from "../utils";
-import PageTitle from "../components/PageTitle";
-import Skeleton from "../components/Skeleton";
 
 const DATA_PREVIEW_LEN = 100;
 const dataTd: React.CSSProperties = {
@@ -92,9 +87,7 @@ function shareSummary(summary: ShareSummary, count: number): string {
     `${shared} note(s), with ${summary.media.length} image, audio and image occlusion file(s).`,
   ];
   if (summary.private_notes_left_out > 0)
-    lines.push(
-      `${summary.private_notes_left_out} private note(s) are left out.`,
-    );
+    lines.push(`${summary.private_notes_left_out} private note(s) are left out.`);
   if (summary.missing_media.length > 0) {
     lines.push(
       `These paths have no file, so the notes still name them. Check that they name nothing private:\n${summary.missing_media.join("\n")}`,
@@ -117,9 +110,7 @@ async function tagsByUse(notes: NoteResponse[]): Promise<string[]> {
   for (const tag of notes.flatMap((n) => n.tags)) {
     if (manual.has(tag)) uses.set(tag, (uses.get(tag) ?? 0) + 1);
   }
-  return [...uses]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([tag]) => tag);
+  return [...uses].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag]) => tag);
 }
 
 /** The columns the notes table can show, marking where each note's text matches the search. */
@@ -154,18 +145,18 @@ function noteColumns(
       sortField: "data",
       render: (note) => (
         <span title={note.data}>
-          {highlightPreview(
-            note.data,
-            matches.get(note.id) ?? [],
-            DATA_PREVIEW_LEN,
-          ).map((part, i) =>
-            part.mark ? (
-              <mark key={i} className="search-match">
-                {part.text}
-              </mark>
-            ) : (
-              part.text
-            ),
+          {highlightPreview(note.data, matches.get(note.id) ?? [], DATA_PREVIEW_LEN).map(
+            (part, i) =>
+              part.mark ? (
+                <mark
+                  key={i}
+                  className="search-match"
+                >
+                  {part.text}
+                </mark>
+              ) : (
+                part.text
+              ),
           )}
         </span>
       ),
@@ -242,17 +233,11 @@ export default function NotesPage() {
   const searchQuery = searchParams.get("q");
   const [query, setQuery] = useState(searchQuery ?? "");
   // The page of search results, how many there are in all, and where each note matches
-  const [searchResults, setSearchResults] = useState<NoteResponse[] | null>(
-    null,
-  );
+  const [searchResults, setSearchResults] = useState<NoteResponse[] | null>(null);
   const [searchTotal, setSearchTotal] = useState(0);
-  const [searchMatches, setSearchMatches] = useState<
-    Map<number, [number, number][]>
-  >(new Map());
+  const [searchMatches, setSearchMatches] = useState<Map<number, [number, number][]>>(new Map());
   // When each note's cards were last reviewed, for the pages read from a search
-  const [lastReviewed, setLastReviewed] = useState<Map<number, string | null>>(
-    new Map(),
-  );
+  const [lastReviewed, setLastReviewed] = useState<Map<number, string | null>>(new Map());
   const [searchError, setSearchError] = useState<SearchInputError | null>(null);
   const { sort, cycle: cycleSort } = useTableSort();
   const sortField = sort?.field ?? null;
@@ -260,8 +245,7 @@ export default function NotesPage() {
   const shownColumnIds = useNoteColumns();
   // Without a search, the list is read from a search for every note when sorted or showing when
   // notes were last reviewed, which only a search returns
-  const listBySearch =
-    sortField !== null || shownColumnIds.includes("reviewed");
+  const listBySearch = sortField !== null || shownColumnIds.includes("reviewed");
   // How many notes there are without a search, which that search says, or which are counted
   const [listTotal, setListTotal] = useState<number | null>(null);
   const allColumns = noteColumns(searchMatches, lastReviewed);
@@ -297,7 +281,7 @@ export default function NotesPage() {
 
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
     if (searchQuery !== null || !listBySearch) return;
@@ -308,16 +292,12 @@ export default function NotesPage() {
       "",
       page,
       pageSize,
-      sortField === null
-        ? null
-        : { field: sortField, descending: sortDescending },
+      sortField === null ? null : { field: sortField, descending: sortDescending },
     )
       .then((data) => {
         if (cancelled) return;
         setNotes(data.items.map((m) => m.note));
-        setLastReviewed(
-          new Map(data.items.map((m) => [m.note.id, m.last_reviewed])),
-        );
+        setLastReviewed(new Map(data.items.map((m) => [m.note.id, m.last_reviewed])));
         for (const { note } of data.items) seenNotes.current.set(note.id, note);
         setListTotal(data.total);
         setError(null);
@@ -346,7 +326,7 @@ export default function NotesPage() {
 
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
     if (searchQuery !== null || listBySearch) return;
@@ -370,8 +350,7 @@ export default function NotesPage() {
         for (const note of data) seenNotes.current.set(note.id, note);
         setError(null);
         // Prefetch the next page so Next shows it straight away
-        if (data.length === pageSize)
-          listNotes(page + 1, pageSize).catch(() => {});
+        if (data.length === pageSize) listNotes(page + 1, pageSize).catch(() => {});
       })
       .catch((e) => {
         if (!cancelled) setError(errorMessage(e));
@@ -382,16 +361,7 @@ export default function NotesPage() {
     return () => {
       cancelled = true;
     };
-  }, [
-    credentials,
-    navigate,
-    page,
-    pageSize,
-    searchQuery,
-    reloadCount,
-    dataVersion,
-    listBySearch,
-  ]);
+  }, [credentials, navigate, page, pageSize, searchQuery, reloadCount, dataVersion, listBySearch]);
 
   const {
     recent: recentSearches,
@@ -416,21 +386,15 @@ export default function NotesPage() {
       searchQuery,
       page,
       pageSize,
-      sortField === null
-        ? null
-        : { field: sortField, descending: sortDescending },
+      sortField === null ? null : { field: sortField, descending: sortDescending },
     )
       .then((data) => {
         if (cancelled) return;
         setSearchResults(data.items.map((m) => m.note));
         for (const { note } of data.items) seenNotes.current.set(note.id, note);
         setSearchTotal(data.total);
-        setSearchMatches(
-          new Map(data.items.map((m) => [m.note.id, m.matches])),
-        );
-        setLastReviewed(
-          new Map(data.items.map((m) => [m.note.id, m.last_reviewed])),
-        );
+        setSearchMatches(new Map(data.items.map((m) => [m.note.id, m.matches])));
+        setLastReviewed(new Map(data.items.map((m) => [m.note.id, m.last_reviewed])));
         saveRecentSearch(searchQuery);
         setError(null);
         setSearchError(null);
@@ -439,9 +403,7 @@ export default function NotesPage() {
         if (cancelled) return;
         setError(errorMessage(e));
         setSearchError(
-          e instanceof ApiError && e.span
-            ? { query: searchQuery, span: e.span }
-            : null,
+          e instanceof ApiError && e.span ? { query: searchQuery, span: e.span } : null,
         );
       })
       .finally(() => {
@@ -496,14 +458,10 @@ export default function NotesPage() {
 
   const pageCount = Math.max(
     1,
-    Math.ceil(
-      (searchResults !== null ? searchTotal : (listTotal ?? 0)) / pageSize,
-    ),
+    Math.ceil((searchResults !== null ? searchTotal : (listTotal ?? 0)) / pageSize),
   );
   const hasNextPage =
-    searchResults !== null || listTotal !== null
-      ? page < pageCount
-      : notes.length === pageSize;
+    searchResults !== null || listTotal !== null ? page < pageCount : notes.length === pageSize;
 
   const displayedNotes = searchResults ?? notes;
   // -1 if the selected note was opened from a link and isn't in the table
@@ -517,9 +475,7 @@ export default function NotesPage() {
     setPaneStatus(null);
   }
 
-  const detail = useDetailView(selectedNote !== null || creating, () =>
-    selectNote(null),
-  );
+  const detail = useDetailView(selectedNote !== null || creating, () => selectNote(null));
 
   async function openLinkedNote(noteId: number) {
     try {
@@ -535,13 +491,10 @@ export default function NotesPage() {
     try {
       const eventId = await deleteNotes({ Ids: [id] });
       setNotes((prev) => prev.filter((n) => n.id !== id));
-      if (searchResults?.some((n) => n.id === id))
-        setSearchTotal((total) => total - 1);
+      if (searchResults?.some((n) => n.id === id)) setSearchTotal((total) => total - 1);
       if (notes.some((n) => n.id === id))
         setListTotal((total) => (total === null ? null : total - 1));
-      setSearchResults((prev) =>
-        prev ? prev.filter((n) => n.id !== id) : prev,
-      );
+      setSearchResults((prev) => (prev ? prev.filter((n) => n.id !== id) : prev));
       setSelectedNote(null);
       showOutcome({
         message: `Deleted note ${id} and its cards.`,
@@ -553,29 +506,14 @@ export default function NotesPage() {
   }
 
   /** The notes `selection` has, for the tags they have. */
-  async function selectedNotes(
-    selection: RowSelection,
-  ): Promise<NoteResponse[]> {
-    if (!selection.all)
-      return [...selection.ids].flatMap(
-        (id) => seenNotes.current.get(id) ?? [],
-      );
+  async function selectedNotes(selection: RowSelection): Promise<NoteResponse[]> {
+    if (!selection.all) return [...selection.ids].flatMap((id) => seenNotes.current.get(id) ?? []);
     if (searchQuery === null) return [];
-    return (await searchNotes(searchQuery)).filter(
-      (n) => !selection.ids.has(n.id),
-    );
+    return (await searchNotes(searchQuery)).filter((n) => !selection.ids.has(n.id));
   }
 
-  async function tagNotes(
-    selector: IdsOrQuery,
-    add: string[],
-    remove: string[],
-  ) {
-    const { notes: changed, eventId } = await modifyNoteTags(
-      selector,
-      add,
-      remove,
-    );
+  async function tagNotes(selector: IdsOrQuery, add: string[], remove: string[]) {
+    const { notes: changed, eventId } = await modifyNoteTags(selector, add, remove);
     const message = add.length
       ? `Added ${tagList(add)} to ${changed.length} note(s).`
       : `Removed ${tagList(remove)} from ${changed.length} note(s).`;
@@ -607,14 +545,9 @@ export default function NotesPage() {
           })),
       },
       run: async (selector, [name]) => {
-        const parser = (await listParsers(1, 1_000)).find(
-          (p) => p.name === name,
-        );
+        const parser = (await listParsers(1, 1_000)).find((p) => p.name === name);
         if (!parser) throw new Error(`No parser named ${name}`);
-        const { notes: changed, eventId } = await changeNotesParser(
-          selector,
-          parser.id,
-        );
+        const { notes: changed, eventId } = await changeNotesParser(selector, parser.id);
         return {
           message: `Changed the parser of ${changed.length} note(s) to ${name}.`,
           eventIds: eventId === null ? [] : [eventId],
@@ -635,8 +568,7 @@ export default function NotesPage() {
         const query = queryOf(selector);
         if (mode === "edit") {
           const files = Object.entries(await exportNotes(query));
-          for (const [extension, text] of files)
-            downloadText(`export.${extension}`, text);
+          for (const [extension, text] of files) downloadText(`export.${extension}`, text);
           return {
             message: `Exported ${count} note(s) to ${files.map(([extension]) => `export.${extension}`).join(", ") || "no files"}, to import back with \`spares import\`.`,
             eventIds: [],
@@ -756,8 +688,7 @@ export default function NotesPage() {
             style={{
               display: "flex",
               gap: 8,
-              marginBottom:
-                recentSearches.length + savedSearches.saved.length > 0 ? 8 : 16,
+              marginBottom: recentSearches.length + savedSearches.saved.length > 0 ? 8 : 16,
             }}
           >
             <SearchInput
@@ -786,16 +717,15 @@ export default function NotesPage() {
               Save
             </button>
             {searchResults !== null && (
-              <button onClick={handleClear} className="touch-target-small">
+              <button
+                onClick={handleClear}
+                className="touch-target-small"
+              >
                 Clear
               </button>
             )}
             <Link
-              to={
-                searchQuery
-                  ? `/graph?q=${encodeURIComponent(searchQuery)}`
-                  : "/graph"
-              }
+              to={searchQuery ? `/graph?q=${encodeURIComponent(searchQuery)}` : "/graph"}
               className="hide-narrow"
               style={{ alignSelf: "center", fontSize: 13 }}
               title="See how these notes link to the notes they build on"
@@ -819,7 +749,10 @@ export default function NotesPage() {
                 onClose={() => setImportOpen(false)}
               />
             )}
-            <button onClick={startNewNote} className="touch-target-small">
+            <button
+              onClick={startNewNote}
+              className="touch-target-small"
+            >
               New note
             </button>
           </div>
@@ -830,7 +763,10 @@ export default function NotesPage() {
               onReverted={afterBulkAction}
             />
           )}
-          <SavedSearches searches={savedSearches} onSelect={handleSearch} />
+          <SavedSearches
+            searches={savedSearches}
+            onSelect={handleSearch}
+          />
           <RecentSearches
             recent={recentSearches}
             onSelect={handleSearch}
@@ -851,8 +787,7 @@ export default function NotesPage() {
           >
             {searchResults !== null && (
               <span>
-                {searchTotal} result{searchTotal !== 1 ? "s" : ""} for "
-                {searchQuery}"
+                {searchTotal} result{searchTotal !== 1 ? "s" : ""} for "{searchQuery}"
               </span>
             )}
             <span style={{ marginLeft: "auto" }}>
@@ -924,9 +859,7 @@ export default function NotesPage() {
                     <tr
                       key={note.id}
                       className={`notes-row${selectedNote?.id === note.id ? " notes-row-selected" : ""}`}
-                      onClick={() =>
-                        selectNote(selectedNote?.id === note.id ? null : note)
-                      }
+                      onClick={() => selectNote(selectedNote?.id === note.id ? null : note)}
                       style={{ cursor: "pointer" }}
                     >
                       <td
@@ -938,9 +871,7 @@ export default function NotesPage() {
                       >
                         <Checkbox
                           checked={rows.isSelected(note.id)}
-                          onClick={(e) =>
-                            rows.toggleRow(displayedNotes, i, e.shiftKey)
-                          }
+                          onClick={(e) => rows.toggleRow(displayedNotes, i, e.shiftKey)}
                           label={`Select note ${note.id}`}
                         />
                       </td>
@@ -1004,9 +935,7 @@ export default function NotesPage() {
 
           <Pagination
             page={page}
-            pageCount={
-              searchResults !== null || listTotal !== null ? pageCount : null
-            }
+            pageCount={searchResults !== null || listTotal !== null ? pageCount : null}
             prevPage={prevPage}
             nextPage={nextPage}
             goToPage={goToPage}
@@ -1015,7 +944,10 @@ export default function NotesPage() {
           />
         </div>
 
-        <div className="split-detail" style={{ flex: 1, minWidth: 0 }}>
+        <div
+          className="split-detail"
+          style={{ flex: 1, minWidth: 0 }}
+        >
           {!detail.showList && (
             <button
               onClick={detail.back}
@@ -1071,8 +1003,7 @@ export default function NotesPage() {
                       onClick={() =>
                         selectNote(
                           displayedNotes[
-                            (selectedIndex + displayedNotes.length - 1) %
-                              displayedNotes.length
+                            (selectedIndex + displayedNotes.length - 1) % displayedNotes.length
                           ],
                         )
                       }
@@ -1086,11 +1017,7 @@ export default function NotesPage() {
                     </span>
                     <button
                       onClick={() =>
-                        selectNote(
-                          displayedNotes[
-                            (selectedIndex + 1) % displayedNotes.length
-                          ],
-                        )
+                        selectNote(displayedNotes[(selectedIndex + 1) % displayedNotes.length])
                       }
                       disabled={displayedNotes.length < 2}
                       className="touch-target-small"
@@ -1121,13 +1048,9 @@ export default function NotesPage() {
                 onClose={detail.back}
                 onNoteUpdated={(updated) => {
                   setSelectedNote((prev) => keepShown(prev, updated));
-                  setNotes((prev) =>
-                    prev.map((n) => (n.id === updated.id ? updated : n)),
-                  );
+                  setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
                   setSearchResults((prev) =>
-                    prev
-                      ? prev.map((n) => (n.id === updated.id ? updated : n))
-                      : prev,
+                    prev ? prev.map((n) => (n.id === updated.id ? updated : n)) : prev,
                   );
                 }}
                 onOpenNote={openLinkedNote}

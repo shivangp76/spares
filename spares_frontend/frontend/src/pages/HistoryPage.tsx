@@ -1,16 +1,13 @@
 import { useEffect, useState } from "react";
-import { useDataVersion } from "../dataVersion";
 import { useNavigate } from "react-router-dom";
-import {
-  describeReverted,
-  listEvents,
-  redoEvent,
-  undoEvent,
-} from "../api/client";
+
+import { describeReverted, listEvents, redoEvent, undoEvent } from "../api/client";
+import PageTitle from "../components/PageTitle";
+import { useDataVersion } from "../dataVersion";
 import { useAuth } from "../hooks/useAuth";
+import { loginPath } from "../login";
 import type { EventEntry } from "../types/spares";
 import { errorMessage, formatDateTime, td, th } from "../utils";
-import PageTitle from "../components/PageTitle";
 
 const PAGE_SIZE = 30;
 
@@ -46,7 +43,7 @@ export default function HistoryPage() {
 
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
     let cancelled = false;
@@ -89,18 +86,10 @@ export default function HistoryPage() {
     try {
       if (redo) {
         const res = await redoEvent(entry.id);
-        setStatus(
-          res
-            ? describeReverted("Redone", res.redone_events)
-            : "Nothing to redo.",
-        );
+        setStatus(res ? describeReverted("Redone", res.redone_events) : "Nothing to redo.");
       } else {
         const res = await undoEvent(entry.id);
-        setStatus(
-          res
-            ? describeReverted("Undone", res.undone_events)
-            : "Nothing to undo.",
-        );
+        setStatus(res ? describeReverted("Undone", res.undone_events) : "Nothing to undo.");
       }
       setVersion((v) => v + 1);
     } catch (e) {
@@ -115,17 +104,14 @@ export default function HistoryPage() {
       <PageTitle
         description={
           <>
-            Every change, newest first. Any of them can be undone, or an undo
-            redone, unless a later change depends on it. A group, such as an
-            import, is undone as one.
+            Every change, newest first. Any of them can be undone, or an undo redone, unless a later
+            change depends on it. A group, such as an import, is undone as one.
           </>
         }
       >
         History
       </PageTitle>
-      <label
-        style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 14 }}
-      >
+      <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 14 }}>
         <input
           type="checkbox"
           checked={ratings}
@@ -134,7 +120,10 @@ export default function HistoryPage() {
         Show ratings
       </label>
       {status && (
-        <p role="status" className="secondary-text">
+        <p
+          role="status"
+          className="secondary-text"
+        >
           {status}
         </p>
       )}
@@ -163,23 +152,14 @@ export default function HistoryPage() {
             {entries.map((entry) => (
               <tr
                 key={entry.id}
-                style={
-                  entry.reverted ? { color: "var(--text-muted)" } : undefined
-                }
+                style={entry.reverted ? { color: "var(--text-muted)" } : undefined}
               >
-                <td style={{ ...td, whiteSpace: "nowrap" }}>
-                  {formatDateTime(entry.created_at)}
-                </td>
+                <td style={{ ...td, whiteSpace: "nowrap" }}>{formatDateTime(entry.created_at)}</td>
                 <td style={td}>
-                  {actionLabel(entry) && (
-                    <strong>{actionLabel(entry)}: </strong>
-                  )}
+                  {actionLabel(entry) && <strong>{actionLabel(entry)}: </strong>}
                   {entry.description}
                   {entry.automatic && (
-                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                      {" "}
-                      · automatic
-                    </span>
+                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}> · automatic</span>
                   )}
                   {entry.reverted && (
                     <span style={{ fontSize: 12 }}>
@@ -195,11 +175,7 @@ export default function HistoryPage() {
                       disabled={busy !== null}
                       className="touch-target-small"
                     >
-                      {busy === entry.id
-                        ? "…"
-                        : entry.action === "Undo"
-                          ? "Redo"
-                          : "Undo"}
+                      {busy === entry.id ? "…" : entry.action === "Undo" ? "Redo" : "Undo"}
                     </button>
                   )}
                 </td>

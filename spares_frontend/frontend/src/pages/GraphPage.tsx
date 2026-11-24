@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useDataVersion } from "../dataVersion";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+
 import { ApiError, getNote, getNoteGraph } from "../api/client";
 import { NavbarHelp } from "../components/Navbar";
 import NoteDetail from "../components/NoteDetail";
-import NoteGraph, {
-  type GraphLayout,
-  type NoteGraphHandle,
-} from "../components/NoteGraph";
+import NoteGraph, { type GraphLayout, type NoteGraphHandle } from "../components/NoteGraph";
+import PageTitle from "../components/PageTitle";
+import RecentSearches from "../components/RecentSearches";
+import SavedSearches from "../components/SavedSearches";
+import SearchInput, { type SearchInputError } from "../components/SearchInput";
+import { useDataVersion } from "../dataVersion";
 import {
   DEFAULT_DISPLAY,
   DEFAULT_FORCES,
@@ -22,22 +24,14 @@ import {
   type GraphForces,
   type GraphGroup,
 } from "../graphLayout";
-import RecentSearches from "../components/RecentSearches";
-import SavedSearches from "../components/SavedSearches";
-import SearchInput, { type SearchInputError } from "../components/SearchInput";
 import { useAuth } from "../hooks/useAuth";
 import { useDetailView } from "../hooks/useDetailView";
 import { usePageKeys } from "../hooks/usePageKeys";
 import { useRecentSearches } from "../hooks/useRecentSearches";
 import { useSavedSearches } from "../hooks/useSavedSearches";
-import type {
-  GraphNode,
-  GraphRelation,
-  NoteGraphResponse,
-  NoteResponse,
-} from "../types/spares";
+import { loginPath } from "../login";
+import type { GraphNode, GraphRelation, NoteGraphResponse, NoteResponse } from "../types/spares";
 import { errorMessage, formatNoteId, keepShown } from "../utils";
-import PageTitle from "../components/PageTitle";
 
 const MAX_NODES = 2000;
 /** How far the arrow keys move the graph, and with Shift. */
@@ -79,8 +73,7 @@ function countRelations(nodes: GraphNode[]): Record<GraphRelation, number> {
   return counts;
 }
 
-const plural = (n: number, one: string, many = `${one}s`) =>
-  `${n} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** How this browser draws the graph, kept apart from the URL, which says what it shows. */
 const SETTINGS_KEY = "spares_graph_settings";
@@ -92,9 +85,7 @@ interface GraphSettings {
 
 function loadSettings(): GraphSettings {
   try {
-    const stored = JSON.parse(
-      localStorage.getItem(SETTINGS_KEY) ?? "{}",
-    ) as Partial<GraphSettings>;
+    const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") as Partial<GraphSettings>;
     return {
       display: { ...DEFAULT_DISPLAY, ...stored.display },
       forces: { ...DEFAULT_FORCES, ...stored.forces },
@@ -160,93 +151,84 @@ function GraphGuide() {
         <div style={guideTerm}>Reading the graph</div>
         <ul style={guideList}>
           <li>
-            A note <em>builds on</em> another when it links to one of that
-            note's keywords. An arrow goes from a note to each note that builds
-            on it, so arrows point from what to learn first to what comes after.
+            A note <em>builds on</em> another when it links to one of that note's keywords. An arrow
+            goes from a note to each note that builds on it, so arrows point from what to learn
+            first to what comes after.
           </li>
           <li>
-            Filled notes are the ones the query found. Hollow notes are shown
-            because of how they link to those: gray ones are <em>built on</em>{" "}
-            by a note found, and purple ones are <em>building on</em> a note
-            found. Dashed ones are keywords notes link to that no note has yet.
+            Filled notes are the ones the query found. Hollow notes are shown because of how they
+            link to those: gray ones are <em>built on</em> by a note found, and purple ones are{" "}
+            <em>building on</em> a note found. Dashed ones are keywords notes link to that no note
+            has yet.
           </li>
           <li>
-            Point at a note to light up everything it builds on and everything
-            building on it. Click it to open it beside the graph.
+            Point at a note to light up everything it builds on and everything building on it. Click
+            it to open it beside the graph.
           </li>
           <li>
-            Drag the background, or use the arrow keys (faster with Shift), to
-            move around. Scroll, or press <kbd>+</kbd> and <kbd>-</kbd>, to
-            zoom. In the Force layout, drag a note to move it.
+            Drag the background, or use the arrow keys (faster with Shift), to move around. Scroll,
+            or press <kbd>+</kbd> and <kbd>-</kbd>, to zoom. In the Force layout, drag a note to
+            move it.
           </li>
         </ul>
         <div style={guideTerm}>Settings</div>
         <ul style={guideList}>
           <li>
-            <strong>Force / Layered:</strong> Force pulls linked notes together
-            and pushes the rest apart, as in Obsidian. Layered puts every note
-            below all the notes it builds on, so it reads top to bottom in the
-            order to learn them.
+            <strong>Force / Layered:</strong> Force pulls linked notes together and pushes the rest
+            apart, as in Obsidian. Layered puts every note below all the notes it builds on, so it
+            reads top to bottom in the order to learn them.
           </li>
           <li>
-            <strong>Built on:</strong> how many links to follow up from the
-            notes found, to the notes they build on. 1 shows only the notes they
-            link to directly; All follows the whole chain, even to notes the
-            query doesn't find.
+            <strong>Built on:</strong> how many links to follow up from the notes found, to the
+            notes they build on. 1 shows only the notes they link to directly; All follows the whole
+            chain, even to notes the query doesn't find.
           </li>
           <li>
-            <strong>Building on them:</strong> how many links to follow down
-            from the notes found, to the notes that link to them. None, the
-            default, leaves those out unless the query finds them too. Turn it
-            up to see what a note holds back.
+            <strong>Building on them:</strong> how many links to follow down from the notes found,
+            to the notes that link to them. None, the default, leaves those out unless the query
+            finds them too. Turn it up to see what a note holds back.
           </li>
           <li>
-            <strong>Link score ≤:</strong> links are found by matching a link's
-            text to keywords loosely, and each link's score says how loosely: 0
-            when they are the same apart from case, 0.5 for punctuation, accents
-            or a possessive, 1 for a plural, a stop word or words run together,
-            1.5 and 2.5 for one or two typos in a long word, and 2.5 and up for
-            words that only share a stem. Links scoring higher than this aren't
-            shown or followed. <em>Queue's</em> uses{" "}
-            <code>linked_note_max_score</code> from the server's{" "}
-            <code>config.toml</code> (1.5 unless set), the same cutoff review
-            uses to hold cards back until the notes they build on are learned.
+            <strong>Link score ≤:</strong> links are found by matching a link's text to keywords
+            loosely, and each link's score says how loosely: 0 when they are the same apart from
+            case, 0.5 for punctuation, accents or a possessive, 1 for a plural, a stop word or words
+            run together, 1.5 and 2.5 for one or two typos in a long word, and 2.5 and up for words
+            that only share a stem. Links scoring higher than this aren't shown or followed.{" "}
+            <em>Queue's</em> uses <code>linked_note_max_score</code> from the server's{" "}
+            <code>config.toml</code> (1.5 unless set), the same cutoff review uses to hold cards
+            back until the notes they build on are learned.
           </li>
           <li>
-            <strong>Color by:</strong> <em>Found or built on</em> colors notes
-            by why they are shown. <em>How learned</em> colors them by their
-            cards: not studied (all new), partly learned, learned (all in
-            review), suspended, or no cards. <em>Tag</em> colors them by their
-            first tag's top level, so <code>math:algebra</code> and{" "}
-            <code>math:calculus</code> match.
+            <strong>Color by:</strong> <em>Found or built on</em> colors notes by why they are
+            shown. <em>How learned</em> colors them by their cards: not studied (all new), partly
+            learned, learned (all in review), suspended, or no cards. <em>Tag</em> colors them by
+            their first tag's top level, so <code>math:algebra</code> and <code>math:calculus</code>{" "}
+            match.
           </li>
           <li>
-            <strong>Hide unlinked notes:</strong> leaves out notes with no links
-            to or from any note shown.
+            <strong>Hide unlinked notes:</strong> leaves out notes with no links to or from any note
+            shown.
           </li>
           <li>
-            <strong>Unmatched links:</strong> shows the keywords notes link to
-            that no note has. Writing a note with that keyword gives the links
-            somewhere to go.
+            <strong>Unmatched links:</strong> shows the keywords notes link to that no note has.
+            Writing a note with that keyword gives the links somewhere to go.
           </li>
           <li>
-            <strong>Find by keyword:</strong> rings the notes with a keyword
-            containing the text, without changing what is shown. Enter opens the
-            first.
+            <strong>Find by keyword:</strong> rings the notes with a keyword containing the text,
+            without changing what is shown. Enter opens the first.
           </li>
           <li>
-            <strong>Groups:</strong> each colors the notes its query finds, over
-            the other colors. A note takes the first group that finds it.
+            <strong>Groups:</strong> each colors the notes its query finds, over the other colors. A
+            note takes the first group that finds it.
           </li>
           <li>
-            <strong>Display and forces:</strong> how notes are drawn, and how
-            strongly they pull and push in the Force layout. These are kept in
-            this browser.
+            <strong>Display and forces:</strong> how notes are drawn, and how strongly they pull and
+            push in the Force layout. These are kept in this browser.
           </li>
         </ul>
         <div>
-          At most {MAX_NODES} notes are shown at once: the notes found first,
-          then the nearest ones linked to them.
+          At most {MAX_NODES} notes are shown at once: the notes found first, then the nearest ones
+          linked to them.
         </div>
       </div>
     </details>
@@ -305,27 +287,20 @@ export default function GraphPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   // Kept in the URL, so a graph can be linked to and is the same after going back to it
   const searchQuery = searchParams.get("q") ?? "";
-  const layout: GraphLayout =
-    searchParams.get("layout") === "layered" ? "layered" : "force";
+  const layout: GraphLayout = searchParams.get("layout") === "layered" ? "layered" : "force";
   const colorBy =
-    (["scope", "study", "tag"] as const).find(
-      (c) => c === searchParams.get("color"),
-    ) ?? "scope";
+    (["scope", "study", "tag"] as const).find((c) => c === searchParams.get("color")) ?? "scope";
   const depth = numberParam(searchParams.get("depth"));
   // None unless asked for, and every one for `all`
   const downParam = searchParams.get("down");
-  const descendantDepth =
-    downParam === "all" ? null : (numberParam(downParam) ?? 0);
+  const descendantDepth = downParam === "all" ? null : (numberParam(downParam) ?? 0);
   const maxScore = numberParam(searchParams.get("score"));
   const hideIsolated = searchParams.get("isolated") === "hide";
   const showUnmatched = searchParams.get("unmatched") === "show";
   const groupParams = searchParams.getAll("g");
   // A string, to refetch only when the groups change, not each time the URL is read
   const groupsKey = JSON.stringify(groupParams);
-  const groups = useMemo(
-    () => (JSON.parse(groupsKey) as string[]).map(parseGroup),
-    [groupsKey],
-  );
+  const groups = useMemo(() => (JSON.parse(groupsKey) as string[]).map(parseGroup), [groupsKey]);
   // Edited here until a query is submitted, when they go in the URL
   const [groupDrafts, setGroupDrafts] = useState<GraphGroup[]>(groups);
   useEffect(() => {
@@ -353,9 +328,7 @@ export default function GraphPage() {
   const [centerOn, setCenterOn] = useState<number | null>(null);
   const [selectedNote, setSelectedNote] = useState<NoteResponse | null>(null);
   // A keyword no note has, picked in the graph
-  const [selectedMissing, setSelectedMissing] = useState<GraphNode | null>(
-    null,
-  );
+  const [selectedMissing, setSelectedMissing] = useState<GraphNode | null>(null);
   const [paneStatus, setPaneStatus] = useState<string | null>(null);
   const {
     recent,
@@ -376,7 +349,7 @@ export default function GraphPage() {
 
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the input follows the URL, e.g. on back
@@ -403,9 +376,7 @@ export default function GraphPage() {
         if (cancelled) return;
         setError(errorMessage(e));
         setSearchError(
-          e instanceof ApiError && e.span
-            ? { query: searchQuery, span: e.span }
-            : null,
+          e instanceof ApiError && e.span ? { query: searchQuery, span: e.span } : null,
         );
       })
       .finally(() => {
@@ -458,8 +429,7 @@ export default function GraphPage() {
       shown.nodes
         .filter(
           (n) =>
-            n.keywords.some((k) => k.toLowerCase().includes(text)) ||
-            formatNoteId(n.id) === text,
+            n.keywords.some((k) => k.toLowerCase().includes(text)) || formatNoteId(n.id) === text,
         )
         .map((n) => n.id),
     );
@@ -494,13 +464,10 @@ export default function GraphPage() {
     setCenterOn(id);
   }
 
-  const detail = useDetailView(
-    selectedNote !== null || selectedMissing !== null,
-    () => {
-      setSelectedNote(null);
-      setSelectedMissing(null);
-    },
-  );
+  const detail = useDetailView(selectedNote !== null || selectedMissing !== null, () => {
+    setSelectedNote(null);
+    setSelectedMissing(null);
+  });
   const graphView = useRef<NoteGraphHandle>(null);
   const showingGraph = detail.showList && shown.nodes.length > 0;
   const keys = usePageKeys([
@@ -550,11 +517,7 @@ export default function GraphPage() {
     ? [
         ...new Set(
           (graph?.unmatched ?? [])
-            .filter(
-              (u) =>
-                u.keyword.toLowerCase() ===
-                selectedMissing.keywords[0].toLowerCase(),
-            )
+            .filter((u) => u.keyword.toLowerCase() === selectedMissing.keywords[0].toLowerCase())
             .map((u) => u.from),
         ),
       ]
@@ -601,7 +564,10 @@ export default function GraphPage() {
               style={{ maxWidth: "none" }}
               inputStyle={{ fontSize: 15, padding: "8px 12px" }}
             />
-            <button onClick={() => search()} className="touch-target-small">
+            <button
+              onClick={() => search()}
+              className="touch-target-small"
+            >
               Show
             </button>
             {searchQuery && (
@@ -614,7 +580,10 @@ export default function GraphPage() {
               </button>
             )}
           </div>
-          <SavedSearches searches={savedSearches} onSelect={search} />
+          <SavedSearches
+            searches={savedSearches}
+            onSelect={search}
+          />
           <RecentSearches
             recent={recent}
             onSelect={search}
@@ -659,10 +628,7 @@ export default function GraphPage() {
               <select
                 value={colorBy}
                 onChange={(e) =>
-                  setParam(
-                    "color",
-                    e.target.value === "scope" ? null : e.target.value,
-                  )
+                  setParam("color", e.target.value === "scope" ? null : e.target.value)
                 }
                 style={input}
               >
@@ -680,7 +646,10 @@ export default function GraphPage() {
               >
                 <option value="">All</option>
                 {DEPTHS.map((d) => (
-                  <option key={d} value={d}>
+                  <option
+                    key={d}
+                    value={d}
+                  >
                     {d}
                   </option>
                 ))}
@@ -690,17 +659,15 @@ export default function GraphPage() {
               Building on them{" "}
               <select
                 value={downParam === "all" ? "all" : (descendantDepth ?? 0)}
-                onChange={(e) =>
-                  setParam(
-                    "down",
-                    e.target.value === "0" ? null : e.target.value,
-                  )
-                }
+                onChange={(e) => setParam("down", e.target.value === "0" ? null : e.target.value)}
                 style={input}
               >
                 <option value="0">None</option>
                 {DEPTHS.map((d) => (
-                  <option key={d} value={d}>
+                  <option
+                    key={d}
+                    value={d}
+                  >
                     {d}
                   </option>
                 ))}
@@ -716,7 +683,10 @@ export default function GraphPage() {
               >
                 <option value="">Queue's</option>
                 {SCORES.map((s) => (
-                  <option key={s} value={s}>
+                  <option
+                    key={s}
+                    value={s}
+                  >
                     {s}
                   </option>
                 ))}
@@ -726,9 +696,7 @@ export default function GraphPage() {
               <input
                 type="checkbox"
                 checked={hideIsolated}
-                onChange={(e) =>
-                  setParam("isolated", e.target.checked ? "hide" : null)
-                }
+                onChange={(e) => setParam("isolated", e.target.checked ? "hide" : null)}
               />{" "}
               Hide unlinked notes
             </label>
@@ -736,9 +704,7 @@ export default function GraphPage() {
               <input
                 type="checkbox"
                 checked={showUnmatched}
-                onChange={(e) =>
-                  setParam("unmatched", e.target.checked ? "show" : null)
-                }
+                onChange={(e) => setParam("unmatched", e.target.checked ? "show" : null)}
               />{" "}
               Unmatched links
             </label>
@@ -784,9 +750,7 @@ export default function GraphPage() {
                   value={group.color}
                   onChange={(e) =>
                     saveGroups(
-                      groupDrafts.map((g, j) =>
-                        j === i ? { ...g, color: e.target.value } : g,
-                      ),
+                      groupDrafts.map((g, j) => (j === i ? { ...g, color: e.target.value } : g)),
                     )
                   }
                   aria-label={`Color of group ${i + 1}`}
@@ -797,7 +761,10 @@ export default function GraphPage() {
                   }}
                 >
                   {Object.keys(GROUP_COLORS).map((c) => (
-                    <option key={c} value={c}>
+                    <option
+                      key={c}
+                      value={c}
+                    >
                       ● {c}
                     </option>
                   ))}
@@ -806,18 +773,10 @@ export default function GraphPage() {
                   items="Notes"
                   value={group.query}
                   onChange={(q) =>
-                    setGroupDrafts(
-                      groupDrafts.map((g, j) =>
-                        j === i ? { ...g, query: q } : g,
-                      ),
-                    )
+                    setGroupDrafts(groupDrafts.map((g, j) => (j === i ? { ...g, query: q } : g)))
                   }
                   onSubmit={(q) =>
-                    saveGroups(
-                      groupDrafts.map((g, j) =>
-                        j === i ? { ...g, query: q } : g,
-                      ),
-                    )
+                    saveGroups(groupDrafts.map((g, j) => (j === i ? { ...g, query: q } : g)))
                   }
                   placeholder="e.g. tag=exam"
                   ariaLabel={`Query of group ${i + 1}, applied with Enter`}
@@ -825,9 +784,7 @@ export default function GraphPage() {
                   inputStyle={input}
                 />
                 <button
-                  onClick={() =>
-                    saveGroups(groupDrafts.filter((_, j) => j !== i))
-                  }
+                  onClick={() => saveGroups(groupDrafts.filter((_, j) => j !== i))}
                   className="button-small"
                   aria-label={`Remove group ${i + 1}`}
                 >
@@ -838,8 +795,7 @@ export default function GraphPage() {
             <button
               onClick={() => {
                 const used = new Set(groupDrafts.map((g) => g.color));
-                const color =
-                  Object.keys(GROUP_COLORS).find((c) => !used.has(c)) ?? "blue";
+                const color = Object.keys(GROUP_COLORS).find((c) => !used.has(c)) ?? "blue";
                 setGroupDrafts([...groupDrafts, { color, query: "" }]);
               }}
               style={chip}
@@ -849,9 +805,7 @@ export default function GraphPage() {
           </div>
 
           <details style={{ marginBottom: 8, fontSize: 13 }}>
-            <summary
-              style={{ cursor: "pointer", color: "var(--text-secondary)" }}
-            >
+            <summary style={{ cursor: "pointer", color: "var(--text-secondary)" }}>
               Display and forces
             </summary>
             <div
@@ -988,19 +942,14 @@ export default function GraphPage() {
             </pre>
           )}
           {graph && !graph.links_generated && (
-            <div
-              style={{ fontSize: 13, color: "var(--warning)", marginBottom: 8 }}
-            >
-              Links between notes haven't been found yet. Saving a note here
-              finds them, as does `spares note generate`.
+            <div style={{ fontSize: 13, color: "var(--warning)", marginBottom: 8 }}>
+              Links between notes haven't been found yet. Saving a note here finds them, as does
+              `spares note generate`.
             </div>
           )}
           {graph?.truncated && (
-            <div
-              style={{ fontSize: 13, color: "var(--warning)", marginBottom: 8 }}
-            >
-              Only {MAX_NODES} notes are shown. Narrow the query or the depth to
-              see the rest.
+            <div style={{ fontSize: 13, color: "var(--warning)", marginBottom: 8 }}>
+              Only {MAX_NODES} notes are shown. Narrow the query or the depth to see the rest.
             </div>
           )}
           <div
@@ -1020,9 +969,7 @@ export default function GraphPage() {
                 : [
                     `${plural(counts.found, "note")} found`,
                     `${counts.prerequisite} built on`,
-                    counts.dependent > 0
-                      ? `${counts.dependent} building on them`
-                      : null,
+                    counts.dependent > 0 ? `${counts.dependent} building on them` : null,
                     counts.unmatched > 0
                       ? `${plural(counts.unmatched, "keyword")} with no note`
                       : null,
@@ -1030,43 +977,49 @@ export default function GraphPage() {
                   ]
                     .filter(Boolean)
                     .join(", ")}
-              {find.trim() &&
-                ` · ${marked.size} match${marked.size === 1 ? "" : "es"}`}
+              {find.trim() && ` · ${marked.size} match${marked.size === 1 ? "" : "es"}`}
             </span>
             <span style={{ marginLeft: "auto" }}>
               {groups.map(
                 (g, i) =>
                   g.query.trim() && (
-                    <span key={`group-${i}`} style={{ marginRight: 10 }}>
+                    <span
+                      key={`group-${i}`}
+                      style={{ marginRight: 10 }}
+                    >
                       <span style={legendDot(GROUP_COLORS[g.color])} />
                       {g.query}
                     </span>
                   ),
               )}
-              {colorBy === "scope" &&
-                (["found", "prerequisite", "dependent"] as const)
+              {colorBy === "scope"
+                && (["found", "prerequisite", "dependent"] as const)
                   .filter((r) => r === "found" || counts[r] > 0)
                   .map((r) => (
-                    <span key={r} style={{ marginRight: 10 }}>
-                      <span
-                        style={legendDot(
-                          RELATION_COLORS[r].color,
-                          r !== "found",
-                        )}
-                      />
+                    <span
+                      key={r}
+                      style={{ marginRight: 10 }}
+                    >
+                      <span style={legendDot(RELATION_COLORS[r].color, r !== "found")} />
                       {RELATION_COLORS[r].label}
                     </span>
                   ))}
-              {colorBy === "study" &&
-                Object.values(STUDY_COLORS).map(({ color, label }) => (
-                  <span key={label} style={{ marginRight: 10 }}>
+              {colorBy === "study"
+                && Object.values(STUDY_COLORS).map(({ color, label }) => (
+                  <span
+                    key={label}
+                    style={{ marginRight: 10 }}
+                  >
                     <span style={legendDot(color)} />
                     {label}
                   </span>
                 ))}
-              {colorBy === "tag" &&
-                topTags.map((tag) => (
-                  <span key={tag} style={{ marginRight: 10 }}>
+              {colorBy === "tag"
+                && topTags.map((tag) => (
+                  <span
+                    key={tag}
+                    style={{ marginRight: 10 }}
+                  >
                     <span style={legendDot(tagColor(tag))} />
                     {tag}
                   </span>
@@ -1121,10 +1074,7 @@ export default function GraphPage() {
           )}
         </div>
 
-        {(selectedNote ||
-          selectedMissing ||
-          paneStatus ||
-          !detail.isNarrow) && (
+        {(selectedNote || selectedMissing || paneStatus || !detail.isNarrow) && (
           <div style={{ flex: 1, minWidth: 0 }}>
             {!detail.showList && (
               <button
@@ -1149,10 +1099,8 @@ export default function GraphPage() {
             {selectedMissing ? (
               <div style={{ fontSize: 14 }}>
                 <p style={{ marginTop: 0 }}>
-                  No note has the keyword{" "}
-                  <strong>{selectedMissing.keywords[0]}</strong> yet.{" "}
-                  {plural(missingFrom.length, "note links", "notes link")} to
-                  it:
+                  No note has the keyword <strong>{selectedMissing.keywords[0]}</strong> yet.{" "}
+                  {plural(missingFrom.length, "note links", "notes link")} to it:
                 </p>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   {missingFrom.map((id) => (
@@ -1161,15 +1109,13 @@ export default function GraphPage() {
                       onClick={() => openNote(id)}
                       className="button-link button-small"
                     >
-                      {shown.nodes.find((n) => n.id === id)?.keywords[0] ??
-                        formatNoteId(id)}{" "}
-                      ({formatNoteId(id)})
+                      {shown.nodes.find((n) => n.id === id)?.keywords[0] ?? formatNoteId(id)} (
+                      {formatNoteId(id)})
                     </button>
                   ))}
                 </div>
                 <p style={{ color: "var(--text-muted)", fontSize: 13 }}>
-                  Write a note with this keyword, on the Notes page, for the
-                  links to it to find it.
+                  Write a note with this keyword, on the Notes page, for the links to it to find it.
                 </p>
               </div>
             ) : selectedNote ? (
@@ -1194,9 +1140,7 @@ export default function GraphPage() {
                   >
                     Show what it builds on
                   </button>
-                  <Link
-                    to={`/notes?q=${encodeURIComponent(noteQuery(selectedNote.id))}`}
-                  >
+                  <Link to={`/notes?q=${encodeURIComponent(noteQuery(selectedNote.id))}`}>
                     Open in Notes
                   </Link>
                 </div>
@@ -1204,9 +1148,7 @@ export default function GraphPage() {
                   key={selectedNote.id}
                   note={selectedNote}
                   onClose={detail.back}
-                  onNoteUpdated={(updated) =>
-                    setSelectedNote((prev) => keepShown(prev, updated))
-                  }
+                  onNoteUpdated={(updated) => setSelectedNote((prev) => keepShown(prev, updated))}
                   onOpenNote={openNote}
                   localGraph={false}
                 />
@@ -1220,8 +1162,8 @@ export default function GraphPage() {
                     paddingTop: 8,
                   }}
                 >
-                  Click a note to see it. Notes the query found are filled; the
-                  notes they build on are hollow.
+                  Click a note to see it. Notes the query found are filled; the notes they build on
+                  are hollow.
                 </div>
               )
             )}

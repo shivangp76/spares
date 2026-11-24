@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+
 import {
   getDuplicateKeywords,
   getNote,
@@ -9,19 +10,18 @@ import {
   searchKeyword,
 } from "../api/client";
 import NoteDetail from "../components/NoteDetail";
+import PageTitle from "../components/PageTitle";
 import Pagination from "../components/Pagination";
 import RecentSearches from "../components/RecentSearches";
+import Skeleton from "../components/Skeleton";
 import { ResizableHeader } from "../components/tableColumns";
 import { useAuth } from "../hooks/useAuth";
 import { useClientPages } from "../hooks/useClientPages";
 import { useDetailView } from "../hooks/useDetailView";
 import { useRecentSearches } from "../hooks/useRecentSearches";
 import { useTableWidths } from "../hooks/useTableWidths";
-import {
-  setKeywordsPageSize,
-  useKeywordsPageSize,
-  type PageSize,
-} from "../preferences";
+import { loginPath } from "../login";
+import { setKeywordsPageSize, useKeywordsPageSize, type PageSize } from "../preferences";
 import type {
   MatchedKeywordResponse,
   NoteLink,
@@ -29,8 +29,6 @@ import type {
   UnmatchedKeywordResponse,
 } from "../types/spares";
 import { errorMessage, formatNoteId, keepShown, td } from "../utils";
-import PageTitle from "../components/PageTitle";
-import Skeleton from "../components/Skeleton";
 
 type Tab = "all" | "search" | "unmatched" | "duplicate" | "links";
 
@@ -55,13 +53,7 @@ const hint: React.CSSProperties = {
 };
 
 /** A note id that opens the note in the side pane. */
-function NoteLinkButton({
-  id,
-  onOpen,
-}: {
-  id: number;
-  onOpen: (id: number) => void;
-}) {
+function NoteLinkButton({ id, onOpen }: { id: number; onOpen: (id: number) => void }) {
   return (
     <a
       href="#"
@@ -77,9 +69,7 @@ function NoteLinkButton({
 
 /** Splits a tab's rows into pages of the size chosen for the keywords page. */
 function useKeywordPages<T>(rows: T[]) {
-  return useClientPages(rows, useKeywordsPageSize(), (size: PageSize) =>
-    setKeywordsPageSize(size),
-  );
+  return useClientPages(rows, useKeywordsPageSize(), (size: PageSize) => setKeywordsPageSize(size));
 }
 
 function formatScore(score: number | null): string {
@@ -98,9 +88,7 @@ function AllKeywords({ onOpen }: { onOpen: (id: number) => void }) {
   }, []);
 
   const needle = filter.trim().toLowerCase();
-  const shown = (keywords ?? []).filter(
-    ([, k]) => !needle || k.toLowerCase().includes(needle),
-  );
+  const shown = (keywords ?? []).filter(([, k]) => !needle || k.toLowerCase().includes(needle));
   const unique = [...new Set(shown.map(([, k]) => k))];
   const rowPages = useKeywordPages(shown);
   const widths = useTableWidths("keywords");
@@ -139,14 +127,10 @@ function AllKeywords({ onOpen }: { onOpen: (id: number) => void }) {
           />
           Unique keywords only
         </label>
-        <span className="hint">
-          {short ? unique.length : shown.length} shown
-        </span>
+        <span className="hint">{short ? unique.length : shown.length} shown</span>
       </div>
       {short ? (
-        <ul
-          style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.7 }}
-        >
+        <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.7 }}>
           {uniquePages.shown.map((k) => (
             <li key={k}>{k}</li>
           ))}
@@ -156,7 +140,11 @@ function AllKeywords({ onOpen }: { onOpen: (id: number) => void }) {
           <table className="data-table">
             <thead>
               <tr>
-                <ResizableHeader widths={widths} column="note" label="Note" />
+                <ResizableHeader
+                  widths={widths}
+                  column="note"
+                  label="Note"
+                />
                 <ResizableHeader
                   widths={widths}
                   column="keyword"
@@ -168,7 +156,10 @@ function AllKeywords({ onOpen }: { onOpen: (id: number) => void }) {
               {rowPages.shown.map(([id, k], i) => (
                 <tr key={`${id}-${k}-${i}`}>
                   <td style={widths.style("note", td)}>
-                    <NoteLinkButton id={id} onOpen={onOpen} />
+                    <NoteLinkButton
+                      id={id}
+                      onOpen={onOpen}
+                    />
                   </td>
                   <td style={widths.style("keyword", td)}>{k}</td>
                 </tr>
@@ -231,7 +222,10 @@ function KeywordSearch({ onOpen }: { onOpen: (id: number) => void }) {
           placeholder="Keyword"
           style={{ ...input, flex: 1, maxWidth: 300 }}
         />
-        <button onClick={() => search()} className="touch-target-small">
+        <button
+          onClick={() => search()}
+          className="touch-target-small"
+        >
           Search
         </button>
       </div>
@@ -242,22 +236,25 @@ function KeywordSearch({ onOpen }: { onOpen: (id: number) => void }) {
         style={{ marginBottom: 12 }}
       />
       {error && <div className="error-text">{error}</div>}
-      {results &&
-        (results.matches.length === 0 ? (
+      {results
+        && (results.matches.length === 0 ? (
           <p style={{ color: "var(--text-secondary)" }}>
             No matching keyword found for “{results.keyword}”.
           </p>
         ) : (
           <>
             <p style={hint}>
-              Ranked best first; the first row is what a link to “
-              {results.keyword}” resolves to.
+              Ranked best first; the first row is what a link to “{results.keyword}” resolves to.
             </p>
             <div className="table-scroll">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <ResizableHeader widths={widths} column="rank" label="#" />
+                    <ResizableHeader
+                      widths={widths}
+                      column="rank"
+                      label="#"
+                    />
                     <ResizableHeader
                       widths={widths}
                       column="matched"
@@ -279,20 +276,15 @@ function KeywordSearch({ onOpen }: { onOpen: (id: number) => void }) {
                   {pages.shown.map((m, i) => (
                     <tr
                       key={`${m.note_id}-${m.matched_keyword}`}
-                      style={
-                        pages.offset + i === 0
-                          ? { background: "var(--selected)" }
-                          : undefined
-                      }
+                      style={pages.offset + i === 0 ? { background: "var(--selected)" } : undefined}
                     >
-                      <td style={widths.style("rank", td)}>
-                        {pages.offset + i + 1}
-                      </td>
-                      <td style={widths.style("matched", td)}>
-                        {m.matched_keyword}
-                      </td>
+                      <td style={widths.style("rank", td)}>{pages.offset + i + 1}</td>
+                      <td style={widths.style("matched", td)}>{m.matched_keyword}</td>
                       <td style={widths.style("note", td)}>
-                        <NoteLinkButton id={m.note_id} onOpen={onOpen} />
+                        <NoteLinkButton
+                          id={m.note_id}
+                          onOpen={onOpen}
+                        />
                       </td>
                       <td
                         style={widths.style("score", {
@@ -334,7 +326,11 @@ function UnmatchedKeywords({ onOpen }: { onOpen: (id: number) => void }) {
         <table className="data-table">
           <thead>
             <tr>
-              <ResizableHeader widths={widths} column="note" label="Note" />
+              <ResizableHeader
+                widths={widths}
+                column="note"
+                label="Note"
+              />
               <ResizableHeader
                 widths={widths}
                 column="searched"
@@ -344,15 +340,14 @@ function UnmatchedKeywords({ onOpen }: { onOpen: (id: number) => void }) {
           </thead>
           <tbody>
             {pages.shown.map((r, i) => (
-              <tr
-                key={`${r.note_id}-${r.searched_keyword}-${pages.offset + i}`}
-              >
+              <tr key={`${r.note_id}-${r.searched_keyword}-${pages.offset + i}`}>
                 <td style={widths.style("note", td)}>
-                  <NoteLinkButton id={r.note_id} onOpen={onOpen} />
+                  <NoteLinkButton
+                    id={r.note_id}
+                    onOpen={onOpen}
+                  />
                 </td>
-                <td style={widths.style("searched", td)}>
-                  {r.searched_keyword}
-                </td>
+                <td style={widths.style("searched", td)}>{r.searched_keyword}</td>
               </tr>
             ))}
             {rows.length === 0 && (
@@ -402,7 +397,11 @@ function DuplicateKeywords({ onOpen }: { onOpen: (id: number) => void }) {
                 column="keyword"
                 label="Keyword"
               />
-              <ResizableHeader widths={widths} column="notes" label="Notes" />
+              <ResizableHeader
+                widths={widths}
+                column="notes"
+                label="Notes"
+              />
             </tr>
           </thead>
           <tbody>
@@ -410,11 +409,13 @@ function DuplicateKeywords({ onOpen }: { onOpen: (id: number) => void }) {
               <tr key={k}>
                 <td style={widths.style("keyword", td)}>{k}</td>
                 <td style={widths.style("notes", td)}>
-                  <span
-                    style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}
-                  >
+                  <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>
                     {ids.map((id) => (
-                      <NoteLinkButton key={id} id={id} onOpen={onOpen} />
+                      <NoteLinkButton
+                        key={id}
+                        id={id}
+                        onOpen={onOpen}
+                      />
                     ))}
                   </span>
                 </td>
@@ -471,8 +472,8 @@ function NoteLinks({ onOpen }: { onOpen: (id: number) => void }) {
   return (
     <>
       <p style={hint}>
-        Matched note links scoring at or below the threshold, worst first, to
-        find links that resolved to the wrong note.
+        Matched note links scoring at or below the threshold, worst first, to find links that
+        resolved to the wrong note.
       </p>
       <div
         style={{
@@ -504,7 +505,11 @@ function NoteLinks({ onOpen }: { onOpen: (id: number) => void }) {
             <table className="data-table">
               <thead>
                 <tr>
-                  <ResizableHeader widths={widths} column="note" label="Note" />
+                  <ResizableHeader
+                    widths={widths}
+                    column="note"
+                    label="Note"
+                  />
                   <ResizableHeader
                     widths={widths}
                     column="searched"
@@ -531,19 +536,21 @@ function NoteLinks({ onOpen }: { onOpen: (id: number) => void }) {
                 {pages.shown.map((l) => (
                   <tr key={`${l.parent_note_id}-${l.order}`}>
                     <td style={widths.style("note", td)}>
-                      <NoteLinkButton id={l.parent_note_id} onOpen={onOpen} />
+                      <NoteLinkButton
+                        id={l.parent_note_id}
+                        onOpen={onOpen}
+                      />
                     </td>
-                    <td style={widths.style("searched", td)}>
-                      {l.searched_keyword}
-                    </td>
-                    <td style={widths.style("matched", td)}>
-                      {l.matched_keyword ?? "—"}
-                    </td>
+                    <td style={widths.style("searched", td)}>{l.searched_keyword}</td>
+                    <td style={widths.style("matched", td)}>{l.matched_keyword ?? "—"}</td>
                     <td style={widths.style("linked", td)}>
                       {l.linked_note_id === null ? (
                         "—"
                       ) : (
-                        <NoteLinkButton id={l.linked_note_id} onOpen={onOpen} />
+                        <NoteLinkButton
+                          id={l.linked_note_id}
+                          onOpen={onOpen}
+                        />
                       )}
                     </td>
                     <td
@@ -589,7 +596,7 @@ export default function KeywordsPage() {
   const detail = useDetailView(panelNote !== null, () => setPanelNote(null));
 
   useEffect(() => {
-    if (!credentials) navigate("/login");
+    if (!credentials) navigate(loginPath());
   }, [credentials, navigate]);
 
   async function openNote(id: number) {
@@ -635,10 +642,7 @@ export default function KeywordsPage() {
                   padding: "6px 14px",
                   fontSize: 14,
                   border: "none",
-                  borderBottom:
-                    tab === t.tab
-                      ? "2px solid var(--accent)"
-                      : "2px solid transparent",
+                  borderBottom: tab === t.tab ? "2px solid var(--accent)" : "2px solid transparent",
                   background: "none",
                   cursor: "pointer",
                   fontWeight: tab === t.tab ? 600 : 400,
@@ -666,20 +670,14 @@ export default function KeywordsPage() {
             </button>
           )}
           {noteError && (
-            <div
-              style={{ color: "var(--error)", fontSize: 13, marginBottom: 8 }}
-            >
-              {noteError}
-            </div>
+            <div style={{ color: "var(--error)", fontSize: 13, marginBottom: 8 }}>{noteError}</div>
           )}
           {panelNote ? (
             <NoteDetail
               key={panelNote.id}
               note={panelNote}
               onClose={detail.back}
-              onNoteUpdated={(updated) =>
-                setPanelNote((prev) => keepShown(prev, updated))
-              }
+              onNoteUpdated={(updated) => setPanelNote((prev) => keepShown(prev, updated))}
               onOpenNote={openNote}
             />
           ) : (

@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+
 import AccountSettings from "../components/AccountSettings";
 import LocalCopySettings from "../components/LocalCopySettings";
+import PageTitle from "../components/PageTitle";
 import VersionSettings from "../components/VersionSettings";
 import { useAuth } from "../hooks/useAuth";
+import { loginPath } from "../login";
 import {
   CARD_ZOOMS,
   EDITOR_FONT_LABELS,
@@ -47,7 +50,6 @@ import {
   type TypstThemePreference,
 } from "../theme";
 import { sectionLabel } from "../utils";
-import PageTitle from "../components/PageTitle";
 
 const THEMES: { value: ThemePreference; label: string }[] = [
   { value: "light", label: "Light" },
@@ -94,7 +96,7 @@ export default function SettingsPage() {
   const pagesPerRow = usePagesPerRow();
 
   useEffect(() => {
-    if (!credentials) navigate("/login");
+    if (!credentials) navigate(loginPath());
   }, [credentials, navigate]);
 
   return (
@@ -105,7 +107,10 @@ export default function SettingsPage() {
         <legend style={{ ...sectionLabel, padding: 0 }}>Theme</legend>
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
           {THEMES.map(({ value, label }) => (
-            <label key={value} className="checkbox-label">
+            <label
+              key={value}
+              className="checkbox-label"
+            >
               <input
                 type="radio"
                 name="theme"
@@ -131,7 +136,10 @@ export default function SettingsPage() {
         >
           <span>Page width:</span>
           {PAGE_WIDTHS.map((width) => (
-            <label key={width} className="checkbox-label">
+            <label
+              key={width}
+              className="checkbox-label"
+            >
               <input
                 type="radio"
                 name="page-width"
@@ -144,9 +152,8 @@ export default function SettingsPage() {
           ))}
         </div>
         <p className="field-hint">
-          For large screens. Also changed with w while reviewing. Typst pages
-          that fit the screen get longer lines, and pages of a fixed size get
-          larger.
+          For large screens. Also changed with w while reviewing. Typst pages that fit the screen
+          get longer lines, and pages of a fixed size get larger.
         </p>
         <label
           style={{
@@ -162,16 +169,18 @@ export default function SettingsPage() {
             onChange={(e) => setCardZoom(e.target.value as CardZoom)}
           >
             {CARD_ZOOMS.map((zoom) => (
-              <option key={zoom} value={zoom}>
+              <option
+                key={zoom}
+                value={zoom}
+              >
                 {zoom}%
               </option>
             ))}
           </select>
         </label>
         <p className="field-hint">
-          Wherever cards are shown. Also changed with + and - while reviewing.
-          Typst pages that fit the screen are laid out narrower and scaled up;
-          pages of a fixed size are unchanged.
+          Wherever cards are shown. Also changed with + and - while reviewing. Typst pages that fit
+          the screen are laid out narrower and scaled up; pages of a fixed size are unchanged.
         </p>
         <div
           style={{
@@ -184,7 +193,10 @@ export default function SettingsPage() {
         >
           <span>Typst pages per row:</span>
           {PAGES_PER_ROW.map((pages) => (
-            <label key={pages} className="checkbox-label">
+            <label
+              key={pages}
+              className="checkbox-label"
+            >
               <input
                 type="radio"
                 name="pages-per-row"
@@ -197,9 +209,9 @@ export default function SettingsPage() {
           ))}
         </div>
         <p className="field-hint">
-          For cards of several pages, wherever they are shown. Two When Wide
-          shows two side by side once the card is at least 1000 pixels wide,
-          e.g. with the Wide page width. Always one on phones.
+          For cards of several pages, wherever they are shown. Two When Wide shows two side by side
+          once the card is at least 1000 pixels wide, e.g. with the Wide page width. Always one on
+          phones.
         </p>
       </fieldset>
 
@@ -207,7 +219,10 @@ export default function SettingsPage() {
         <legend style={{ ...sectionLabel, padding: 0 }}>Typst Cards</legend>
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
           {TYPST_THEMES.map(({ value, label }) => (
-            <label key={value} className="checkbox-label">
+            <label
+              key={value}
+              className="checkbox-label"
+            >
               <input
                 type="radio"
                 name="typst-theme"
@@ -220,8 +235,8 @@ export default function SettingsPage() {
           ))}
         </div>
         <p className="field-hint">
-          Also set by the Dark/Light button on each card. Dark inverts the
-          page&apos;s colours, images included.
+          Also set by the Dark/Light button on each card. Dark inverts the page&apos;s colours,
+          images included.
         </p>
       </fieldset>
 
@@ -255,13 +270,11 @@ export default function SettingsPage() {
           Read card text aloud
         </label>
         <p className="field-hint">
-          For text marked with <code>tts</code>, read by this browser's voices.
-          Audio clips play either way.
+          For text marked with <code>tts</code>, read by this browser's voices. Audio clips play
+          either way.
         </p>
         <details style={{ fontSize: 13, marginTop: 8 }}>
-          <summary style={{ cursor: "pointer" }}>
-            Voices in this browser ({voices.length})
-          </summary>
+          <summary style={{ cursor: "pointer" }}>Voices in this browser ({voices.length})</summary>
           {voices.length === 0 ? (
             <p style={{ color: "var(--text-muted)", margin: "4px 0 0" }}>
               This browser lists no voices.
@@ -269,8 +282,8 @@ export default function SettingsPage() {
           ) : (
             <>
               <p style={{ color: "var(--text-muted)", margin: "4px 0" }}>
-                Name one in a note, e.g. <code>tts:fr_FR,1,Thomas</code>, to
-                read with it where it is available.
+                Name one in a note, e.g. <code>tts:fr_FR,1,Thomas</code>, to read with it where it
+                is available.
               </p>
               <ul
                 style={{
@@ -302,12 +315,11 @@ export default function SettingsPage() {
             checked={vimKeybindings}
             onChange={(e) => setVimKeybindings(e.target.checked)}
           />
-          Vim keybindings in the note editor and typed answers, and j and k to
-          move through lists
+          Vim keybindings in the note editor and typed answers, and j and k to move through lists
         </label>
         <p className="field-hint">
-          Off by default on touchscreens, since a phone keyboard can't leave
-          Vim's normal mode to type.
+          Off by default on touchscreens, since a phone keyboard can't leave Vim's normal mode to
+          type.
         </p>
         <label
           style={{
@@ -320,12 +332,13 @@ export default function SettingsPage() {
           Text size:
           <select
             value={editorFontSize}
-            onChange={(e) =>
-              setEditorFontSize(e.target.value as EditorFontSize)
-            }
+            onChange={(e) => setEditorFontSize(e.target.value as EditorFontSize)}
           >
             {EDITOR_FONT_SIZES.map((size) => (
-              <option key={size} value={size}>
+              <option
+                key={size}
+                value={size}
+              >
                 {size}px
               </option>
             ))}
@@ -342,7 +355,10 @@ export default function SettingsPage() {
         >
           <span>Font:</span>
           {EDITOR_FONTS.map((font) => (
-            <label key={font} className="checkbox-label">
+            <label
+              key={font}
+              className="checkbox-label"
+            >
               <input
                 type="radio"
                 name="editor-font"
@@ -355,8 +371,8 @@ export default function SettingsPage() {
           ))}
         </div>
         <p className="field-hint">
-          For the note editor&apos;s text, tags and keywords. The typed answer
-          box while reviewing is unchanged.
+          For the note editor&apos;s text, tags and keywords. The typed answer box while reviewing
+          is unchanged.
         </p>
         <label
           style={{
@@ -374,9 +390,7 @@ export default function SettingsPage() {
           />
           Line numbers beside the note&apos;s text
         </label>
-        <p className="field-hint">
-          Never on phones, to give the text the width.
-        </p>
+        <p className="field-hint">Never on phones, to give the text the width.</p>
         <label
           style={{
             display: "flex",
@@ -394,8 +408,7 @@ export default function SettingsPage() {
           Mark misspelled words in the note&apos;s text
         </label>
         <p className="field-hint">
-          With the browser&apos;s spellchecker, in the languages it is set to
-          check.
+          With the browser&apos;s spellchecker, in the languages it is set to check.
         </p>
         <label
           style={{

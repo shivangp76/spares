@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { dataChanged, useDataVersion } from "../dataVersion";
 import { useNavigate } from "react-router-dom";
+
 import {
   createParser,
   deleteParser,
@@ -10,14 +10,16 @@ import {
 } from "../api/client";
 import ActionResult, { type ActionOutcome } from "../components/ActionResult";
 import { NavbarHelp } from "../components/Navbar";
+import PageTitle from "../components/PageTitle";
+import Skeleton from "../components/Skeleton";
 import { ResizableHeader } from "../components/tableColumns";
+import { dataChanged, useDataVersion } from "../dataVersion";
 import { useAuth } from "../hooks/useAuth";
 import { useRowKeys } from "../hooks/useRowKeys";
 import { useTableWidths } from "../hooks/useTableWidths";
+import { loginPath } from "../login";
 import type { ParserResponse } from "../types/spares";
 import { errorMessage, td, th } from "../utils";
-import PageTitle from "../components/PageTitle";
-import Skeleton from "../components/Skeleton";
 
 // Enough to list every parser on one page
 const PARSERS_LIMIT = 1000;
@@ -41,9 +43,7 @@ export default function ParsersPage() {
     outcome: ActionOutcome;
   } | null>(null);
   const [newName, setNewName] = useState("");
-  const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(
-    null,
-  );
+  const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(null);
   // The parsers spares has code for. Null until fetched, or if that failed, so no parser is flagged.
   const [known, setKnown] = useState<string[] | null>(null);
   const widths = useTableWidths("parsers");
@@ -52,18 +52,15 @@ export default function ParsersPage() {
 
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
-    listParsers(1, PARSERS_LIMIT).then(setParsers, (e) =>
-      setError(errorMessage(e)),
-    );
+    listParsers(1, PARSERS_LIMIT).then(setParsers, (e) => setError(errorMessage(e)));
     getKnownParserNames().then(setKnown, () => {});
   }, [credentials, navigate, dataVersion]);
 
   // The known parsers not added yet, which are the ones worth adding
-  const addable =
-    known?.filter((name) => !parsers?.some((p) => p.name === name)) ?? [];
+  const addable = known?.filter((name) => !parsers?.some((p) => p.name === name)) ?? [];
 
   /** Shows `message`, with Undo for `eventIds`, numbered so each gets a fresh Undo button. */
   const setStatus = (message: string, eventIds: number[] = []) =>
@@ -99,9 +96,7 @@ export default function ParsersPage() {
     if (!name.trim()) return;
     run(async () => {
       const parser = await updateParser(id, name.trim());
-      setParsers(
-        (prev) => prev?.map((p) => (p.id === id ? parser : p)) ?? prev,
-      );
+      setParsers((prev) => prev?.map((p) => (p.id === id ? parser : p)) ?? prev);
       setRenaming(null);
       return `Parser ${id} renamed to \`${parser.name}\`.`;
     });
@@ -147,17 +142,16 @@ export default function ParsersPage() {
           onKeyDown={(e) => {
             if (e.key === "Enter") add();
           }}
-          placeholder={
-            addable.length > 0
-              ? `New parser, e.g. ${addable[0]}`
-              : "New parser name"
-          }
+          placeholder={addable.length > 0 ? `New parser, e.g. ${addable[0]}` : "New parser name"}
           list="known-parsers"
           style={{ ...input, flex: 1, maxWidth: 300 }}
         />
         <datalist id="known-parsers">
           {addable.map((name) => (
-            <option key={name} value={name} />
+            <option
+              key={name}
+              value={name}
+            />
           ))}
         </datalist>
         <button
@@ -178,9 +172,7 @@ export default function ParsersPage() {
           />
         </div>
       )}
-      {error && (
-        <div style={{ color: "var(--error)", marginBottom: 12 }}>{error}</div>
-      )}
+      {error && <div style={{ color: "var(--error)", marginBottom: 12 }}>{error}</div>}
       {!parsers && !error && <Skeleton lines={4} />}
 
       {parsers && (
@@ -188,8 +180,16 @@ export default function ParsersPage() {
           <table className="data-table">
             <thead>
               <tr>
-                <ResizableHeader widths={widths} column="id" label="ID" />
-                <ResizableHeader widths={widths} column="name" label="Name" />
+                <ResizableHeader
+                  widths={widths}
+                  column="id"
+                  label="ID"
+                />
+                <ResizableHeader
+                  widths={widths}
+                  column="name"
+                  label="Name"
+                />
                 <th style={th} />
               </tr>
             </thead>
@@ -197,11 +197,7 @@ export default function ParsersPage() {
               {parsers.map((parser, i) => (
                 <tr
                   key={parser.id}
-                  style={
-                    i === keys.highlighted
-                      ? { background: "var(--selected)" }
-                      : undefined
-                  }
+                  style={i === keys.highlighted ? { background: "var(--selected)" } : undefined}
                 >
                   <td style={widths.style("id", td)}>{parser.id}</td>
                   <td style={widths.style("name", td)}>
@@ -209,9 +205,7 @@ export default function ParsersPage() {
                       <input
                         autoFocus
                         value={renaming.name}
-                        onChange={(e) =>
-                          setRenaming({ id: parser.id, name: e.target.value })
-                        }
+                        onChange={(e) => setRenaming({ id: parser.id, name: e.target.value })}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") rename();
                           if (e.key === "Escape") setRenaming(null);
@@ -223,19 +217,15 @@ export default function ParsersPage() {
                       <>
                         {parser.name}
                         {known && !known.includes(parser.name) && (
-                          <div
-                            style={{ fontSize: 12, color: "var(--warning)" }}
-                          >
-                            spares has no parser by this name, so notes can't be
-                            written for it. Its parsers are {known.join(", ")}.
+                          <div style={{ fontSize: 12, color: "var(--warning)" }}>
+                            spares has no parser by this name, so notes can't be written for it. Its
+                            parsers are {known.join(", ")}.
                           </div>
                         )}
                       </>
                     )}
                   </td>
-                  <td
-                    style={{ ...td, whiteSpace: "nowrap", textAlign: "right" }}
-                  >
+                  <td style={{ ...td, whiteSpace: "nowrap", textAlign: "right" }}>
                     <span style={{ display: "inline-flex", gap: 4 }}>
                       {renaming?.id === parser.id ? (
                         <>
@@ -256,9 +246,7 @@ export default function ParsersPage() {
                         </>
                       ) : (
                         <button
-                          onClick={() =>
-                            setRenaming({ id: parser.id, name: parser.name })
-                          }
+                          onClick={() => setRenaming({ id: parser.id, name: parser.name })}
                           className="touch-target-small"
                           style={smallButton}
                         >
@@ -287,8 +275,8 @@ export default function ParsersPage() {
                     }}
                   >
                     No parsers
-                    {addable.length > 0 &&
-                      `. Add one of ${addable.join(", ")} to write notes in it.`}
+                    {addable.length > 0
+                      && `. Add one of ${addable.join(", ")} to write notes in it.`}
                   </td>
                 </tr>
               )}

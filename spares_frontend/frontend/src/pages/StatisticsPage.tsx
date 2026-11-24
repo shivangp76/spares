@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { useDataVersion } from "../dataVersion";
 import { useNavigate } from "react-router-dom";
+
 import {
   advanceCards,
   ApiError,
@@ -25,13 +25,16 @@ import {
   type Series,
 } from "../components/charts/chartData";
 import Histogram from "../components/charts/Histogram";
+import PageTitle from "../components/PageTitle";
 import RecentSearches from "../components/RecentSearches";
-import SearchInput, { type SearchInputError } from "../components/SearchInput";
 import ReviewHeatmap from "../components/ReviewHeatmap";
+import SearchInput, { type SearchInputError } from "../components/SearchInput";
+import { useDataVersion } from "../dataVersion";
 import { useAuth } from "../hooks/useAuth";
 import { useCardStates } from "../hooks/useCardStates";
 import { useRecentSearches } from "../hooks/useRecentSearches";
 import { runOnServer, useLocalStatus } from "../local/copy";
+import { loginPath } from "../login";
 import {
   type AnswerGroup,
   type OptimizeResponse,
@@ -43,7 +46,6 @@ import {
   type StepsStatsResponse,
 } from "../types/spares";
 import { errorMessage, formatDuration, td, th } from "../utils";
-import PageTitle from "../components/PageTitle";
 
 const sectionTitle: React.CSSProperties = {
   fontSize: 12,
@@ -82,8 +84,7 @@ const numeric: React.CSSProperties = {
   textAlign: "right",
   fontVariantNumeric: "tabular-nums",
 };
-const OFFLINE_HINT =
-  "The server cannot be reached, and advancing and postponing need it.";
+const OFFLINE_HINT = "The server cannot be reached, and advancing and postponing need it.";
 
 /** What the page was asked to show, apart from the date. */
 interface StatisticsView {
@@ -116,33 +117,36 @@ function requestDate(value: string): Date {
 
 function Tile({ value, label }: { value: React.ReactNode; label: string }) {
   return (
-    <div className="tile" style={tile}>
+    <div
+      className="tile"
+      style={tile}
+    >
       <div style={{ fontSize: 24, fontWeight: 600 }}>{value}</div>
       <div className="secondary-text">{label}</div>
     </div>
   );
 }
 
-function StateCounts({
-  counts,
-  empty,
-}: {
-  counts: Record<string, number>;
-  empty: string;
-}) {
+function StateCounts({ counts, empty }: { counts: Record<string, number>; empty: string }) {
   const { stateName } = useCardStates();
   const entries = Object.entries(counts)
     .filter(([, count]) => count > 0)
     .sort(([a], [b]) => Number(a) - Number(b));
   const total = entries.reduce((sum, [, count]) => sum + count, 0);
-  if (entries.length === 0)
-    return <p style={{ color: "var(--text-secondary)" }}>{empty}</p>;
+  if (entries.length === 0) return <p style={{ color: "var(--text-secondary)" }}>{empty}</p>;
   return (
     <div style={tiles}>
       {entries.map(([stateId, count]) => (
-        <Tile key={stateId} value={count} label={stateName(Number(stateId))} />
+        <Tile
+          key={stateId}
+          value={count}
+          label={stateName(Number(stateId))}
+        />
       ))}
-      <Tile value={total} label="Total" />
+      <Tile
+        value={total}
+        label="Total"
+      />
     </div>
   );
 }
@@ -176,11 +180,7 @@ function ScheduleForm({
     setError(null);
     try {
       const run = kind === "Advance" ? advanceCards : postponeCards;
-      const eventId = await run(
-        credentials.schedulerName,
-        n,
-        query.trim() || null,
-      );
+      const eventId = await run(credentials.schedulerName, n, query.trim() || null);
       onDone({
         message: `${kind === "Advance" ? "Advanced" : "Postponed"} ${n} cards.`,
         eventIds: eventId === null ? [] : [eventId],
@@ -277,9 +277,7 @@ function TodaySection({
               label="Rate time"
             />
             <Tile
-              value={formatDuration(
-                statistics.recall_duration + statistics.rate_duration,
-              )}
+              value={formatDuration(statistics.recall_duration + statistics.rate_duration)}
               label="Total time"
             />
           </>
@@ -294,14 +292,23 @@ function TodaySection({
               value={formatDuration(Math.round(today.seconds / today.reviews))}
               label="Per card"
             />
-            <Tile value={today.learning + today.relearning} label="Learning" />
-            <Tile value={today.young + today.mature} label="Review" />
+            <Tile
+              value={today.learning + today.relearning}
+              label="Learning"
+            />
+            <Tile
+              value={today.young + today.mature}
+              label="Review"
+            />
           </>
         )}
         {/* Ratings in filtered tags that do not reschedule, apart from the reviews; only on days with some */}
         {today && today.crams > 0 && (
           <>
-            <Tile value={today.crams} label="Crams" />
+            <Tile
+              value={today.crams}
+              label="Crams"
+            />
             <Tile
               value={formatDuration(today.cram_seconds)}
               label="Cram time"
@@ -315,9 +322,8 @@ function TodaySection({
       </div>
       {today && today.reviews > 0 && (
         <p style={note}>
-          {today.reviews} reviews: {today.learning} learning, {today.relearning}{" "}
-          relearning, {today.young} young, {today.mature} mature. Crams count
-          apart, with their own % correct.
+          {today.reviews} reviews: {today.learning} learning, {today.relearning} relearning,{" "}
+          {today.young} young, {today.mature} mature. Crams count apart, with their own % correct.
         </p>
       )}
     </>
@@ -338,25 +344,19 @@ function ForecastSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
     return {
       labels: graphs.forecast.map((day) => day.date),
       series,
-      total: graphs.forecast.reduce(
-        (sum, day) => sum + day.learning + day.review,
-        0,
-      ),
+      total: graphs.forecast.reduce((sum, day) => sum + day.learning + day.review, 0),
     };
   }, [graphs]);
   const line = useMemo(
     () => ({
       label: "Cumulative",
       color: "var(--chart-line)",
-      values: cumulative(
-        graphs.forecast.map((day) => day.learning + day.review),
-      ),
+      values: cumulative(graphs.forecast.map((day) => day.learning + day.review)),
       merge: "last" as const,
     }),
     [graphs],
   );
-  if (total === 0)
-    return <p style={{ color: "var(--text-secondary)" }}>Nothing due.</p>;
+  if (total === 0) return <p style={{ color: "var(--text-secondary)" }}>Nothing due.</p>;
   const today = graphs.forecast[0];
   return (
     <>
@@ -368,8 +368,8 @@ function ForecastSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
       />
       <p style={note}>
         {total.toLocaleString()} due in the next {graphs.forecast.length} days,{" "}
-        {((today?.learning ?? 0) + (today?.review ?? 0)).toLocaleString()} of
-        them today (overdue included). New and suspended cards are left out.
+        {((today?.learning ?? 0) + (today?.review ?? 0)).toLocaleString()} of them today (overdue
+        included). New and suspended cards are left out.
       </p>
     </>
   );
@@ -385,10 +385,7 @@ const REVIEW_SPECS = [
 
 function ReviewsSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
   const [showTime, setShowTime] = useState(false);
-  const days = useMemo(
-    () => daysBetween(graphs.period_start, graphs.date),
-    [graphs],
-  );
+  const days = useMemo(() => daysBetween(graphs.period_start, graphs.date), [graphs]);
   const counts = useMemo(
     () =>
       toSeries(
@@ -408,20 +405,14 @@ function ReviewsSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
         key: "minutes",
         label: "Minutes",
         color: "var(--chart-bar)",
-        values: fillDays(days, graphs.reviews, (d) => [d.seconds / 60], 1).map(
-          ([m]) => m,
-        ),
+        values: fillDays(days, graphs.reviews, (d) => [d.seconds / 60], 1).map(([m]) => m),
       },
     ],
     [days, graphs],
   );
   const summary = graphs.reviews_summary;
   if (summary.reviews + summary.crams === 0)
-    return (
-      <p style={{ color: "var(--text-secondary)" }}>
-        No reviews in this period.
-      </p>
-    );
+    return <p style={{ color: "var(--text-secondary)" }}>No reviews in this period.</p>;
   return (
     <>
       <div style={{ display: "flex", gap: 4, marginBottom: 8 }}>
@@ -447,19 +438,35 @@ function ReviewsSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
           series={minutes}
         />
       ) : (
-        <BarChart title="Reviews per day" labels={days} series={counts} />
+        <BarChart
+          title="Reviews per day"
+          labels={days}
+          series={counts}
+        />
       )}
       <div style={{ ...tiles, marginTop: 12 }}>
-        <Tile value={summary.reviews.toLocaleString()} label="Reviews" />
+        <Tile
+          value={summary.reviews.toLocaleString()}
+          label="Reviews"
+        />
         {summary.crams > 0 && (
-          <Tile value={summary.crams.toLocaleString()} label="Crams" />
+          <Tile
+            value={summary.crams.toLocaleString()}
+            label="Crams"
+          />
         )}
-        <Tile value={summary.daily_average.toFixed(1)} label="Daily average" />
+        <Tile
+          value={summary.daily_average.toFixed(1)}
+          label="Daily average"
+        />
         <Tile
           value={`${summary.days_studied}/${summary.days}`}
           label="Days studied"
         />
-        <Tile value={formatDuration(summary.seconds)} label="Time" />
+        <Tile
+          value={formatDuration(summary.seconds)}
+          label="Time"
+        />
       </div>
     </>
   );
@@ -484,14 +491,26 @@ function RetentionSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
         <table className="data-table">
           <thead>
             <tr>
-              <th style={th} rowSpan={2} />
-              <th style={{ ...th, textAlign: "center" }} colSpan={3}>
+              <th
+                style={th}
+                rowSpan={2}
+              />
+              <th
+                style={{ ...th, textAlign: "center" }}
+                colSpan={3}
+              >
                 Young
               </th>
-              <th style={{ ...th, textAlign: "center" }} colSpan={3}>
+              <th
+                style={{ ...th, textAlign: "center" }}
+                colSpan={3}
+              >
                 Mature (≥ {graphs.mature_threshold_days} days)
               </th>
-              <th style={{ ...th, textAlign: "center" }} colSpan={3}>
+              <th
+                style={{ ...th, textAlign: "center" }}
+                colSpan={3}
+              >
                 Total
               </th>
             </tr>
@@ -513,13 +532,22 @@ function RetentionSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
               <tr key={row.label}>
                 <td style={{ ...td, whiteSpace: "nowrap" }}>{row.label}</td>
                 {groups(row).flatMap((g, i) => [
-                  <td key={`${i}p`} style={numeric}>
+                  <td
+                    key={`${i}p`}
+                    style={numeric}
+                  >
                     {g.passed.toLocaleString()}
                   </td>,
-                  <td key={`${i}f`} style={numeric}>
+                  <td
+                    key={`${i}f`}
+                    style={numeric}
+                  >
                     {g.failed.toLocaleString()}
                   </td>,
-                  <td key={`${i}r`} style={{ ...numeric, fontWeight: 600 }}>
+                  <td
+                    key={`${i}r`}
+                    style={{ ...numeric, fontWeight: 600 }}
+                  >
                     {rate(g)}
                   </td>,
                 ])}
@@ -529,8 +557,8 @@ function RetentionSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
         </table>
       </div>
       <p style={note}>
-        Reviews of cards in the review state that were passed. Learning steps
-        and crams are left out.
+        Reviews of cards in the review state that were passed. Learning steps and crams are left
+        out.
       </p>
     </>
   );
@@ -539,23 +567,30 @@ function RetentionSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
 function CardCountsSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
   const { stateName, stateRole } = useCardStates();
   const counts = graphs.card_counts;
-  if (counts.total === 0)
-    return <p style={{ color: "var(--text-secondary)" }}>No cards.</p>;
+  if (counts.total === 0) return <p style={{ color: "var(--text-secondary)" }}>No cards.</p>;
   const states = Object.entries(counts.by_state)
     .filter(([, n]) => n > 0)
     .sort(([a], [b]) => Number(a) - Number(b));
   // Young and mature count the cards of every review state, in place of them
-  const firstReview = states.find(
-    ([state]) => stateRole(Number(state)) === "Review",
-  )?.[0];
+  const firstReview = states.find(([state]) => stateRole(Number(state)) === "Review")?.[0];
   return (
     <div style={tiles}>
       {states.flatMap(([state, n]) =>
         stateRole(Number(state)) !== "Review"
-          ? [<Tile key={state} value={n} label={stateName(Number(state))} />]
+          ? [
+              <Tile
+                key={state}
+                value={n}
+                label={stateName(Number(state))}
+              />,
+            ]
           : state === firstReview
             ? [
-                <Tile key="young" value={counts.young} label="Young" />,
+                <Tile
+                  key="young"
+                  value={counts.young}
+                  label="Young"
+                />,
                 <Tile
                   key="mature"
                   value={counts.mature}
@@ -564,18 +599,23 @@ function CardCountsSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
               ]
             : [],
       )}
-      <Tile value={counts.suspended} label="Suspended" />
-      <Tile value={counts.buried} label="Buried" />
-      <Tile value={counts.total} label="Total" />
+      <Tile
+        value={counts.suspended}
+        label="Suspended"
+      />
+      <Tile
+        value={counts.buried}
+        label="Buried"
+      />
+      <Tile
+        value={counts.total}
+        label="Total"
+      />
     </div>
   );
 }
 
-function AnswerButtonsSection({
-  graphs,
-}: {
-  graphs: StatisticsGraphsResponse;
-}) {
+function AnswerButtonsSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
   const { ratings, learning, young, mature } = graphs.answer_buttons;
   const rows: [string, AnswerGroup][] = [
     ["Learning", learning],
@@ -589,7 +629,10 @@ function AnswerButtonsSection({
           <tr>
             <th style={th} />
             {ratings.map((r) => (
-              <th key={r.id} style={{ ...th, textAlign: "right" }}>
+              <th
+                key={r.id}
+                style={{ ...th, textAlign: "right" }}
+              >
                 {r.description}
               </th>
             ))}
@@ -601,7 +644,10 @@ function AnswerButtonsSection({
             <tr key={label}>
               <td style={td}>{label}</td>
               {group.counts.map(([id, count]) => (
-                <td key={id} style={numeric}>
+                <td
+                  key={id}
+                  style={numeric}
+                >
                   {count.toLocaleString()}{" "}
                   <span style={{ color: "var(--text-muted)" }}>
                     ({percent(count, group.total)})
@@ -619,9 +665,7 @@ function AnswerButtonsSection({
                   />
                 </td>
               ))}
-              <td style={{ ...numeric, fontWeight: 600 }}>
-                {percent(group.passed, group.total)}
-              </td>
+              <td style={{ ...numeric, fontWeight: 600 }}>{percent(group.passed, group.total)}</td>
             </tr>
           ))}
         </tbody>
@@ -658,20 +702,14 @@ function HourlySection({ graphs }: { graphs: StatisticsGraphsResponse }) {
     () => ({
       label: showCrams ? "% correct (reviews and crams apart)" : "% correct",
       color: "var(--chart-line)",
-      values: graphs.hourly.map((h) =>
-        h.reviews ? (h.passed / h.reviews) * 100 : null,
-      ),
+      values: graphs.hourly.map((h) => (h.reviews ? (h.passed / h.reviews) * 100 : null)),
       format: (v: number) => `${Math.round(v)}%`,
       max: 100,
     }),
     [graphs, showCrams],
   );
   if (graphs.hourly.every((h) => h.reviews + h.crams === 0))
-    return (
-      <p style={{ color: "var(--text-secondary)" }}>
-        No reviews in this period.
-      </p>
-    );
+    return <p style={{ color: "var(--text-secondary)" }}>No reviews in this period.</p>;
   return (
     <>
       {hasCrams && (
@@ -705,9 +743,7 @@ function HourlySection({ graphs }: { graphs: StatisticsGraphsResponse }) {
           Crams correct:{" "}
           {graphs.hourly
             .map((h, i) =>
-              h.crams
-                ? `${HOUR_LABELS[i]}h ${percent(h.crams_passed, h.crams)}`
-                : null,
+              h.crams ? `${HOUR_LABELS[i]}h ${percent(h.crams_passed, h.crams)}` : null,
             )
             .filter(Boolean)
             .join(", ")}
@@ -718,30 +754,21 @@ function HourlySection({ graphs }: { graphs: StatisticsGraphsResponse }) {
 }
 
 function AddedSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
-  const days = useMemo(
-    () => daysBetween(graphs.period_start, graphs.date),
-    [graphs],
-  );
+  const days = useMemo(() => daysBetween(graphs.period_start, graphs.date), [graphs]);
   const series: Series[] = useMemo(
     () => [
       {
         key: "added",
         label: "Cards",
         color: "var(--chart-bar)",
-        values: fillDays(days, graphs.added, (d) => [d.cards], 1).map(
-          ([n]) => n,
-        ),
+        values: fillDays(days, graphs.added, (d) => [d.cards], 1).map(([n]) => n),
       },
     ],
     [days, graphs],
   );
   const total = graphs.added.reduce((sum, d) => sum + d.cards, 0);
   if (total === 0)
-    return (
-      <p style={{ color: "var(--text-secondary)" }}>
-        No cards added in this period.
-      </p>
-    );
+    return <p style={{ color: "var(--text-secondary)" }}>No cards added in this period.</p>;
   return (
     <>
       <BarChart
@@ -751,22 +778,16 @@ function AddedSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
         height={100}
       />
       <p style={note}>
-        {total.toLocaleString()} cards,{" "}
-        {(total / Math.max(1, days.length)).toFixed(1)} a day.
+        {total.toLocaleString()} cards, {(total / Math.max(1, days.length)).toFixed(1)} a day.
       </p>
     </>
   );
 }
 
 const formatPercent = (v: number) => `${Math.round(v * 100)}%`;
-const formatAverage = (v: number) =>
-  v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(2);
+const formatAverage = (v: number) => (v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(2));
 
-function DistributionsSection({
-  graphs,
-}: {
-  graphs: StatisticsGraphsResponse;
-}) {
+function DistributionsSection({ graphs }: { graphs: StatisticsGraphsResponse }) {
   const d = graphs.distributions;
   const average = (mean: number | null, unit = "") =>
     mean === null ? null : (
@@ -778,13 +799,24 @@ function DistributionsSection({
   return (
     <>
       <h3 style={{ fontSize: 14, margin: "8px 0" }}>Interval</h3>
-      <Histogram title="Cards by interval" data={d.interval} unit=" days" />
+      <Histogram
+        title="Cards by interval"
+        data={d.interval}
+        unit=" days"
+      />
       {average(d.interval.mean, " days")}
       <h3 style={{ fontSize: 14, margin: "20px 0 8px" }}>Stability</h3>
-      <Histogram title="Cards by stability" data={d.stability} unit=" days" />
+      <Histogram
+        title="Cards by stability"
+        data={d.stability}
+        unit=" days"
+      />
       {average(d.stability.mean, " days")}
       <h3 style={{ fontSize: 14, margin: "20px 0 8px" }}>Difficulty</h3>
-      <Histogram title="Cards by difficulty" data={d.difficulty} />
+      <Histogram
+        title="Cards by difficulty"
+        data={d.difficulty}
+      />
       {average(d.difficulty.mean)}
       {d.retrievability && (
         <>
@@ -809,8 +841,8 @@ function DistributionsSection({
             )}
           </div>
           <p style={note}>
-            Total knowledge is the sum of every card’s retrievability: about how
-            many of them you would recall now.
+            Total knowledge is the sum of every card’s retrievability: about how many of them you
+            would recall now.
           </p>
         </>
       )}
@@ -834,10 +866,9 @@ function DistributionsSection({
         )}
       </div>
       <p style={note}>
-        Over the cards in review, leaving out learning and suspended cards. The
-        daily load is about how many reviews a day they will cost once the
-        collection settles: the sum of 1 / interval in days, an interval under a
-        day counting as one.
+        Over the cards in review, leaving out learning and suspended cards. The daily load is about
+        how many reviews a day they will cost once the collection settles: the sum of 1 / interval
+        in days, an interval under a day counting as one.
       </p>
     </>
   );
@@ -865,13 +896,7 @@ const formatSteps = (steps: (number | null)[]) =>
     : steps.map((step) => (step === null ? "?" : formatStep(step))).join(" ");
 
 /** Steps stats for one preset's cards, fetched on their own since they need no query or date. */
-function StepsSection({
-  periodDays,
-  enabled,
-}: {
-  periodDays: number | null;
-  enabled: boolean;
-}) {
+function StepsSection({ periodDays, enabled }: { periodDays: number | null; enabled: boolean }) {
   // '' for the cards that use no preset
   const [preset, setPreset] = useState("");
   const [stats, setStats] = useState<StepsStatsResponse | null>(null);
@@ -896,9 +921,7 @@ function StepsSection({
   }, [preset, periodDays, enabled]);
 
   if (!enabled && !stats)
-    return (
-      <p style={note}>The server cannot be reached, and the steps need it.</p>
-    );
+    return <p style={note}>The server cannot be reached, and the steps need it.</p>;
   const retention = stats ? formatPercent(stats.desired_retention) : "";
   const r = stats?.recommended;
   return (
@@ -913,15 +936,16 @@ function StepsSection({
         >
           <option value="">No preset</option>
           {stats?.presets.map((name) => (
-            <option key={name} value={name}>
+            <option
+              key={name}
+              value={name}
+            >
               {name}
             </option>
           ))}
         </select>
       </label>
-      {error && (
-        <div style={{ color: "var(--error)", marginTop: 8 }}>{error}</div>
-      )}
+      {error && <div style={{ color: "var(--error)", marginTop: 8 }}>{error}</div>}
       {stats && r && (
         <>
           <div style={{ overflowX: "auto", marginTop: 12 }}>
@@ -941,31 +965,21 @@ function StepsSection({
                     <td style={td}>{STEPS_GROUP_LABELS[g.kind]}</td>
                     <td style={numeric}>
                       {g.reviews}
-                      {g.reviews > 0 && g.reviews < stats.min_reviews
-                        ? " (too few)"
-                        : ""}
+                      {g.reviews > 0 && g.reviews < stats.min_reviews ? " (too few)" : ""}
                     </td>
                     <td style={numeric}>
-                      {g.reviews > 0
-                        ? formatPercent(g.recalled / g.reviews)
-                        : "–"}
+                      {g.reviews > 0 ? formatPercent(g.recalled / g.reviews) : "–"}
                     </td>
                     <td style={numeric}>
-                      {g.stability === null
-                        ? "–"
-                        : formatStep(g.stability * 86400)}
+                      {g.stability === null ? "–" : formatStep(g.stability * 86400)}
                     </td>
-                    <td style={numeric}>
-                      {g.interval === null ? "–" : formatStep(g.interval)}
-                    </td>
+                    <td style={numeric}>{g.interval === null ? "–" : formatStep(g.interval)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <table
-            style={{ borderCollapse: "collapse", fontSize: 14, marginTop: 12 }}
-          >
+          <table style={{ borderCollapse: "collapse", fontSize: 14, marginTop: 12 }}>
             <thead>
               <tr>
                 <th style={th}></th>
@@ -977,9 +991,7 @@ function StepsSection({
               <tr>
                 <td style={td}>Learning steps</td>
                 <td style={td}>{formatSteps(stats.learning_steps)}</td>
-                <td style={td}>
-                  {formatSteps([r.first_learning_step, r.second_learning_step])}
-                </td>
+                <td style={td}>{formatSteps([r.first_learning_step, r.second_learning_step])}</td>
               </tr>
               <tr>
                 <td style={td}>Relearning steps</td>
@@ -989,12 +1001,10 @@ function StepsSection({
             </tbody>
           </table>
           <p style={note}>
-            Each review in a step is paired with the card’s next review within a
-            day, and each group is fitted the stability that best predicts which
-            were recalled. A step is the time recall takes to fall to{" "}
-            {retention}. ? means fewer than {stats.min_reviews} reviews in its
-            groups; a step of a day or more can go. Not affected by the search
-            query.
+            Each review in a step is paired with the card’s next review within a day, and each group
+            is fitted the stability that best predicts which were recalled. A step is the time
+            recall takes to fall to {retention}. ? means fewer than {stats.min_reviews} reviews in
+            its groups; a step of a day or more can go. Not affected by the search query.
           </p>
         </>
       )}
@@ -1013,11 +1023,9 @@ function rescheduledOutcome(
   syncError: string | null,
 ): ActionOutcome {
   let text = eventId === null ? `${message} No card changed.` : message;
-  if (syncError)
-    text += ` The cards reach this device at its next sync (${syncError}).`;
+  if (syncError) text += ` The cards reach this device at its next sync (${syncError}).`;
   else if (local && eventId !== null)
-    text +=
-      " Undo it from a device without a copy, or with `spares event undo`.";
+    text += " Undo it from a device without a copy, or with `spares event undo`.";
   return {
     message: text,
     eventIds: local || eventId === null ? [] : [eventId],
@@ -1050,15 +1058,10 @@ function SchedulerSection({
     setOutcome((prev) => ({ seq: (prev?.seq ?? 0) + 1, outcome: o }));
     onChanged();
   };
-  const [running, setRunning] = useState<
-    "optimize" | "apply" | "reschedule" | null
-  >(null);
+  const [running, setRunning] = useState<"optimize" | "apply" | "reschedule" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function run<T>(
-    kind: "optimize" | "apply" | "reschedule",
-    action: () => Promise<T>,
-  ) {
+  async function run<T>(kind: "optimize" | "apply" | "reschedule", action: () => Promise<T>) {
     setRunning(kind);
     setError(null);
     try {
@@ -1131,9 +1134,7 @@ function SchedulerSection({
       );
   }
 
-  const better =
-    optimized !== null &&
-    optimized.optimized.log_loss < optimized.current.log_loss;
+  const better = optimized !== null && optimized.optimized.log_loss < optimized.current.log_loss;
   const busy = running !== null || !enabled;
   return (
     <>
@@ -1190,28 +1191,19 @@ function SchedulerSection({
             <tbody>
               <tr>
                 <td style={td}>Current</td>
-                <td style={numeric}>
-                  {formatLogLoss(optimized.current.log_loss)}
-                </td>
-                <td style={numeric}>
-                  {formatRmse(optimized.current.rmse_bins)}
-                </td>
+                <td style={numeric}>{formatLogLoss(optimized.current.log_loss)}</td>
+                <td style={numeric}>{formatRmse(optimized.current.rmse_bins)}</td>
               </tr>
               <tr>
                 <td style={td}>Optimized</td>
-                <td style={numeric}>
-                  {formatLogLoss(optimized.optimized.log_loss)}
-                </td>
-                <td style={numeric}>
-                  {formatRmse(optimized.optimized.rmse_bins)}
-                </td>
+                <td style={numeric}>{formatLogLoss(optimized.optimized.log_loss)}</td>
+                <td style={numeric}>{formatRmse(optimized.optimized.rmse_bins)}</td>
               </tr>
             </tbody>
           </table>
           <p style={note}>
             Fitted to {optimized.review_count.toLocaleString()} reviews of{" "}
-            {optimized.card_count.toLocaleString()} cards. Lower is better for
-            both.{" "}
+            {optimized.card_count.toLocaleString()} cards. Lower is better for both.{" "}
             {optimized.applied
               ? "The optimized parameters are saved, and every card was rescheduled with them."
               : better
@@ -1237,12 +1229,11 @@ function SchedulerSection({
         </div>
       )}
       <p style={note}>
-        Changing the scheduler, its parameters, learning steps or easy days in
-        config.toml only affects cards as they are next rated. Reschedule
-        applies the change to every card now. Once you have a few hundred
-        reviews, optimizing fits the parameters to your own history, which
-        usually predicts your memory better; again every month or so keeps them
-        in step. Not affected by the search query.
+        Changing the scheduler, its parameters, learning steps or easy days in config.toml only
+        affects cards as they are next rated. Reschedule applies the change to every card now. Once
+        you have a few hundred reviews, optimizing fits the parameters to your own history, which
+        usually predicts your memory better; again every month or so keeps them in step. Not
+        affected by the search query.
       </p>
     </>
   );
@@ -1292,7 +1283,7 @@ export default function StatisticsPage() {
 
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
     if (!date) return;
@@ -1324,29 +1315,26 @@ export default function StatisticsPage() {
         if (!cancelled) setHistory(h);
       })
       .catch(() => {});
-    Promise.allSettled([statisticsFetch, graphsFetch, historyFetch]).then(
-      ([s, g, h]) => {
-        if (cancelled) return;
-        const failed = [g, h].find((r) => r.status === "rejected") as
-          PromiseRejectedResult | undefined;
-        setQueryError(
-          query && failed?.reason instanceof ApiError && failed.reason.span
-            ? { query, span: failed.reason.span }
-            : null,
-        );
-        if (s.status === "fulfilled" && g.status === "fulfilled") {
-          setError(null);
-        } else {
-          const failure = [s, g, h].find(
-            (r) => r.status === "rejected",
-          ) as PromiseRejectedResult;
-          setError(errorMessage(failure.reason));
-          setStatistics(null);
-          setGraphs(null);
-        }
-        setLoadedKey(key);
-      },
-    );
+    Promise.allSettled([statisticsFetch, graphsFetch, historyFetch]).then(([s, g, h]) => {
+      if (cancelled) return;
+      const failed = [g, h].find((r) => r.status === "rejected") as
+        | PromiseRejectedResult
+        | undefined;
+      setQueryError(
+        query && failed?.reason instanceof ApiError && failed.reason.span
+          ? { query, span: failed.reason.span }
+          : null,
+      );
+      if (s.status === "fulfilled" && g.status === "fulfilled") {
+        setError(null);
+      } else {
+        const failure = [s, g, h].find((r) => r.status === "rejected") as PromiseRejectedResult;
+        setError(errorMessage(failure.reason));
+        setStatistics(null);
+        setGraphs(null);
+      }
+      setLoadedKey(key);
+    });
     return () => {
       cancelled = true;
     };
@@ -1384,7 +1372,10 @@ export default function StatisticsPage() {
           style={{ minWidth: 180, maxWidth: "none" }}
           inputStyle={input}
         />
-        <button onClick={() => applyQuery()} className="touch-target-small">
+        <button
+          onClick={() => applyQuery()}
+          className="touch-target-small"
+        >
           Apply
         </button>
         {view.query && (
@@ -1434,13 +1425,14 @@ export default function StatisticsPage() {
           Forecast{" "}
           <select
             value={view.forecastDays}
-            onChange={(e) =>
-              setView((v) => ({ ...v, forecastDays: Number(e.target.value) }))
-            }
+            onChange={(e) => setView((v) => ({ ...v, forecastDays: Number(e.target.value) }))}
             style={input}
           >
             {FORECAST_DAYS.map((d) => (
-              <option key={d} value={d}>
+              <option
+                key={d}
+                value={d}
+              >
                 {d} days
               </option>
             ))}
@@ -1533,10 +1525,16 @@ export default function StatisticsPage() {
           )}
 
           <div style={sectionTitle}>Learning steps</div>
-          <StepsSection periodDays={view.periodDays} enabled={canSchedule} />
+          <StepsSection
+            periodDays={view.periodDays}
+            enabled={canSchedule}
+          />
 
           <div style={sectionTitle}>Scheduler</div>
-          <SchedulerSection enabled={online} onChanged={reload} />
+          <SchedulerSection
+            enabled={online}
+            onChanged={reload}
+          />
 
           {statistics && (
             <>
@@ -1585,8 +1583,7 @@ export default function StatisticsPage() {
                 </>
               ) : (
                 <p style={note}>
-                  Advancing and postponing apply from now, so they are only
-                  offered for today.
+                  Advancing and postponing apply from now, so they are only offered for today.
                 </p>
               )}
             </>

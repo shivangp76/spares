@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+
 import { listParsers } from "../api/client";
 import ImageOcclusionEditor from "../components/ImageOcclusionEditor";
+import PageTitle from "../components/PageTitle";
 import { useAuth } from "../hooks/useAuth";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { OCCLUSIONS_FROM_NOTES, useLocalStatus } from "../local/copy";
+import { loginPath } from "../login";
 import type { ParserResponse } from "../types/spares";
 import { errorMessage, sectionLabel } from "../utils";
-import PageTitle from "../components/PageTitle";
 
 // Enough to list every parser on one page
 const PARSERS_LIMIT = 1000;
@@ -24,14 +26,12 @@ export default function ImageOcclusionPage() {
   const [error, setError] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   // Newest first
-  const [snippets, setSnippets] = useState<
-    { parserName: string; snippet: string }[]
-  >([]);
+  const [snippets, setSnippets] = useState<{ parserName: string; snippet: string }[]>([]);
   const [copied, setCopied] = useState<number | null>(null);
 
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
     listParsers(1, PARSERS_LIMIT).then(
@@ -60,9 +60,9 @@ export default function ImageOcclusionPage() {
       <PageTitle
         description={
           <>
-            Draw clozes over an image. The image and clozes are stored on the
-            server, and you get a block to paste into a note. When editing a
-            note here, use <em>Insert image occlusion</em> by its data instead.
+            Draw clozes over an image. The image and clozes are stored on the server, and you get a
+            block to paste into a note. When editing a note here, use{" "}
+            <em>Insert image occlusion</em> by its data instead.
           </>
         }
       >
@@ -72,9 +72,7 @@ export default function ImageOcclusionPage() {
       {local.active ? (
         <p style={{ fontSize: 14 }}>{OCCLUSIONS_FROM_NOTES}</p>
       ) : isNarrow ? (
-        <p style={{ fontSize: 14 }}>
-          The image occlusion editor needs a larger screen.
-        </p>
+        <p style={{ fontSize: 14 }}>The image occlusion editor needs a larger screen.</p>
       ) : (
         <div
           style={{
@@ -95,7 +93,10 @@ export default function ImageOcclusionPage() {
             >
               {!parsers && <option>Loading…</option>}
               {parsers?.map((p) => (
-                <option key={p.id} value={p.id}>
+                <option
+                  key={p.id}
+                  value={p.id}
+                >
                   {p.name} ({p.id})
                 </option>
               ))}
@@ -111,13 +112,14 @@ export default function ImageOcclusionPage() {
         </div>
       )}
       {error && (
-        <div style={{ fontSize: 13, color: "var(--error)", marginBottom: 16 }}>
-          {error}
-        </div>
+        <div style={{ fontSize: 13, color: "var(--error)", marginBottom: 16 }}>{error}</div>
       )}
 
       {snippets.map(({ parserName: name, snippet }, index) => (
-        <div key={snippets.length - index} style={{ marginBottom: 16 }}>
+        <div
+          key={snippets.length - index}
+          style={{ marginBottom: 16 }}
+        >
           <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
             <div style={sectionLabel}>For {name}</div>
             <button

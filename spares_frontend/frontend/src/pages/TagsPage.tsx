@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { dataChanged, useDataVersion } from "../dataVersion";
 import { Link, useNavigate } from "react-router-dom";
+
 import {
   ApiError,
   createTag,
@@ -12,18 +12,20 @@ import {
 } from "../api/client";
 import ActionResult, { type ActionOutcome } from "../components/ActionResult";
 import { NavbarHelp } from "../components/Navbar";
+import PageTitle from "../components/PageTitle";
 import Pagination from "../components/Pagination";
 import SearchInput, { type SearchInputError } from "../components/SearchInput";
+import Skeleton from "../components/Skeleton";
 import { ResizableHeader } from "../components/tableColumns";
+import { dataChanged, useDataVersion } from "../dataVersion";
 import { useAuth } from "../hooks/useAuth";
 import { useClientPages } from "../hooks/useClientPages";
 import { useRowKeys } from "../hooks/useRowKeys";
 import { useTableWidths } from "../hooks/useTableWidths";
+import { loginPath } from "../login";
 import { setTagsPageSize, useTagsPageSize } from "../preferences";
 import type { TagResponse, UpdateTagRequest } from "../types/spares";
 import { errorMessage, td, th } from "../utils";
-import PageTitle from "../components/PageTitle";
-import Skeleton from "../components/Skeleton";
 
 const PAGE_SIZE = 500;
 const input: React.CSSProperties = {
@@ -98,8 +100,7 @@ function leafName(name: string): string {
 /** Where dropping `dragged` on `target` (or on the top level, for `null`) moves it, if anywhere */
 function moveTarget(dragged: string, target: string | null): string | null {
   if (target === dragged || target?.startsWith(`${dragged}:`)) return null;
-  const to =
-    target === null ? leafName(dragged) : `${target}:${leafName(dragged)}`;
+  const to = target === null ? leafName(dragged) : `${target}:${leafName(dragged)}`;
   return to === dragged ? null : to;
 }
 
@@ -124,13 +125,7 @@ interface TagTreeProps {
   actions: TreeActions;
 }
 
-function RenameInput({
-  fullName,
-  actions,
-}: {
-  fullName: string;
-  actions: TreeActions;
-}) {
+function RenameInput({ fullName, actions }: { fullName: string; actions: TreeActions }) {
   const [value, setValue] = useState(fullName);
   return (
     <input
@@ -148,14 +143,7 @@ function RenameInput({
   );
 }
 
-function TagTree({
-  node,
-  path,
-  tagsByName,
-  collapsed,
-  onToggle,
-  actions,
-}: TagTreeProps) {
+function TagTree({ node, path, tagsByName, collapsed, onToggle, actions }: TagTreeProps) {
   const [dropOn, setDropOn] = useState<string | null>(null);
   const keys = [...node.children.keys()].sort();
   return (
@@ -167,10 +155,12 @@ function TagTree({
         const hasChildren = child.children.size > 0;
         const isCollapsed = collapsed.has(fullName);
         const canDrop =
-          actions.dragging !== null &&
-          moveTarget(actions.dragging, fullName) !== null;
+          actions.dragging !== null && moveTarget(actions.dragging, fullName) !== null;
         return (
-          <li key={key} style={{ fontSize: 14, lineHeight: 1.8 }}>
+          <li
+            key={key}
+            style={{ fontSize: 14, lineHeight: 1.8 }}
+          >
             <div
               draggable={actions.renaming !== fullName}
               onDragStart={(e) => {
@@ -189,9 +179,7 @@ function TagTree({
                 e.dataTransfer.dropEffect = "move";
                 setDropOn(fullName);
               }}
-              onDragLeave={() =>
-                setDropOn((prev) => (prev === fullName ? null : prev))
-              }
+              onDragLeave={() => setDropOn((prev) => (prev === fullName ? null : prev))}
               onDrop={(e) => {
                 e.preventDefault();
                 setDropOn(null);
@@ -205,8 +193,7 @@ function TagTree({
                 alignItems: "center",
                 borderRadius: 4,
                 cursor: actions.renaming === fullName ? undefined : "grab",
-                outline:
-                  dropOn === fullName ? "2px dashed var(--accent)" : undefined,
+                outline: dropOn === fullName ? "2px dashed var(--accent)" : undefined,
               }}
             >
               {hasChildren ? (
@@ -220,12 +207,13 @@ function TagTree({
                   {isCollapsed ? "▶" : "▼"}
                 </button>
               ) : (
-                <span
-                  style={{ display: "inline-block", width: 18, marginRight: 2 }}
-                />
+                <span style={{ display: "inline-block", width: 18, marginRight: 2 }} />
               )}
               {actions.renaming === fullName ? (
-                <RenameInput fullName={fullName} actions={actions} />
+                <RenameInput
+                  fullName={fullName}
+                  actions={actions}
+                />
               ) : (
                 <span style={{ color: tag ? undefined : "var(--text-faint)" }}>
                   {key || "(empty)"}
@@ -241,15 +229,13 @@ function TagTree({
                 {tag && (
                   <>
                     #{tag.id}
-                    {tag.query !== null && " · filtered"} ·{" "}
-                    <Link to={reviewLink(tag)}>Review</Link> ·{" "}
+                    {tag.query !== null && " · filtered"} · <Link to={reviewLink(tag)}>Review</Link>{" "}
+                    ·{" "}
                   </>
                 )}
                 <button
                   onClick={() => actions.setRenaming(fullName)}
-                  title={
-                    hasChildren ? "Rename, with the tags under it" : "Rename"
-                  }
+                  title={hasChildren ? "Rename, with the tags under it" : "Rename"}
                   style={{
                     ...smallButton,
                     padding: 0,
@@ -399,9 +385,7 @@ function TagForm({
         background: "var(--surface)",
       }}
     >
-      <h3 style={{ marginTop: 0, fontSize: 16 }}>
-        {tag ? `Edit tag #${tag.id}` : "New tag"}
-      </h3>
+      <h3 style={{ marginTop: 0, fontSize: 16 }}>{tag ? `Edit tag #${tag.id}` : "New tag"}</h3>
       <div
         className="label-grid"
         style={{
@@ -426,8 +410,8 @@ function TagForm({
           <>
             <span />
             <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              Also renames the {subtags === 1 ? "tag" : `${subtags} tags`} under
-              it, like <code>{name}:…</code>
+              Also renames the {subtags === 1 ? "tag" : `${subtags} tags`} under it, like{" "}
+              <code>{name}:…</code>
             </span>
           </>
         )}
@@ -477,10 +461,12 @@ function TagForm({
           </>
         )}
       </div>
-      <div
-        style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12 }}
-      >
-        <button onClick={save} disabled={saving} className="touch-target-small">
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12 }}>
+        <button
+          onClick={save}
+          disabled={saving}
+          className="touch-target-small"
+        >
           {saving ? "Saving…" : tag ? "Save" : "Create"}
         </button>
         <button
@@ -527,9 +513,7 @@ export default function TagsPage() {
   const [view, setView] = useState<"table" | "tree">("table");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   // `null` for a new tag
-  const [editing, setEditing] = useState<{ tag: TagResponse | null } | null>(
-    null,
-  );
+  const [editing, setEditing] = useState<{ tag: TagResponse | null } | null>(null);
 
   const load = useCallback(() => {
     listAllTags().then(setTags, (e) => setError(errorMessage(e)));
@@ -539,7 +523,7 @@ export default function TagsPage() {
   const dataVersion = useDataVersion();
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
     load();
@@ -549,10 +533,7 @@ export default function TagsPage() {
     try {
       const eventId = await deleteTag(tag.id);
       setTags((prev) => prev?.filter((t) => t.id !== tag.id) ?? prev);
-      setStatus(
-        `Tag \`${tag.name}\` deleted.`,
-        eventId === null ? [] : [eventId],
-      );
+      setStatus(`Tag \`${tag.name}\` deleted.`, eventId === null ? [] : [eventId]);
     } catch (e) {
       setStatus(errorMessage(e));
     }
@@ -584,10 +565,7 @@ export default function TagsPage() {
 
   function onSaved(saved: TagResponse) {
     // A rename also renames the tags under it, and a merge deletes the tag, so read them again.
-    if (
-      editing?.tag &&
-      (saved.id !== editing.tag.id || saved.name !== editing.tag.name)
-    ) {
+    if (editing?.tag && (saved.id !== editing.tag.id || saved.name !== editing.tag.name)) {
       load();
       setStatus(`Tag \`${saved.name}\` saved.`);
       setEditing(null);
@@ -620,9 +598,7 @@ export default function TagsPage() {
   };
 
   const needle = filter.trim().toLowerCase();
-  const found = (tags ?? []).filter(
-    (t) => !needle || t.name.toLowerCase().includes(needle),
-  );
+  const found = (tags ?? []).filter((t) => !needle || t.name.toLowerCase().includes(needle));
   // Only the table is split into pages, as the tree's branches would be split across them
   const pages = useClientPages(found, useTagsPageSize(), setTagsPageSize);
   const shown = pages.shown;
@@ -746,8 +722,8 @@ export default function TagsPage() {
       {tags && view === "tree" && (
         <>
           <p style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 0 }}>
-            Drag a tag onto another to move it there. Renaming or moving a tag
-            takes the tags under it along.
+            Drag a tag onto another to move it there. Renaming or moving a tag takes the tags under
+            it along.
           </p>
           <TopLevelDropZone actions={treeActions} />
           <TagTree
@@ -773,7 +749,11 @@ export default function TagsPage() {
                     label="ID"
                     className="hide-narrow"
                   />
-                  <ResizableHeader widths={widths} column="name" label="Name" />
+                  <ResizableHeader
+                    widths={widths}
+                    column="name"
+                    label="Name"
+                  />
                   <ResizableHeader
                     widths={widths}
                     column="description"
@@ -799,13 +779,12 @@ export default function TagsPage() {
                 {shown.map((tag, i) => (
                   <tr
                     key={tag.id}
-                    style={
-                      i === keys.highlighted
-                        ? { background: "var(--selected)" }
-                        : undefined
-                    }
+                    style={i === keys.highlighted ? { background: "var(--selected)" } : undefined}
                   >
-                    <td style={widths.style("id", td)} className="hide-narrow">
+                    <td
+                      style={widths.style("id", td)}
+                      className="hide-narrow"
+                    >
                       {tag.id}
                     </td>
                     <td

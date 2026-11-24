@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
-import { useDataVersion } from "../dataVersion";
 import { Link, useNavigate } from "react-router-dom";
+
 import {
   listSyncConflicts,
   resolveSyncConflict,
   type ConflictResolution,
   type SyncConflict,
 } from "../api/client";
-import { useAuth } from "../hooks/useAuth";
-import { errorMessage, formatNoteId, sectionLabel } from "../utils";
 import PageTitle from "../components/PageTitle";
+import { useDataVersion } from "../dataVersion";
+import { useAuth } from "../hooks/useAuth";
+import { loginPath } from "../login";
+import { errorMessage, formatNoteId, sectionLabel } from "../utils";
 
 const KIND_ABOUT: Record<SyncConflict["kind"], string> = {
   text: "Both sides changed the same lines. This side’s text was kept.",
-  deleted_there:
-    "The other side deleted the note, which was edited here. It was kept.",
+  deleted_there: "The other side deleted the note, which was edited here. It was kept.",
   deleted_here:
     "This side deleted the note, which the other side edited. It came back with that side’s text.",
 };
@@ -66,14 +67,9 @@ function Conflict({
   }
 
   return (
-    <section
-      style={{ borderTop: "1px solid var(--border)", padding: "12px 0" }}
-    >
+    <section style={{ borderTop: "1px solid var(--border)", padding: "12px 0" }}>
       <h3 style={{ margin: "0 0 4px" }}>
-        Note{" "}
-        <Link to={`/notes?q=${encodeURIComponent(`id=${noteId}`)}`}>
-          {noteId}
-        </Link>
+        Note <Link to={`/notes?q=${encodeURIComponent(`id=${noteId}`)}`}>{noteId}</Link>
       </h3>
       <p
         style={{
@@ -82,13 +78,18 @@ function Conflict({
           color: "var(--text-secondary)",
         }}
       >
-        {KIND_ABOUT[conflict.kind]} Found{" "}
-        {new Date(conflict.created_at * 1000).toLocaleString()}.
+        {KIND_ABOUT[conflict.kind]} Found {new Date(conflict.created_at * 1000).toLocaleString()}.
       </p>
       {editing === null ? (
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <Side label="This side (now)" text={conflict.local} />
-          <Side label="Other side" text={conflict.remote} />
+          <Side
+            label="This side (now)"
+            text={conflict.local}
+          />
+          <Side
+            label="Other side"
+            text={conflict.remote}
+          />
         </div>
       ) : (
         <textarea
@@ -104,26 +105,33 @@ function Conflict({
       )}
       {conflict.base !== null && editing === null && (
         <details style={{ marginTop: 8 }}>
-          <summary style={{ cursor: "pointer", fontSize: 13 }}>
-            Text at the last sync
-          </summary>
+          <summary style={{ cursor: "pointer", fontSize: 13 }}>Text at the last sync</summary>
           <pre style={{ ...textBox, marginTop: 4 }}>{conflict.base}</pre>
         </details>
       )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
         {editing !== null ? (
           <>
-            <button onClick={() => resolve({ text: editing })} disabled={busy}>
+            <button
+              onClick={() => resolve({ text: editing })}
+              disabled={busy}
+            >
               Save This Text
             </button>
-            <button onClick={() => setEditing(null)} disabled={busy}>
+            <button
+              onClick={() => setEditing(null)}
+              disabled={busy}
+            >
               Cancel
             </button>
           </>
         ) : (
           <>
             {conflict.local !== null && (
-              <button onClick={() => resolve("keep")} disabled={busy}>
+              <button
+                onClick={() => resolve("keep")}
+                disabled={busy}
+              >
                 Keep This Side
               </button>
             )}
@@ -144,9 +152,7 @@ function Conflict({
               </button>
             )}
             <button
-              onClick={() =>
-                resolve(conflict.local === null ? "keep" : "delete")
-              }
+              onClick={() => resolve(conflict.local === null ? "keep" : "delete")}
               disabled={busy}
             >
               {conflict.local === null ? "Leave It Deleted" : "Delete the Note"}
@@ -174,16 +180,13 @@ export default function ConflictsPage() {
 
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
     load();
   }, [credentials, navigate, load, dataVersion]);
 
-  async function resolve(
-    conflict: SyncConflict,
-    resolution: ConflictResolution,
-  ) {
+  async function resolve(conflict: SyncConflict, resolution: ConflictResolution) {
     try {
       await resolveSyncConflict(conflict.id, resolution);
       setStatus(
@@ -200,27 +203,30 @@ export default function ConflictsPage() {
       <PageTitle
         description={
           <>
-            Notes a sync could not merge on its own. Card ids stand in for card
-            orders (o:c40 is card 40), so the same card reads the same on both
-            sides.
+            Notes a sync could not merge on its own. Card ids stand in for card orders (o:c40 is
+            card 40), so the same card reads the same on both sides.
           </>
         }
       >
         Conflicts
       </PageTitle>
       {status && (
-        <p role="status" style={{ color: "var(--text-secondary)" }}>
+        <p
+          role="status"
+          style={{ color: "var(--text-secondary)" }}
+        >
           {status}
         </p>
       )}
       {error && (
-        <p role="alert" className="error-text">
+        <p
+          role="alert"
+          className="error-text"
+        >
           {error}
         </p>
       )}
-      {conflicts === null && !error && (
-        <p className="loading-delayed">Loading…</p>
-      )}
+      {conflicts === null && !error && <p className="loading-delayed">Loading…</p>}
       {conflicts?.length === 0 && <p>No conflicts.</p>}
       {conflicts?.map((conflict) => (
         <Conflict

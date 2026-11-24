@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useDataVersion } from "../dataVersion";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+
 import {
   ApiError,
   cachedCardsPage,
@@ -25,11 +25,25 @@ import { FILTERED_TAG_ACTION } from "../components/bulkActions";
 import CardDetail, { type CardDetailHandle } from "../components/CardDetail";
 import CardTools from "../components/CardTools";
 import { NavbarHelp } from "../components/Navbar";
+import PageTitle from "../components/PageTitle";
+import Pagination from "../components/Pagination";
+import { QueueOrder } from "../components/QueuePositions";
 import RecentSearches from "../components/RecentSearches";
 import SavedSearches from "../components/SavedSearches";
 import SearchInput, { type SearchInputError } from "../components/SearchInput";
-import Pagination from "../components/Pagination";
-import { QueueOrder } from "../components/QueuePositions";
+import Skeleton from "../components/Skeleton";
+import { ColumnHeader, ColumnPicker, type Column } from "../components/tableColumns";
+import { useDataVersion } from "../dataVersion";
+import { useAuth } from "../hooks/useAuth";
+import { useCardStates } from "../hooks/useCardStates";
+import { useDetailView } from "../hooks/useDetailView";
+import { useListKeys } from "../hooks/useListKeys";
+import { useRecentSearches } from "../hooks/useRecentSearches";
+import { useRowSelection } from "../hooks/useRowSelection";
+import { useSavedSearches } from "../hooks/useSavedSearches";
+import { useTableSort } from "../hooks/useTableSort";
+import { useTableWidths } from "../hooks/useTableWidths";
+import { loginPath } from "../login";
 import {
   setCardColumns,
   setCardsPageSize,
@@ -38,26 +52,8 @@ import {
   type CardColumn,
   type PageSize,
 } from "../preferences";
-import {
-  ColumnHeader,
-  ColumnPicker,
-  type Column,
-} from "../components/tableColumns";
-import { useTableSort } from "../hooks/useTableSort";
-import { useTableWidths } from "../hooks/useTableWidths";
-import { useAuth } from "../hooks/useAuth";
-import { useCardStates } from "../hooks/useCardStates";
-import { useDetailView } from "../hooks/useDetailView";
-import { useRecentSearches } from "../hooks/useRecentSearches";
-import { useRowSelection } from "../hooks/useRowSelection";
-import { useListKeys } from "../hooks/useListKeys";
-import { useSavedSearches } from "../hooks/useSavedSearches";
 import { selectedCount, type IdsOrQuery } from "../selection";
-import type {
-  CardMatch,
-  CardResponse,
-  UpdateCardsRequest,
-} from "../types/spares";
+import type { CardMatch, CardResponse, UpdateCardsRequest } from "../types/spares";
 import {
   errorMessage,
   formatDate,
@@ -69,16 +65,12 @@ import {
   withPage,
   withSearch,
 } from "../utils";
-import PageTitle from "../components/PageTitle";
-import Skeleton from "../components/Skeleton";
 
 const checkTd: React.CSSProperties = { ...td, width: 1, paddingRight: 0 };
 
 /** The ids of the cards `selector` picks. */
 async function cardIdsOf(selector: IdsOrQuery): Promise<number[]> {
-  return "Ids" in selector
-    ? selector.Ids
-    : (await searchCards(selector.Query)).map((c) => c.id);
+  return "Ids" in selector ? selector.Ids : (await searchCards(selector.Query)).map((c) => c.id);
 }
 
 /** The ids of the notes of the cards `selector` picks. */
@@ -104,16 +96,8 @@ async function editCards(
 }
 
 /** Adds or removes tags of the notes of the cards `selector` picks. */
-async function tagNotesOf(
-  selector: IdsOrQuery,
-  add: string[],
-  remove: string[],
-) {
-  const { notes, eventId } = await modifyNoteTags(
-    { Ids: await noteIdsOf(selector) },
-    add,
-    remove,
-  );
+async function tagNotesOf(selector: IdsOrQuery, add: string[], remove: string[]) {
+  const { notes, eventId } = await modifyNoteTags({ Ids: await noteIdsOf(selector) }, add, remove);
   const message = add.length
     ? `Added ${tagList(add)} to ${notes.length} note(s).`
     : `Removed ${tagList(remove)} from ${notes.length} note(s).`;
@@ -123,18 +107,15 @@ async function tagNotesOf(
 const BULK_ACTIONS: BulkAction[] = [
   {
     label: "Suspend",
-    run: (selector) =>
-      editCards(selector, { special_state: "Suspended" }, "Suspended"),
+    run: (selector) => editCards(selector, { special_state: "Suspended" }, "Suspended"),
   },
   {
     label: "Bury",
-    run: (selector) =>
-      editCards(selector, { special_state: "Buried" }, "Buried"),
+    run: (selector) => editCards(selector, { special_state: "Buried" }, "Buried"),
   },
   {
     label: "Unsuspend",
-    run: (selector) =>
-      editCards(selector, { special_state: null }, "Unsuspended and unburied"),
+    run: (selector) => editCards(selector, { special_state: null }, "Unsuspended and unburied"),
   },
   {
     label: "Set due",
@@ -152,11 +133,7 @@ const BULK_ACTIONS: BulkAction[] = [
       step: 0.01,
     },
     run: (selector, [retention]) =>
-      editCards(
-        selector,
-        { desired_retention: Number(retention) },
-        "Set the desired retention of",
-      ),
+      editCards(selector, { desired_retention: Number(retention) }, "Set the desired retention of"),
   },
   {
     label: "Forget",
@@ -249,9 +226,7 @@ const textTd: React.CSSProperties = {
   whiteSpace: "nowrap",
 };
 
-function cardColumns(
-  stateName: (state: number) => string,
-): Column<CardRow, CardColumn>[] {
+function cardColumns(stateName: (state: number) => string): Column<CardRow, CardColumn>[] {
   const nowrap = { whiteSpace: "nowrap" } as const;
   return [
     { id: "id", label: "ID", sortField: "c.id", render: (r) => r.card.id },
@@ -266,11 +241,7 @@ function cardColumns(
       label: "Note text",
       sortField: "data",
       tdStyle: textTd,
-      render: (r) => (
-        <span title={r.extras?.note_preview}>
-          {r.extras?.note_preview ?? "—"}
-        </span>
-      ),
+      render: (r) => <span title={r.extras?.note_preview}>{r.extras?.note_preview ?? "—"}</span>,
     },
     {
       id: "tags",
@@ -310,9 +281,7 @@ function cardColumns(
       hideNarrow: true,
       render: (r) =>
         r.queue === "later" ? (
-          <span title="A learning card, which review shows later today">
-            Later
-          </span>
+          <span title="A learning card, which review shows later today">Later</span>
         ) : r.queue === null ? (
           <span title="Not in the default review today">—</span>
         ) : (
@@ -361,9 +330,7 @@ function cardColumns(
       label: "Interval",
       sortField: "c.interval",
       render: (r) =>
-        r.extras?.stats.interval_days != null
-          ? formatDays(r.extras.stats.interval_days)
-          : "—",
+        r.extras?.stats.interval_days != null ? formatDays(r.extras.stats.interval_days) : "—",
     },
     {
       id: "reps",
@@ -412,10 +379,7 @@ function cardColumns(
 }
 
 /** Replaces `card` in `cards` by id, keeping everything else. */
-function replaceCard(
-  cards: CardResponse[],
-  card: CardResponse,
-): CardResponse[] {
+function replaceCard(cards: CardResponse[], card: CardResponse): CardResponse[] {
   return cards.map((c) => (c.id === card.id ? card : c));
 }
 
@@ -437,8 +401,7 @@ export default function CardsPage() {
   const widths = useTableWidths("cards");
   // Without a search, the list is read from a search for every card when sorted or showing what
   // only a search returns
-  const listBySearch =
-    sort !== null || shownColumnIds.some((c) => SEARCH_COLUMNS.includes(c));
+  const listBySearch = sort !== null || shownColumnIds.some((c) => SEARCH_COLUMNS.includes(c));
   // How many cards there are without a search, which that search says, or which are counted
   const [listTotal, setListTotal] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -447,9 +410,7 @@ export default function CardsPage() {
   const searchQuery = searchParams.get("q");
   const [query, setQuery] = useState(searchQuery ?? "");
   // The page of search results, and how many there are in all
-  const [searchResults, setSearchResults] = useState<CardResponse[] | null>(
-    null,
-  );
+  const [searchResults, setSearchResults] = useState<CardResponse[] | null>(null);
   const [searchTotal, setSearchTotal] = useState(0);
   const [searchError, setSearchError] = useState<SearchInputError | null>(null);
   // The list being stepped through, which is the table unless a card was opened from the leeches
@@ -469,15 +430,14 @@ export default function CardsPage() {
   const bulkBar = useRef<BulkActionBarHandle>(null);
   const rows = useRowSelection(searchQuery);
   // Whether the search lists its cards in the order the default review shows them
-  const queueOrder =
-    searchParams.get("order") === "queue" && searchQuery !== null;
+  const queueOrder = searchParams.get("order") === "queue" && searchQuery !== null;
 
   const sortField = sort?.field ?? null;
   const sortDescending = sort?.descending ?? false;
 
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
     if (searchQuery !== null || !listBySearch) return;
@@ -488,16 +448,12 @@ export default function CardsPage() {
       "",
       page,
       pageSize,
-      sortField === null
-        ? null
-        : { field: sortField, descending: sortDescending },
+      sortField === null ? null : { field: sortField, descending: sortDescending },
     )
       .then((data) => {
         if (cancelled) return;
         setCards(data.items.map((m) => m.card));
-        setExtras(
-          new Map(data.items.map(({ card, ...rest }) => [card.id, rest])),
-        );
+        setExtras(new Map(data.items.map(({ card, ...rest }) => [card.id, rest])));
         setListTotal(data.total);
         setError(null);
       })
@@ -525,7 +481,7 @@ export default function CardsPage() {
 
   useEffect(() => {
     if (!credentials) {
-      navigate("/login");
+      navigate(loginPath());
       return;
     }
     if (searchQuery !== null || listBySearch) return;
@@ -548,8 +504,7 @@ export default function CardsPage() {
         setCards(data);
         setError(null);
         // Prefetch the next page so Next shows it straight away
-        if (data.length === pageSize)
-          listCards(page + 1, pageSize).catch(() => {});
+        if (data.length === pageSize) listCards(page + 1, pageSize).catch(() => {});
       })
       .catch((e) => {
         if (!cancelled) setError(errorMessage(e));
@@ -560,16 +515,7 @@ export default function CardsPage() {
     return () => {
       cancelled = true;
     };
-  }, [
-    credentials,
-    navigate,
-    page,
-    pageSize,
-    searchQuery,
-    reloadCount,
-    dataVersion,
-    listBySearch,
-  ]);
+  }, [credentials, navigate, page, pageSize, searchQuery, reloadCount, dataVersion, listBySearch]);
 
   const {
     recent: recentSearches,
@@ -594,16 +540,12 @@ export default function CardsPage() {
       searchQuery,
       page,
       pageSize,
-      sortField === null
-        ? null
-        : { field: sortField, descending: sortDescending },
+      sortField === null ? null : { field: sortField, descending: sortDescending },
     )
       .then((data) => {
         if (cancelled) return;
         setSearchResults(data.items.map((m) => m.card));
-        setExtras(
-          new Map(data.items.map(({ card, ...rest }) => [card.id, rest])),
-        );
+        setExtras(new Map(data.items.map(({ card, ...rest }) => [card.id, rest])));
         setSearchTotal(data.total);
         saveRecentSearch(searchQuery);
         if (!reloading.current) setBrowse(null);
@@ -615,9 +557,7 @@ export default function CardsPage() {
         if (cancelled) return;
         setError(errorMessage(e));
         setSearchError(
-          e instanceof ApiError && e.span
-            ? { query: searchQuery, span: e.span }
-            : null,
+          e instanceof ApiError && e.span ? { query: searchQuery, span: e.span } : null,
         );
       })
       .finally(() => {
@@ -665,21 +605,15 @@ export default function CardsPage() {
 
   const pageCount = Math.max(
     1,
-    Math.ceil(
-      (searchResults !== null ? searchTotal : (listTotal ?? 0)) / pageSize,
-    ),
+    Math.ceil((searchResults !== null ? searchTotal : (listTotal ?? 0)) / pageSize),
   );
   const hasNextPage =
-    searchResults !== null || listTotal !== null
-      ? page < pageCount
-      : cards.length === pageSize;
+    searchResults !== null || listTotal !== null ? page < pageCount : cards.length === pageSize;
 
   function onCardChanged(card: CardResponse) {
     setCards((prev) => replaceCard(prev, card));
     setSearchResults((prev) => (prev ? replaceCard(prev, card) : prev));
-    setBrowse((prev) =>
-      prev ? { ...prev, cards: replaceCard(prev.cards, card) } : prev,
-    );
+    setBrowse((prev) => (prev ? { ...prev, cards: replaceCard(prev.cards, card) } : prev));
   }
 
   const detail = useDetailView(browse !== null, () => setBrowse(null));
@@ -688,9 +622,7 @@ export default function CardsPage() {
 
   // Where the cards shown are in the default review's queue, looked up when that column is shown
   const showQueue = shownColumnIds.includes("queue");
-  const [queueSpots, setQueueSpots] = useState<Map<number, QueueSpot> | null>(
-    null,
-  );
+  const [queueSpots, setQueueSpots] = useState<Map<number, QueueSpot> | null>(null);
   const shownCardIds = displayedCards.map((c) => c.id).join(",");
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the old page's places don't apply
@@ -705,9 +637,7 @@ export default function CardsPage() {
     })
       .then((res) => {
         if (cancelled) return;
-        const spots = new Map<number, QueueSpot>(
-          res.positions.map((p) => [p.card_id, p.position]),
-        );
+        const spots = new Map<number, QueueSpot>(res.positions.map((p) => [p.card_id, p.position]));
         for (const card of res.held_back) spots.set(card.card_id, "later");
         setQueueSpots(spots);
       })
@@ -748,9 +678,7 @@ export default function CardsPage() {
   const keys = useListKeys({
     rows,
     displayed: displayedCards,
-    openIndex: selected
-      ? displayedCards.findIndex((c) => c.id === selected.id)
-      : -1,
+    openIndex: selected ? displayedCards.findIndex((c) => c.id === selected.id) : -1,
     open: (index) => setBrowse({ cards: displayedCards, index }),
     close: selected ? () => cardPane.current?.close() : null,
     edit: {
@@ -817,14 +745,10 @@ export default function CardsPage() {
           }}
         >
           <details style={{ marginBottom: 16 }}>
-            <summary
-              style={{ cursor: "pointer", fontSize: 14, marginBottom: 8 }}
-            >
+            <summary style={{ cursor: "pointer", fontSize: 14, marginBottom: 8 }}>
               Bulk tools (unbury, forget, edit, leeches)
             </summary>
-            <CardTools
-              onOpenCard={(index, list) => setBrowse({ cards: list, index })}
-            />
+            <CardTools onOpenCard={(index, list) => setBrowse({ cards: list, index })} />
           </details>
 
           <div
@@ -832,8 +756,7 @@ export default function CardsPage() {
             style={{
               display: "flex",
               gap: 8,
-              marginBottom:
-                recentSearches.length + savedSearches.saved.length > 0 ? 8 : 16,
+              marginBottom: recentSearches.length + savedSearches.saved.length > 0 ? 8 : 16,
             }}
           >
             <SearchInput
@@ -861,12 +784,18 @@ export default function CardsPage() {
               Save
             </button>
             {searchResults !== null && (
-              <button onClick={handleClear} className="touch-target-small">
+              <button
+                onClick={handleClear}
+                className="touch-target-small"
+              >
                 Clear
               </button>
             )}
           </div>
-          <SavedSearches searches={savedSearches} onSelect={handleSearch} />
+          <SavedSearches
+            searches={savedSearches}
+            onSelect={handleSearch}
+          />
           <RecentSearches
             recent={recentSearches}
             onSelect={handleSearch}
@@ -887,8 +816,7 @@ export default function CardsPage() {
           >
             {searchResults !== null && (
               <span>
-                {searchTotal} result{searchTotal !== 1 ? "s" : ""} for "
-                {searchQuery}"
+                {searchTotal} result{searchTotal !== 1 ? "s" : ""} for "{searchQuery}"
               </span>
             )}
             {searchResults !== null && (
@@ -1001,9 +929,7 @@ export default function CardsPage() {
                       className={`cards-row${selected?.id === card.id ? " cards-row-selected" : ""}`}
                       onClick={() =>
                         setBrowse(
-                          selected?.id === card.id
-                            ? null
-                            : { cards: displayedCards, index: i },
+                          selected?.id === card.id ? null : { cards: displayedCards, index: i },
                         )
                       }
                       style={{ cursor: "pointer" }}
@@ -1017,9 +943,7 @@ export default function CardsPage() {
                       >
                         <Checkbox
                           checked={rows.isSelected(card.id)}
-                          onClick={(e) =>
-                            rows.toggleRow(displayedCards, i, e.shiftKey)
-                          }
+                          onClick={(e) => rows.toggleRow(displayedCards, i, e.shiftKey)}
                           label={`Select card ${card.id}`}
                         />
                       </td>
@@ -1036,18 +960,14 @@ export default function CardsPage() {
                             key={column.id}
                             style={widths.style(
                               column.id,
-                              column.tdStyle
-                                ? { ...td, ...column.tdStyle }
-                                : td,
+                              column.tdStyle ? { ...td, ...column.tdStyle } : td,
                             )}
                             className={className}
                           >
                             {column.render({
                               card,
                               extras: extras.get(card.id),
-                              queue: queueSpots
-                                ? (queueSpots.get(card.id) ?? null)
-                                : undefined,
+                              queue: queueSpots ? (queueSpots.get(card.id) ?? null) : undefined,
                             })}
                           </td>
                         );
@@ -1066,8 +986,8 @@ export default function CardsPage() {
                       >
                         {searchResults === null && page === 1 ? (
                           <>
-                            No cards yet. Cards are made by the clozes of notes,
-                            written on the <Link to="/notes">Notes</Link> page.
+                            No cards yet. Cards are made by the clozes of notes, written on the{" "}
+                            <Link to="/notes">Notes</Link> page.
                           </>
                         ) : (
                           "No cards found"
@@ -1083,9 +1003,7 @@ export default function CardsPage() {
           {!queueOrder && (
             <Pagination
               page={page}
-              pageCount={
-                searchResults !== null || listTotal !== null ? pageCount : null
-              }
+              pageCount={searchResults !== null || listTotal !== null ? pageCount : null}
               prevPage={prevPage}
               nextPage={nextPage}
               goToPage={goToPage}
@@ -1095,7 +1013,10 @@ export default function CardsPage() {
           )}
         </div>
 
-        <div className="split-detail" style={{ flex: 1, minWidth: 0 }}>
+        <div
+          className="split-detail"
+          style={{ flex: 1, minWidth: 0 }}
+        >
           {!detail.showList && (
             <button
               onClick={detail.back}

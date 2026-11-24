@@ -1,3 +1,12 @@
+import {
+  COPY_FILES_CACHE,
+  COPY_RENDER_ASSETS_CACHE,
+  deviceMediaFile,
+  localFetch,
+  needsServer,
+  usesLocalCopy,
+} from "../local/transport";
+import { loginPath } from "../login";
 import type {
   CardMatch,
   CardResponse,
@@ -55,14 +64,6 @@ import type {
   UpdateCardsResponse,
   UpdateTagRequest,
 } from "../types/spares";
-import {
-  COPY_FILES_CACHE,
-  COPY_RENDER_ASSETS_CACHE,
-  deviceMediaFile,
-  localFetch,
-  needsServer,
-  usesLocalCopy,
-} from "../local/transport";
 import { reportServerReachable } from "./reachability";
 
 const STORAGE_KEY = "spares_credentials";
@@ -72,8 +73,7 @@ export function getCredentials(): Credentials {
   if (!raw) throw new Error("Not authenticated");
   const credentials = JSON.parse(raw) as Partial<Credentials>;
   // Saved before accounts, with an API key instead of a session
-  if (!credentials.serverUrl || !credentials.csrfToken)
-    throw new Error("Not authenticated");
+  if (!credentials.serverUrl || !credentials.csrfToken) throw new Error("Not authenticated");
   return credentials as Credentials;
 }
 
@@ -183,10 +183,7 @@ function memoize<T>(key: string, fetch: () => Promise<T>): Promise<T> {
   return result;
 }
 
-async function cacheListPage<T>(
-  key: string,
-  fetch: Promise<T[]>,
-): Promise<T[]> {
+async function cacheListPage<T>(key: string, fetch: Promise<T[]>): Promise<T[]> {
   const page = await fetch;
   listPages.set(key, page);
   return page;
@@ -209,10 +206,7 @@ function authHeaders(body?: RequestInit["body"]): HeadersInit {
 
 /** The server could not be reached, e.g. because the device is offline. */
 export class NetworkError extends Error {
-  constructor(
-    label: string,
-    message = "failed: the server could not be reached",
-  ) {
+  constructor(label: string, message = "failed: the server could not be reached") {
     super(`${label} ${message}`);
     this.name = "NetworkError";
   }
@@ -223,11 +217,7 @@ export function isNetworkError(e: unknown): boolean {
 }
 
 /** `fetch`, throwing a `NetworkError` if the server cannot be reached. */
-async function send(
-  label: string,
-  url: string,
-  init: RequestInit = {},
-): Promise<Response> {
+async function send(label: string, url: string, init: RequestInit = {}): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(url, init);
@@ -245,20 +235,10 @@ async function send(
  * What this device's copy downloaded for `url`, if it uses the copy for the server logged in to.
  * The copy's files match its notes, which the server's newest renders may not until the next sync.
  */
-async function copyFile(
-  url: string,
-  cacheName: string,
-): Promise<Response | null> {
-  if (
-    typeof caches === "undefined" ||
-    !usesLocalCopy(getCredentials().serverUrl)
-  )
-    return null;
+async function copyFile(url: string, cacheName: string): Promise<Response | null> {
+  if (typeof caches === "undefined" || !usesLocalCopy(getCredentials().serverUrl)) return null;
   try {
-    return (
-      (await (await caches.open(cacheName)).match(url, { ignoreVary: true })) ??
-      null
-    );
+    return (await (await caches.open(cacheName)).match(url, { ignoreVary: true })) ?? null;
   } catch {
     return null;
   }
@@ -308,23 +288,17 @@ async function throwIfNotOk(res: Response, label: string): Promise<void> {
     if (typeof body.message === "string") message = body.message;
     if (typeof body.query_field === "string") queryField = body.query_field;
     if (
-      Array.isArray(body.span) &&
-      body.span.length === 2 &&
-      body.span.every((n) => typeof n === "number")
+      Array.isArray(body.span)
+      && body.span.length === 2
+      && body.span.every((n) => typeof n === "number")
     ) {
       span = body.span as [number, number];
     }
     // The session ended: log in again.
-    if (
-      res.status === 401 &&
-      (body as { unauthorized?: unknown }).unauthorized === true
-    ) {
+    if (res.status === 401 && (body as { unauthorized?: unknown }).unauthorized === true) {
       clearCredentials();
-      if (
-        typeof window !== "undefined" &&
-        window.location.pathname !== "/login"
-      )
-        window.location.assign("/login");
+      if (typeof window !== "undefined" && window.location.pathname !== "/login")
+        window.location.assign(loginPath());
     }
   } catch {
     // Not JSON, e.g. a request the server rejected before reaching a handler
@@ -333,11 +307,7 @@ async function throwIfNotOk(res: Response, label: string): Promise<void> {
   throw new ApiError(message, span, queryField);
 }
 
-async function apiFetch<T>(
-  label: string,
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+async function apiFetch<T>(label: string, path: string, init: RequestInit = {}): Promise<T> {
   const res = await apiSend(label, path, init);
   return res.json() as Promise<T>;
 }
@@ -347,11 +317,7 @@ async function apiFetch<T>(
  * the collection, the copy answers, and only what it can't (e.g. rendering, uploads) goes to the
  * server.
  */
-async function apiSend(
-  label: string,
-  path: string,
-  init: RequestInit = {},
-): Promise<Response> {
+async function apiSend(label: string, path: string, init: RequestInit = {}): Promise<Response> {
   const { serverUrl } = getCredentials();
   if ((init.method ?? "GET") !== "GET") listPages.clear();
   const request = { ...init, headers: authHeaders(init.body) };
@@ -363,10 +329,7 @@ async function apiSend(
         res = await send(label, `${serverUrl}${path}`, request);
       } catch (e) {
         if (isNetworkError(e))
-          throw new NetworkError(
-            label,
-            "needs the server, which could not be reached",
-          );
+          throw new NetworkError(label, "needs the server, which could not be reached");
         throw e;
       }
     }
@@ -381,10 +344,7 @@ function pageQuery(page: number, limit: number): string {
 }
 
 /** A rendered file's URL on `serverUrl`, by default the server logged in to. */
-export function fileUrl(
-  relativePath: string,
-  serverUrl = getCredentials().serverUrl,
-): string {
+export function fileUrl(relativePath: string, serverUrl = getCredentials().serverUrl): string {
   return `${serverUrl.replace(/\/$/, "")}/files/${relativePath}`;
 }
 
@@ -394,9 +354,7 @@ export function fileUrl(
  */
 export async function fetchFile(relativePath: string): Promise<Blob> {
   const url = fileUrl(relativePath);
-  const res =
-    (await copyFile(url, COPY_FILES_CACHE)) ??
-    (await sendForFile("Loading file", url));
+  const res = (await copyFile(url, COPY_FILES_CACHE)) ?? (await sendForFile("Loading file", url));
   await throwIfNotOk(res, "Loading file");
   return res.blob();
 }
@@ -424,10 +382,7 @@ export async function listRenderSources(): Promise<string[]> {
 }
 
 /** A render asset's URL on `serverUrl`, by default the server logged in to. */
-export function renderAssetUrl(
-  path: string,
-  serverUrl = getCredentials().serverUrl,
-): string {
+export function renderAssetUrl(path: string, serverUrl = getCredentials().serverUrl): string {
   return `${serverUrl}/api/render-assets?path=${encodeURIComponent(path)}`;
 }
 
@@ -437,9 +392,7 @@ export function renderAssetUrl(
  * images and clips added on it, which the server doesn't have until the next sync, and the images of
  * cards' image occlusions, which it makes itself.
  */
-export async function fetchRenderAsset(
-  path: string,
-): Promise<Uint8Array | null> {
+export async function fetchRenderAsset(path: string): Promise<Uint8Array | null> {
   if (usesLocalCopy(getCredentials().serverUrl)) {
     // Its error, e.g. for an image occlusion whose image it can't read, names that image, which
     // the server's 404 for the file the device makes from it wouldn't
@@ -448,11 +401,10 @@ export async function fetchRenderAsset(
   }
   const url = renderAssetUrl(path);
   const res =
-    (await copyFile(url, COPY_RENDER_ASSETS_CACHE)) ??
-    (await sendForFile("Render asset fetch", url));
+    (await copyFile(url, COPY_RENDER_ASSETS_CACHE))
+    ?? (await sendForFile("Render asset fetch", url));
   if (res.status === 404) return null;
-  if (!res.ok)
-    throw new Error(`Render asset fetch failed for ${path}: ${res.status}`);
+  if (!res.ok) throw new Error(`Render asset fetch failed for ${path}: ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }
 
@@ -547,9 +499,7 @@ export async function fetchUnmaskedImageOcclusion(
   const path = (part: "image" | "markup") =>
     `/api/review/unmasked-image-occlusion?note_id=${noteId}&card_order=${cardOrder}&order=${order}&part=${part}`;
   const [image, markup] = await Promise.all([
-    apiSend("Image occlusion without masks", path("image")).then((res) =>
-      res.blob(),
-    ),
+    apiSend("Image occlusion without masks", path("image")).then((res) => res.blob()),
     apiSend("Image occlusion markup", path("markup")).then((res) =>
       res.status === 204 ? null : res.blob(),
     ),
@@ -561,9 +511,7 @@ export async function fetchUnmaskedImageOcclusion(
 }
 
 /** The note's image occlusions, in the order they appear in it. */
-export async function listNoteImageOcclusions(
-  noteId: number,
-): Promise<ImageOcclusionData[]> {
+export async function listNoteImageOcclusions(noteId: number): Promise<ImageOcclusionData[]> {
   return apiFetch("Image occlusions", `/api/notes/${noteId}/image-occlusions`);
 }
 
@@ -585,9 +533,7 @@ export async function updateNoteImageOcclusion(
   return body.notes[0];
 }
 
-export async function postReview(
-  filter?: ReviewFilter,
-): Promise<GetReviewCardResponse | null> {
+export async function postReview(filter?: ReviewFilter): Promise<GetReviewCardResponse | null> {
   return apiFetch("Review fetch", "/api/review", {
     method: "POST",
     body: JSON.stringify(filter ? { filter } : {}),
@@ -599,9 +545,7 @@ export async function postReview(
  * due later today, once it comes within the learn ahead limit. `null` when the review is done for
  * the day.
  */
-export async function nextReviewAvailableAt(
-  filter?: ReviewFilter,
-): Promise<string | null> {
+export async function nextReviewAvailableAt(filter?: ReviewFilter): Promise<string | null> {
   return apiFetch("Next review time fetch", "/api/review/next-available", {
     method: "POST",
     body: JSON.stringify(filter ? { filter } : {}),
@@ -620,9 +564,7 @@ export async function getReviewCardById(
 }
 
 /** Resolves a query that uses `limit` into a filtered tag, built once per day. */
-export async function createReviewSnapshot(
-  query: string,
-): Promise<ReviewSnapshotResponse> {
+export async function createReviewSnapshot(query: string): Promise<ReviewSnapshotResponse> {
   return apiFetch("Review snapshot", "/api/review/snapshot", {
     method: "POST",
     body: JSON.stringify({ query }),
@@ -630,9 +572,7 @@ export async function createReviewSnapshot(
 }
 
 export async function getReviewConfig(): Promise<ReviewConfig> {
-  return memoize("reviewConfig", () =>
-    apiFetch("Review config fetch", "/api/review/config"),
-  );
+  return memoize("reviewConfig", () => apiFetch("Review config fetch", "/api/review/config"));
 }
 
 export async function getTagByName(name: string): Promise<TagResponse> {
@@ -652,9 +592,7 @@ export async function getCardsForNote(noteId: number): Promise<CardResponse[]> {
   return apiFetch("Cards fetch", `/api/cards/note_id/${noteId}`);
 }
 
-export async function updateCards(
-  req: UpdateCardsRequest,
-): Promise<UpdateCardsResponse> {
+export async function updateCards(req: UpdateCardsRequest): Promise<UpdateCardsResponse> {
   return apiFetch("Card update", "/api/cards", {
     method: "PATCH",
     body: JSON.stringify(req),
@@ -668,10 +606,7 @@ export async function forgetCard(cardId: number): Promise<ForgetCardResponse> {
 }
 
 /** Adds a tag to a note, leaving its other tags unchanged. Returns the event id. */
-export async function tagNote(
-  noteId: number,
-  tag: string,
-): Promise<number | null> {
+export async function tagNote(noteId: number, tag: string): Promise<number | null> {
   return (await modifyNoteTags({ Ids: [noteId] }, [tag], [])).eventId;
 }
 
@@ -721,9 +656,7 @@ export async function renderNote(noteId: number): Promise<void> {
 }
 
 /** Undoes `eventId` and the rest of its group, or the latest event that isn't an undo if `null`. */
-export async function undoEvent(
-  eventId: number | null,
-): Promise<UndoEventResponse | null> {
+export async function undoEvent(eventId: number | null): Promise<UndoEventResponse | null> {
   return apiFetch("Undo", "/api/undo", {
     method: "POST",
     body: JSON.stringify({ event_id: eventId, undo_group: true }),
@@ -862,10 +795,7 @@ export async function resolveSyncConflict(
 }
 
 /** What an undo or redo reversed, e.g. `Undone: Rate card 3 (Good)`. */
-export function describeReverted(
-  verb: "Undone" | "Redone",
-  events: EventSummary[],
-): string {
+export function describeReverted(verb: "Undone" | "Redone", events: EventSummary[]): string {
   return `${verb}: ${events.map((e) => e.description).join("; ")}`;
 }
 
@@ -873,9 +803,7 @@ export function describeReverted(
  * Redoes the undo event `eventId` and the rest of its group, or if `null`, the latest undo unless
  * an action was taken after it.
  */
-export async function redoEvent(
-  eventId: number | null,
-): Promise<RedoEventResponse | null> {
+export async function redoEvent(eventId: number | null): Promise<RedoEventResponse | null> {
   return apiFetch("Redo", "/api/redo", {
     method: "POST",
     body: JSON.stringify({ event_id: eventId, redo_group: true }),
@@ -935,9 +863,7 @@ export async function getStatisticsGraphs(
 }
 
 /** How quickly a preset's cards are forgotten in their steps, and the steps that fit. */
-export async function getStepsStats(
-  request: StepsStatsRequest,
-): Promise<StepsStatsResponse> {
+export async function getStepsStats(request: StepsStatsRequest): Promise<StepsStatsResponse> {
   return apiFetch("Steps stats fetch", "/api/statistics/steps", {
     method: "POST",
     body: JSON.stringify(request),
@@ -953,40 +879,31 @@ export async function optimizeScheduler(
   schedulerName: string,
   apply: boolean,
 ): Promise<OptimizeResponse> {
-  return apiFetch(
-    "Optimize",
-    `/api/scheduler/${encodeURIComponent(schedulerName)}/optimize`,
-    { method: "POST", body: JSON.stringify({ apply }) },
-  );
+  return apiFetch("Optimize", `/api/scheduler/${encodeURIComponent(schedulerName)}/optimize`, {
+    method: "POST",
+    body: JSON.stringify({ apply }),
+  });
 }
 
 /**
  * Recomputes every card's memory state and due date from its review history, like `spares card
  * reschedule`. On the server, like `optimizeScheduler`.
  */
-export async function rescheduleCards(
-  schedulerName: string,
-): Promise<RescheduleResponse> {
-  return apiFetch(
-    "Reschedule",
-    `/api/scheduler/${encodeURIComponent(schedulerName)}/reschedule`,
-    { method: "POST" },
-  );
+export async function rescheduleCards(schedulerName: string): Promise<RescheduleResponse> {
+  return apiFetch("Reschedule", `/api/scheduler/${encodeURIComponent(schedulerName)}/reschedule`, {
+    method: "POST",
+  });
 }
 
 /** `getStatistics` for today, remembered for `cachedTodayStatistics`. */
-export async function getTodayStatistics(
-  schedulerName: string,
-): Promise<StatisticsResponse> {
+export async function getTodayStatistics(schedulerName: string): Promise<StatisticsResponse> {
   const statistics = await getStatistics(schedulerName);
   todayStatistics.set(schedulerName, statistics);
   return statistics;
 }
 
 /** The statistics `getTodayStatistics` last returned for the scheduler. */
-export function cachedTodayStatistics(
-  schedulerName: string,
-): StatisticsResponse | undefined {
+export function cachedTodayStatistics(schedulerName: string): StatisticsResponse | undefined {
   return todayStatistics.get(schedulerName);
 }
 
@@ -1013,27 +930,19 @@ export function cachedReviewHistory(): ReviewHistoryResponse | undefined {
 
 export async function getSchedulerRatings(name: string): Promise<Rating[]> {
   return memoize(`ratings:${name}`, () =>
-    apiFetch(
-      "Ratings fetch",
-      `/api/scheduler/${encodeURIComponent(name)}/ratings`,
-    ),
+    apiFetch("Ratings fetch", `/api/scheduler/${encodeURIComponent(name)}/ratings`),
   );
 }
 
 /** The states the scheduler puts cards in. */
 export async function getSchedulerStates(name: string): Promise<CardState[]> {
   return memoize(`states:${name}`, () =>
-    apiFetch(
-      "States fetch",
-      `/api/scheduler/${encodeURIComponent(name)}/states`,
-    ),
+    apiFetch("States fetch", `/api/scheduler/${encodeURIComponent(name)}/states`),
   );
 }
 
 /** Where the cards matching a query are in a review's queue, and why the others are not in it. */
-export async function getQueuePositions(
-  req: QueuePositionRequest,
-): Promise<QueuePositionResponse> {
+export async function getQueuePositions(req: QueuePositionRequest): Promise<QueuePositionResponse> {
   return apiFetch("Queue positions", "/api/review/queue/position", {
     method: "POST",
     body: JSON.stringify(req),
@@ -1078,14 +987,10 @@ export async function postponeCards(
 // Notes
 
 export async function searchNotes(query: string): Promise<NoteResponse[]> {
-  const data = await apiFetch<{ Notes: [NoteResponse, string][] }>(
-    "Search",
-    "/api/notes/search",
-    {
-      method: "POST",
-      body: JSON.stringify({ query, output_type: "Notes" }),
-    },
-  );
+  const data = await apiFetch<{ Notes: [NoteResponse, string][] }>("Search", "/api/notes/search", {
+    method: "POST",
+    body: JSON.stringify({ query, output_type: "Notes" }),
+  });
   return data.Notes.map(([note]) => note);
 }
 
@@ -1108,19 +1013,14 @@ export async function searchNotesPage(
 }
 
 /** The notes a query finds, with the notes they link to, as the graph page shows them. */
-export async function getNoteGraph(
-  req: NoteGraphRequest,
-): Promise<NoteGraphResponse> {
+export async function getNoteGraph(req: NoteGraphRequest): Promise<NoteGraphResponse> {
   return apiFetch("Graph", "/api/notes/graph", {
     method: "POST",
     body: JSON.stringify(req),
   });
 }
 
-export async function listNotes(
-  page: number,
-  limit: number,
-): Promise<NoteResponse[]> {
+export async function listNotes(page: number, limit: number): Promise<NoteResponse[]> {
   return cacheListPage(
     `notes?${pageQuery(page, limit)}`,
     apiFetch("Notes fetch", `/api/notes?${pageQuery(page, limit)}`),
@@ -1133,12 +1033,8 @@ export async function countNotes(): Promise<number> {
 }
 
 /** The page `listNotes` last returned, if it hasn't been invalidated since. */
-export function cachedNotesPage(
-  page: number,
-  limit: number,
-): NoteResponse[] | undefined {
-  return listPages.get(`notes?${pageQuery(page, limit)}`) as
-    NoteResponse[] | undefined;
+export function cachedNotesPage(page: number, limit: number): NoteResponse[] | undefined {
+  return listPages.get(`notes?${pageQuery(page, limit)}`) as NoteResponse[] | undefined;
 }
 
 export async function updateNote(
@@ -1166,14 +1062,10 @@ export async function createNotes(
   parserId: number,
   requests: CreateNoteRequest[],
 ): Promise<NoteResponse[]> {
-  const body = await apiFetch<{ notes: NoteResponse[] }>(
-    "Create notes",
-    "/api/notes",
-    {
-      method: "POST",
-      body: JSON.stringify({ parser_id: parserId, requests }),
-    },
-  );
+  const body = await apiFetch<{ notes: NoteResponse[] }>("Create notes", "/api/notes", {
+    method: "POST",
+    body: JSON.stringify({ parser_id: parserId, requests }),
+  });
   return body.notes;
 }
 
@@ -1188,9 +1080,7 @@ async function undoEventOf(res: Response): Promise<number | null> {
 }
 
 /** Deletes the notes `selector` picks. Returns the event to undo it with, if any were deleted. */
-export async function deleteNotes(
-  selector: NotesSelector,
-): Promise<number | null> {
+export async function deleteNotes(selector: NotesSelector): Promise<number | null> {
   return undoEventOf(
     await apiSend("Delete notes", "/api/notes", {
       method: "DELETE",
@@ -1215,9 +1105,7 @@ export async function changeNotesParser(
 }
 
 /** The notes `query` finds, as files to import, keyed by their file extension, as `spares note export` writes them. */
-export async function exportNotes(
-  query: string,
-): Promise<Record<string, string>> {
+export async function exportNotes(query: string): Promise<Record<string, string>> {
   const body: { files: Record<string, string> } = await apiFetch(
     "Export notes",
     "/api/notes/export",
@@ -1245,11 +1133,10 @@ export async function shareBundle(query: string): Promise<Blob> {
 
 /** Adds shared notes, from a file of them or a zip of them with their media, as new notes. On the server, since it stores the media. */
 export async function importShared(file: File): Promise<ImportSharedResponse> {
-  return apiFetch(
-    "Import",
-    `/api/notes/share/import?name=${encodeURIComponent(file.name)}`,
-    { method: "POST", body: file },
-  );
+  return apiFetch("Import", `/api/notes/share/import?name=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    body: file,
+  });
 }
 
 /**
@@ -1264,22 +1151,15 @@ export async function importFiles(
   const form = new FormData();
   form.append("options", JSON.stringify(options));
   for (const file of files) form.append("file", file, file.name);
-  return apiFetch(
-    options.dry_run ? "Import preview" : "Import",
-    "/api/notes/import",
-    {
-      method: "POST",
-      body: form,
-    },
-  );
+  return apiFetch(options.dry_run ? "Import preview" : "Import", "/api/notes/import", {
+    method: "POST",
+    body: form,
+  });
 }
 
 // Cards
 
-export async function listCards(
-  page: number,
-  limit: number,
-): Promise<CardResponse[]> {
+export async function listCards(page: number, limit: number): Promise<CardResponse[]> {
   return cacheListPage(
     `cards?${pageQuery(page, limit)}`,
     apiFetch("Cards fetch", `/api/cards?${pageQuery(page, limit)}`),
@@ -1292,12 +1172,8 @@ export async function countCards(): Promise<number> {
 }
 
 /** The page `listCards` last returned, if it hasn't been invalidated since. */
-export function cachedCardsPage(
-  page: number,
-  limit: number,
-): CardResponse[] | undefined {
-  return listPages.get(`cards?${pageQuery(page, limit)}`) as
-    CardResponse[] | undefined;
+export function cachedCardsPage(page: number, limit: number): CardResponse[] | undefined {
+  return listPages.get(`cards?${pageQuery(page, limit)}`) as CardResponse[] | undefined;
 }
 
 export async function getCard(id: number): Promise<CardResponse> {
@@ -1310,14 +1186,10 @@ export async function getCardReviews(id: number): Promise<CardReviewEntry[]> {
 }
 
 export async function searchCards(query: string): Promise<CardResponse[]> {
-  const data = await apiFetch<{ Cards: [CardResponse, string][] }>(
-    "Search",
-    "/api/notes/search",
-    {
-      method: "POST",
-      body: JSON.stringify({ query, output_type: "Cards" }),
-    },
-  );
+  const data = await apiFetch<{ Cards: [CardResponse, string][] }>("Search", "/api/notes/search", {
+    method: "POST",
+    body: JSON.stringify({ query, output_type: "Cards" }),
+  });
   return data.Cards.map(([card]) => card);
 }
 
@@ -1340,9 +1212,7 @@ export async function searchCardsPage(
 }
 
 /** Cards that are frequently forgotten. */
-export async function getLeeches(
-  schedulerName: string,
-): Promise<CardResponse[]> {
+export async function getLeeches(schedulerName: string): Promise<CardResponse[]> {
   return apiFetch("Leeches fetch", "/api/cards/leeches", {
     method: "POST",
     body: JSON.stringify({ scheduler_name: schedulerName }),
@@ -1362,10 +1232,7 @@ export async function listSavedSearches(): Promise<SavedSearch[]> {
 }
 
 /** Saves `query` as `name`, replacing the search saved with that name. */
-export async function saveSearch(
-  name: string,
-  query: string,
-): Promise<SavedSearch> {
+export async function saveSearch(name: string, query: string): Promise<SavedSearch> {
   return apiFetch("Save search", "/api/saved-searches", {
     method: "PUT",
     body: JSON.stringify({ name, query }),
@@ -1373,37 +1240,30 @@ export async function saveSearch(
 }
 
 export async function deleteSavedSearch(name: string): Promise<void> {
-  await apiSend(
-    "Delete saved search",
-    `/api/saved-searches/${encodeURIComponent(name)}`,
-    { method: "DELETE" },
-  );
+  await apiSend("Delete saved search", `/api/saved-searches/${encodeURIComponent(name)}`, {
+    method: "DELETE",
+  });
 }
 
 let searchFields: Promise<SearchField[]> | null = null;
 
 /** The fields a search query can use, fetched once. */
 export function getSearchFields(): Promise<SearchField[]> {
-  searchFields ??= apiFetch<SearchField[]>(
-    "Search fields fetch",
-    "/api/search/fields",
-  ).catch((e) => {
-    searchFields = null;
-    throw e;
-  });
+  searchFields ??= apiFetch<SearchField[]>("Search fields fetch", "/api/search/fields").catch(
+    (e) => {
+      searchFields = null;
+      throw e;
+    },
+  );
   return searchFields;
 }
 
 /** How `query` parses and the SQL it runs to find `item`, as `spares note search --explain` prints them. */
-export async function explainQuery(
-  query: string,
-  item: "Notes" | "Cards",
-): Promise<string> {
-  const res = await apiFetch<{ explanation: string }>(
-    "Explain",
-    "/api/search/explain",
-    { method: "POST", body: JSON.stringify({ query, item }) },
-  );
+export async function explainQuery(query: string, item: "Notes" | "Cards"): Promise<string> {
+  const res = await apiFetch<{ explanation: string }>("Explain", "/api/search/explain", {
+    method: "POST",
+    body: JSON.stringify({ query, item }),
+  });
   return res.explanation;
 }
 
@@ -1430,15 +1290,10 @@ export async function listTagNames(): Promise<string[]> {
 
 /** The name of every tag that isn't filtered, so can be added to and removed from notes by hand. */
 export async function listManualTagNames(): Promise<string[]> {
-  return (await listTags(1, 1_000_000))
-    .filter((t) => t.query === null)
-    .map((t) => t.name);
+  return (await listTags(1, 1_000_000)).filter((t) => t.query === null).map((t) => t.name);
 }
 
-export async function listTags(
-  page: number,
-  limit: number,
-): Promise<TagResponse[]> {
+export async function listTags(page: number, limit: number): Promise<TagResponse[]> {
   return apiFetch("Tags fetch", `/api/tags?${pageQuery(page, limit)}`);
 }
 
@@ -1461,10 +1316,7 @@ export async function updateTag(req: UpdateTagRequest): Promise<TagResponse> {
 }
 
 /** Renames `from` and the tags under it, as one action; moving a tag under another is renaming it. */
-export async function renameTags(
-  from: string,
-  to: string,
-): Promise<TagResponse[]> {
+export async function renameTags(from: string, to: string): Promise<TagResponse[]> {
   return apiFetch("Rename tags", "/api/tags/rename", {
     method: "POST",
     body: JSON.stringify({ from, to }),
@@ -1473,9 +1325,7 @@ export async function renameTags(
 
 /** Deletes the tag `id`. Returns the event to undo it with. */
 export async function deleteTag(id: number): Promise<number | null> {
-  return undoEventOf(
-    await apiSend("Delete tag", `/api/tags/${id}`, { method: "DELETE" }),
-  );
+  return undoEventOf(await apiSend("Delete tag", `/api/tags/${id}`, { method: "DELETE" }));
 }
 
 /** Rebuilds a filtered tag's membership from its query. */
@@ -1485,10 +1335,7 @@ export async function rebuildTag(id: number): Promise<void> {
 
 // Parsers
 
-export async function listParsers(
-  page: number,
-  limit: number,
-): Promise<ParserResponse[]> {
+export async function listParsers(page: number, limit: number): Promise<ParserResponse[]> {
   return apiFetch("Parsers fetch", `/api/parsers?${pageQuery(page, limit)}`);
 }
 
@@ -1501,9 +1348,7 @@ export function getParserSyntax(id: number): Promise<SyntaxExample[]> {
 
 /** The names of the parsers spares has, which a parser here must have to be used. */
 export function getKnownParserNames(): Promise<string[]> {
-  return memoize("knownParsers", () =>
-    apiFetch("Parser names fetch", "/api/parsers/known"),
-  );
+  return memoize("knownParsers", () => apiFetch("Parser names fetch", "/api/parsers/known"));
 }
 
 export async function createParser(name: string): Promise<ParserResponse> {
@@ -1513,10 +1358,7 @@ export async function createParser(name: string): Promise<ParserResponse> {
   });
 }
 
-export async function updateParser(
-  id: number,
-  name: string,
-): Promise<ParserResponse> {
+export async function updateParser(id: number, name: string): Promise<ParserResponse> {
   return apiFetch("Update parser", `/api/parsers/${id}`, {
     method: "PATCH",
     body: JSON.stringify({ name }),
@@ -1525,9 +1367,7 @@ export async function updateParser(
 
 /** Deletes the parser `id`. Returns the event to undo it with. */
 export async function deleteParser(id: number): Promise<number | null> {
-  return undoEventOf(
-    await apiSend("Delete parser", `/api/parsers/${id}`, { method: "DELETE" }),
-  );
+  return undoEventOf(await apiSend("Delete parser", `/api/parsers/${id}`, { method: "DELETE" }));
 }
 
 // Keywords and links
@@ -1538,9 +1378,7 @@ export async function listKeywords(): Promise<[number, string][]> {
 }
 
 /** Notes whose keywords match `keyword`, best match first. */
-export async function searchKeyword(
-  keyword: string,
-): Promise<MatchedKeywordResponse[]> {
+export async function searchKeyword(keyword: string): Promise<MatchedKeywordResponse[]> {
   return apiFetch("Keyword search", "/api/notes/search/keyword", {
     method: "POST",
     body: JSON.stringify({ keyword }),
@@ -1548,9 +1386,7 @@ export async function searchKeyword(
 }
 
 /** Keywords that notes link to but no note has. */
-export async function getUnmatchedKeywords(): Promise<
-  UnmatchedKeywordResponse[]
-> {
+export async function getUnmatchedKeywords(): Promise<UnmatchedKeywordResponse[]> {
   return apiFetch("Unmatched keywords fetch", "/api/notes/unmatched-keywords");
 }
 
@@ -1560,9 +1396,7 @@ export async function getDuplicateKeywords(): Promise<[string, number[]][]> {
 }
 
 /** Note links whose match score is below `scoreThreshold`. */
-export async function getNoteLinks(
-  scoreThreshold: number,
-): Promise<NoteLink[]> {
+export async function getNoteLinks(scoreThreshold: number): Promise<NoteLink[]> {
   return apiFetch("Note links fetch", "/api/notes/search/note-links", {
     method: "POST",
     body: JSON.stringify({ score_threshold: scoreThreshold }),
@@ -1577,18 +1411,14 @@ const RETIRED_OFFLINE_KEY = "spares_offline_retired";
 if (localStorage.getItem(RETIRED_OFFLINE_KEY) === null) {
   (async () => {
     for (const key of Object.keys(localStorage)) {
-      if (
-        key.startsWith("spares_offline_copy:") ||
-        key === "spares_offline_format"
-      )
+      if (key.startsWith("spares_offline_copy:") || key === "spares_offline_format")
         localStorage.removeItem(key);
     }
     if (typeof caches !== "undefined") {
       await caches.delete("spares-offline-files");
       await caches.delete("spares-offline-render-assets");
     }
-    if (typeof indexedDB !== "undefined")
-      indexedDB.deleteDatabase("spares-offline");
+    if (typeof indexedDB !== "undefined") indexedDB.deleteDatabase("spares-offline");
     localStorage.setItem(RETIRED_OFFLINE_KEY, "1");
   })().catch(console.error);
 }
@@ -1599,9 +1429,7 @@ export interface SignupPolicy {
   email: boolean;
 }
 
-export async function getSignupPolicy(
-  serverUrl: string,
-): Promise<SignupPolicy> {
+export async function getSignupPolicy(serverUrl: string): Promise<SignupPolicy> {
   const label = "Signup policy";
   const res = await send(label, `${serverUrl}/api/auth/signups`);
   await throwIfNotOk(res, label);
@@ -1615,9 +1443,7 @@ export async function getSignupPolicy(
 export async function signUp(
   serverUrl: string,
   request: { name: string; email: string; password: string; invite?: string },
-): Promise<
-  { csrfToken: string; user: string } | { verify: true; message: string }
-> {
+): Promise<{ csrfToken: string; user: string } | { verify: true; message: string }> {
   const label = "Sign up";
   const res = await send(label, `${serverUrl}/api/auth/signup`, {
     method: "POST",
@@ -1635,16 +1461,12 @@ export async function signUp(
     verify?: boolean;
     message?: string;
   };
-  if (body.verify)
-    return { verify: true, message: body.message ?? "Check your email." };
+  if (body.verify) return { verify: true, message: body.message ?? "Check your email." };
   return { csrfToken: body.csrf_token!, user: body.user!.name };
 }
 
 /** Emails a link to reset the password of the account with this address, if there is one. */
-export async function requestPasswordReset(
-  serverUrl: string,
-  email: string,
-): Promise<string> {
+export async function requestPasswordReset(serverUrl: string, email: string): Promise<string> {
   const label = "Password reset";
   const res = await send(label, `${serverUrl}/api/auth/reset-request`, {
     method: "POST",
@@ -1671,10 +1493,7 @@ export async function resetPassword(
 }
 
 /** Changes the account's password; the account's other sessions end. */
-export async function changePassword(
-  current: string,
-  newPassword: string,
-): Promise<void> {
+export async function changePassword(current: string, newPassword: string): Promise<void> {
   await apiSend("Change password", "/api/auth/password", {
     method: "POST",
     body: JSON.stringify({ current, new: newPassword }),
