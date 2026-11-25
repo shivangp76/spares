@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+
 import { fetchFile } from "../api/client";
 import { audioLinkPath } from "../audio";
 import { scrollClozesIntoView } from "../clozeScroll";
-import { useResolvedTheme } from "../theme";
 import { openableUrl } from "../links";
+import { useResolvedTheme } from "../theme";
 import { errorMessage, parseNoteId } from "../utils";
 import Skeleton from "./Skeleton";
 
@@ -97,14 +98,12 @@ export default function HtmlViewer({
     const loadedFor = current.key;
     const onLoad = () => {
       const doc = iframe.contentDocument;
-      if (!doc) return;
+      if (!doc?.head || doc.URL !== "about:srcdoc" || observer) return;
       applyTheme(doc, themeRef.current, zoomRef.current);
       doc.addEventListener("click", (e) =>
         onClick(e, onOpenNoteRef.current, onPlayAudioRef.current),
       );
-      observer = new ResizeObserver(() =>
-        setHeight(doc.documentElement.scrollHeight),
-      );
+      observer = new ResizeObserver(() => setHeight(doc.documentElement.scrollHeight));
       observer.observe(doc.documentElement);
       setHeight(doc.documentElement.scrollHeight);
       setLoadedKey(loadedFor);
@@ -114,12 +113,7 @@ export default function HtmlViewer({
     // WebKit can load a document given as `srcDoc` before this runs. Firefox can have a complete
     // one without a head, whose load event is still to come.
     const doc = iframe.contentDocument;
-    if (
-      doc?.URL === "about:srcdoc" &&
-      doc.readyState === "complete" &&
-      doc.head
-    )
-      onLoad();
+    if (doc?.URL === "about:srcdoc" && doc.readyState === "complete" && doc.head) onLoad();
     return () => {
       iframe.removeEventListener("load", onLoad);
       observer?.disconnect();
@@ -136,11 +130,11 @@ export default function HtmlViewer({
     const iframe = iframeRef.current;
     const doc = iframe?.contentDocument;
     if (
-      !iframe ||
-      !doc ||
-      loadedKey !== current?.key ||
-      height === 0 ||
-      scrolledKeyRef.current === loadedKey
+      !iframe
+      || !doc
+      || loadedKey !== current?.key
+      || height === 0
+      || scrolledKeyRef.current === loadedKey
     )
       return;
     scrolledKeyRef.current = loadedKey;
@@ -160,12 +154,17 @@ export default function HtmlViewer({
   }, [theme, zoom]);
 
   if (current?.error !== undefined)
+    return <div className="error-text">Error loading card: {current.error}</div>;
+  if (current === null)
     return (
-      <div className="error-text">Error loading card: {current.error}</div>
+      <Skeleton
+        block={160}
+        lines={0}
+      />
     );
-  if (current === null) return <Skeleton block={160} lines={0} />;
   return (
     <iframe
+      key={current.key}
       ref={iframeRef}
       title="Rendered card"
       sandbox="allow-same-origin"

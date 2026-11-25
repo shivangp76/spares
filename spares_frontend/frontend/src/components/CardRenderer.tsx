@@ -1,19 +1,20 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { marked } from "marked";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+
 import { fetchFile, getNote } from "../api/client";
 import { useAuthedFileUrl } from "../hooks/useAuthedFileUrl";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { usePendingRender } from "../local/copy";
 import { usePandocHtml } from "../local/pandoc";
 import { deviceMediaFile } from "../local/transport";
+import { markdownCardHtml } from "../markdownCard";
+import { useCardZoom, usePagesPerRow } from "../preferences";
 import type { NoteResponse } from "../types/spares";
 import { errorMessage, imageMimeType } from "../utils";
-import { markdownCardHtml } from "../markdownCard";
 import HtmlViewer from "./HtmlViewer";
 import PdfViewer from "./PdfViewer";
-import TypstViewer from "./TypstViewer";
-import { useMediaQuery } from "../hooks/useMediaQuery";
-import { useCardZoom, usePagesPerRow } from "../preferences";
 import Skeleton from "./Skeleton";
+import TypstViewer from "./TypstViewer";
 
 interface Props {
   path: string;
@@ -21,6 +22,8 @@ interface Props {
   source?: string;
   /** HTML for web clients, shown instead of the rendered file at `path`. */
   webPath?: string;
+  /** The contents of webPath, when supplied with the review card. */
+  frontHtml?: string;
   /** The card's Markdown source, on a device, shown while the server hasn't rendered its note's latest change. */
   deviceSource?: string;
   /** The card's note, for telling whether the server has rendered its latest change (see `PendingRender`). */
@@ -43,6 +46,7 @@ export default function CardRenderer({
   path,
   source,
   webPath,
+  frontHtml,
   deviceSource,
   noteId,
   onOpenNote,
@@ -75,6 +79,7 @@ export default function CardRenderer({
     webPath !== undefined ? (
       <HtmlViewer
         path={webPath}
+        html={frontHtml}
         version={version}
         onOpenNote={onOpenNote}
         onReady={onReady}
@@ -83,7 +88,11 @@ export default function CardRenderer({
         zoom={zoom}
       />
     ) : (
-      <RenderedFile path={path} version={version} onReady={onReady} />
+      <RenderedFile
+        path={path}
+        version={version}
+        onReady={onReady}
+      />
     );
   if (!pending || noteId === undefined) return rendered;
   if (deviceSource !== undefined)
@@ -98,27 +107,37 @@ export default function CardRenderer({
       />
     );
   return (
-    <PendingRender noteId={noteId} path={webPath ?? path} onReady={onReady}>
+    <PendingRender
+      noteId={noteId}
+      path={webPath ?? path}
+      onReady={onReady}
+    >
       {rendered}
     </PendingRender>
   );
 }
 
-function RenderedFile({
-  path,
-  version,
-  onReady,
-}: Pick<Props, "path" | "version" | "onReady">) {
+function RenderedFile({ path, version, onReady }: Pick<Props, "path" | "version" | "onReady">) {
   const { url, error } = useAuthedFileUrl(path, version);
 
   useEffect(() => {
     if (error !== null) onReady?.();
   }, [error, onReady]);
 
-  if (error)
-    return <div className="error-text">Error loading card: {error}</div>;
-  if (url === null) return <Skeleton block={160} lines={0} />;
-  return <PdfViewer url={url} onReady={onReady} />;
+  if (error) return <div className="error-text">Error loading card: {error}</div>;
+  if (url === null)
+    return (
+      <Skeleton
+        block={160}
+        lines={0}
+      />
+    );
+  return (
+    <PdfViewer
+      url={url}
+      onReady={onReady}
+    />
+  );
 }
 
 const badge: React.CSSProperties = {
@@ -154,11 +173,14 @@ function DeviceSource({
   return (
     <>
       <p style={badge}>
-        Changed on this device: shown from its text until the server renders it,
-        after the next sync.
+        Changed on this device: shown from its text until the server renders it, after the next
+        sync.
       </p>
       {html === null ? (
-        <Skeleton block={160} lines={0} />
+        <Skeleton
+          block={160}
+          lines={0}
+        />
       ) : (
         <HtmlViewer
           path=""
@@ -197,14 +219,10 @@ function useDeviceImages(html: string | null): string | null {
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, [html]);
-  return withImages !== null && withImages.html === html
-    ? withImages.shown
-    : null;
+  return withImages !== null && withImages.html === html ? withImages.shown : null;
 }
 
-type Shown = { path: string } & (
-  { rendered: true } | { note: NoteResponse } | { error: string }
-);
+type Shown = { path: string } & ({ rendered: true } | { note: NoteResponse } | { error: string });
 
 /**
  * A card of a note changed on this device, which the server renders after the next sync, unless
@@ -244,10 +262,6 @@ function PendingRender({
   }, [noteId, path]);
 
   const current = shown?.path === path ? shown : null;
-  const showsText = current !== null && !("rendered" in current);
-  useEffect(() => {
-    if (showsText) onReady?.();
-  }, [showsText, onReady]);
   const markdown =
     current && "note" in current && current.note.parser_name === "markdown"
       ? current.note.data
@@ -257,35 +271,45 @@ function PendingRender({
     [markdown],
   );
   const html = useDeviceImages(parsed) ?? parsed;
+  const showsFallback = current !== null && !("rendered" in current) && html === null;
+  useEffect(() => {
+    if (showsFallback) onReady?.();
+  }, [showsFallback, onReady]);
 
-  if (current === null) return <Skeleton block={160} lines={0} />;
+  if (current === null)
+    return (
+      <Skeleton
+        block={160}
+        lines={0}
+      />
+    );
   if ("rendered" in current) {
     return (
       <>
         <p style={badge}>
-          Changed on this device: shown as last rendered. The server renders it
-          again after the next sync.
+          Changed on this device: shown as last rendered. The server renders it again after the next
+          sync.
         </p>
         {children}
       </>
     );
   }
   if ("error" in current)
-    return (
-      <div className="error-text">Error loading card: {current.error}</div>
-    );
+    return <div className="error-text">Error loading card: {current.error}</div>;
   return (
     <>
       <p style={badge}>
-        Not rendered yet: the server renders it after the next sync. Until then,
-        this is the note&apos;s text.
+        Not rendered yet: the server renders it after the next sync. Until then, this is the
+        note&apos;s text.
       </p>
       {html !== null ? (
-        <HtmlViewer path={path} html={html} />
+        <HtmlViewer
+          path={path}
+          html={html}
+          onReady={onReady}
+        />
       ) : (
-        <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>
-          {current.note.data}
-        </pre>
+        <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{current.note.data}</pre>
       )}
     </>
   );
@@ -298,9 +322,7 @@ function PendingRender({
  */
 async function showDeviceImages(html: string, urls: string[]): Promise<string> {
   const doc = new DOMParser().parseFromString(html, "text/html");
-  const images = [...doc.images].filter((image) =>
-    image.getAttribute("src")?.startsWith("/"),
-  );
+  const images = [...doc.images].filter((image) => image.getAttribute("src")?.startsWith("/"));
   if (images.length === 0) return html;
   // pandoc's, with its styles in the head
   const whole = /^\s*<!DOCTYPE/i.test(html);
@@ -308,17 +330,12 @@ async function showDeviceImages(html: string, urls: string[]): Promise<string> {
     images.map(async (image) => {
       const path = decodeURI(image.getAttribute("src")!);
       const type = imageMimeType(path);
-      const data =
-        type === null ? null : await deviceMediaFile(path).catch(() => null);
+      const data = type === null ? null : await deviceMediaFile(path).catch(() => null);
       if (!data) return;
-      const url = URL.createObjectURL(
-        new Blob([data as BlobPart], { type: type! }),
-      );
+      const url = URL.createObjectURL(new Blob([data as BlobPart], { type: type! }));
       urls.push(url);
       image.src = url;
     }),
   );
-  return whole
-    ? `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`
-    : doc.body.innerHTML;
+  return whole ? `<!DOCTYPE html>\n${doc.documentElement.outerHTML}` : doc.body.innerHTML;
 }
