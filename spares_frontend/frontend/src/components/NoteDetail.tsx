@@ -13,6 +13,7 @@ import {
 import { askConfirm } from "../ask";
 import { EDITOR_TIPS, useEditorSetup } from "../hooks/useEditorSetup";
 import { submitKeymap, useSubmitKeys } from "../hooks/useSubmitKeys";
+import { showNoteDiagnostic, noteDiagnostics } from "../noteDiagnostics";
 import { draftTime, useDraftSaver, useDraftStore } from "../noteDrafts";
 import { useVimKeybindings } from "../preferences";
 import { useResolvedTheme } from "../theme";
@@ -119,7 +120,7 @@ export default function NoteDetail({
               },
             }),
           ]
-        : [...editor.dataExtensions, submitKeymap],
+        : [...editor.dataExtensions, noteDiagnostics, submitKeymap],
     [live, editor.dataExtensions],
   );
   const fieldExtensions = useMemo(() => [...editor.extensions, submitKeymap], [editor.extensions]);
@@ -303,6 +304,7 @@ export default function NoteDetail({
       setTimeout(() => setSaveStatus("idle"), 2000);
       return true;
     } catch (e) {
+      showNoteDiagnostic(dataEditorRef.current?.view, dataContent, e);
       setSaveError(errorMessage(e));
       setSaveStatus("error");
       return false;

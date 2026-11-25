@@ -14,6 +14,9 @@ import {
   ApiError,
   cachedReviewHistory,
   cachedTodayStatistics,
+  countNotes,
+  createParser,
+  listParsers,
   createReviewSnapshot,
   describeReverted,
   forgetCard,
@@ -436,7 +439,54 @@ export default function ReviewPage() {
   // the new note left unfinished before. It stays open from card to card.
   const [newNotePanel, setNewNotePanel] = useState<{
     start?: NewNoteStart;
+    firstReview?: boolean;
   } | null>(null);
+  const [emptyCollection, setEmptyCollection] = useState(false);
+  const [openingFirst, setOpeningFirst] = useState(false);
+  const nextDueDate = Object.keys(statistics?.due_count_by_date ?? {}).sort()[0];
+
+  useEffect(() => {
+    let current = true;
+    if (statistics && Object.values(statistics.card_count_by_state).every((count) => count === 0)) {
+      countNotes().then((count) => {
+        if (current) setEmptyCollection(count === 0);
+      }, console.error);
+    }
+    return () => {
+      current = false;
+    };
+  }, [statistics]);
+
+  async function openFirstNote() {
+    setOpeningFirst(true);
+    try {
+      const findMarkdown = async () =>
+        (await listParsers(1, 1000)).find((parser) => parser.name === "markdown");
+      let parser = await findMarkdown();
+      if (!parser) {
+        try {
+          parser = await createParser("markdown");
+        } catch (error) {
+          parser = await findMarkdown();
+          if (!parser) throw error;
+        }
+      }
+      setNewNotePanel({
+        firstReview: true,
+        start: newNoteDraft.load()
+          ? undefined
+          : {
+              parserId: parser.id,
+              data: "The capital of France is {{ Paris }}.",
+            },
+      });
+    } catch (error) {
+      setError(errorMessage(error));
+      setPhase("error");
+    } finally {
+      setOpeningFirst(false);
+    }
+  }
   const [noteLoading, setNoteLoading] = useState(false);
   const notePanelRef = useRef<HTMLDivElement>(null);
   const newNotePane = useRef<NotePaneHandle>(null);
@@ -1823,11 +1873,17 @@ export default function ReviewPage() {
       <Suspense fallback={<div className="hint">Loading the editor…</div>}>
         <NewNoteForm
           ref={newNotePane}
+          createLabel={newNotePanel.firstReview ? "Create and review" : undefined}
           start={newNotePanel.start}
           onCreated={(note, more) => {
             setStatus(
               `Note ${formatNoteId(note.id)} created.${more ? " Writing another like it." : ""}`,
             );
+            if (newNotePanel.firstReview) {
+              setEmptyCollection(false);
+              void refreshStatistics();
+              if (!more) void startReview("query", `id=${formatNoteId(note.id)}`);
+            }
             if (!more) setNewNotePanel(null);
           }}
           onCancel={() => setNewNotePanel(null)}
@@ -1964,7 +2020,21 @@ export default function ReviewPage() {
                   </div>
                 ))}
             {statistics && Object.values(statistics.due_count_by_state).every((c) => c === 0) && (
-              <p style={{ color: "var(--text-secondary)", margin: 0 }}>Nothing due to review.</p>
+              <p style={{ color: "var(--text-secondary)", margin: 0 }}>
+                {emptyCollection
+                && Object.values(statistics.card_count_by_state).every((count) => count === 0) ? (
+                  <button
+                    disabled={openingFirst || !!newNotePanel}
+                    onClick={openFirstNote}
+                  >
+                    Create your first note
+                  </button>
+                ) : nextDueDate ? (
+                  `Next cards due on ${nextDueDate}.`
+                ) : (
+                  "Nothing due to review."
+                )}
+              </p>
             )}
           </div>
           <div style={{ display: "flex", gap: 16, marginBottom: 8, fontSize: 14 }}>
@@ -2180,6 +2250,7 @@ export default function ReviewPage() {
           }}
         >
           <p>Nothing left to review.</p>
+          {!activeFilter && nextDueDate && <p>Next cards due on {nextDueDate}.</p>}
           {status && <p style={{ fontSize: 13 }}>{status}</p>}
           {summary && <div style={{ marginTop: 24 }}>{summary}</div>}
           <p

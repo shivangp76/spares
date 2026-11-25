@@ -6,6 +6,7 @@ import { askConfirm, showNotice } from "../ask";
 import { EDITOR_TIPS, useEditorSetup } from "../hooks/useEditorSetup";
 import { useParserSyntax } from "../hooks/useParserSyntax";
 import { submitKeymap, useSubmitKeys } from "../hooks/useSubmitKeys";
+import { showNoteDiagnostic, noteDiagnostics } from "../noteDiagnostics";
 import { draftTime, useDraftSaver, useDraftStore } from "../noteDrafts";
 import { useVimKeybindings } from "../preferences";
 import { useResolvedTheme } from "../theme";
@@ -45,6 +46,7 @@ function lines(value: string): string[] {
 
 /** What a new note starts with, as "New note like this" gives it from another note. */
 export interface NewNoteStart {
+  data?: string;
   parserId?: number;
   /** The parser by name, where its id isn't known, as on the Review page. */
   parserName?: string;
@@ -59,12 +61,14 @@ export interface NewNoteStart {
  */
 export default function NewNoteForm({
   onCreated,
+  createLabel = "Create",
   onCancel,
   start,
   ref,
 }: {
   /** `more` when Create and New was used, which keeps the form open for another note. */
   onCreated: (note: NoteResponse, more: boolean) => void;
+  createLabel?: string;
   onCancel: () => void;
   start?: NewNoteStart;
   ref?: React.Ref<NotePaneHandle>;
@@ -90,7 +94,7 @@ export default function NewNoteForm({
   const [parserId, setParserId] = useState<number | null>(null);
   const editor = useEditorSetup(parsers?.find((p) => p.id === parserId)?.name, parserId);
   const vimEnabled = useVimKeybindings();
-  const [data, setData] = useState(initial.draft?.value.data ?? "");
+  const [data, setData] = useState(initial.draft?.value.data ?? start?.data ?? "");
   const dataEditorRef = useRef<ReactCodeMirrorRef>(null);
   const [tags, setTags] = useState(initial.draft?.value.tags ?? initial.tags);
   const [keywords, setKeywords] = useState(initial.draft?.value.keywords ?? initial.keywords);
@@ -153,7 +157,7 @@ export default function NewNoteForm({
   }
 
   const dataExtensions = useMemo(
-    () => [...editor.dataExtensions, submitKeymap],
+    () => [...editor.dataExtensions, noteDiagnostics, submitKeymap],
     [editor.dataExtensions],
   );
   const fieldExtensions = useMemo(() => [...editor.extensions, submitKeymap], [editor.extensions]);
@@ -224,6 +228,7 @@ export default function NewNoteForm({
       }
       onCreated(note, more);
     } catch (e) {
+      showNoteDiagnostic(dataEditorRef.current?.view, data, e);
       setError(errorMessage(e));
     } finally {
       setSaving(false);
@@ -402,7 +407,7 @@ export default function NewNoteForm({
           style={{ padding: "5px 14px", fontSize: 13 }}
           title="Ctrl+Enter (Cmd+Enter on a Mac)"
         >
-          {saving ? "Creating…" : "Create"}
+          {saving ? "Creating…" : createLabel}
         </button>
         <button
           onClick={() => create(true)}
