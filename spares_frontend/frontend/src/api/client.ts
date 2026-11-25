@@ -65,7 +65,7 @@ import type {
   UpdateCardsResponse,
   UpdateTagRequest,
 } from "../types/spares";
-import { reportServerReachable } from "./reachability";
+import { isGatewayError, reportServerReachable } from "./reachability";
 
 /**
  * The host the web app talks to: the one that serves it. The host only takes requests from its
@@ -238,10 +238,16 @@ function authHeaders(body?: RequestInit["body"]): HeadersInit {
   };
 }
 
-/** The server could not be reached, e.g. because the device is offline. */
+/**
+ * The server could not be reached, e.g. because the device is offline or the server isn't running.
+ * The message is shown as it is, so it says so plainly rather than giving a status code.
+ */
 export class NetworkError extends Error {
-  constructor(label: string, message = "failed: the server could not be reached") {
-    super(`${label} ${message}`);
+  constructor(
+    label: string,
+    message = `Offline: can't reach the server (${label.toLowerCase()} failed).`,
+  ) {
+    super(message);
     this.name = "NetworkError";
   }
 }
@@ -258,6 +264,10 @@ async function send(label: string, url: string, init: RequestInit = {}): Promise
   } catch (e) {
     // An abort is the caller's, not the network's
     if (e instanceof DOMException && e.name === "AbortError") throw e;
+    reportServerReachable(false);
+    throw new NetworkError(label);
+  }
+  if (isGatewayError(res)) {
     reportServerReachable(false);
     throw new NetworkError(label);
   }
@@ -380,7 +390,10 @@ async function apiSend(label: string, path: string, init: RequestInit = {}): Pro
         res = await send(label, `${serverUrl}${path}`, request);
       } catch (e) {
         if (isNetworkError(e))
-          throw new NetworkError(label, "needs the server, which could not be reached");
+          throw new NetworkError(
+            label,
+            `Offline: ${label.toLowerCase()} needs the server, which can't be reached.`,
+          );
         throw e;
       }
     }
