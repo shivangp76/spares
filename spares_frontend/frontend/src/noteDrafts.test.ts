@@ -21,6 +21,7 @@ test("switching collections isolates and restores drafts and defaults", () => {
     alice.editDraft(1).save({ ...fields, base: "today" });
     alice.newNoteDefaults.save({ parserId: 1, tags: "private" });
     expect(bob.newNoteDraft.load()).toBeNull();
+    expect(draftStore("alice-id", "different-collection").editDraft(1).load()).toBeNull();
     expect(bob.editDraft(1).load()).toBeNull();
     expect(bob.newNoteDefaults.load()).toBeNull();
     bob.editDraft(1).save({ ...fields, data: "Bob's text", base: "today" });
