@@ -43,6 +43,7 @@ use crate::api::preset::cap_counts;
 use crate::api::preset::cards_with_preset;
 use crate::api::preset::limited_preset_sql;
 use crate::api::preset::preset_index;
+use crate::api::preset::resolve_preset_queries;
 use crate::api::queue::QueueCaps;
 use crate::api::queue::linked_notes_clause;
 use crate::api::queue::queue_order_by;
@@ -428,6 +429,7 @@ pub(crate) async fn daily_limits_left_with(
     config: &SparesExternalConfig,
     requested_date: DateTime<Utc>,
 ) -> Result<DailyLimitsLeft, Error> {
+    resolve_preset_queries(db, config).await?;
     let (lower_limit, upper_limit) = get_start_end_local_date(&requested_date, config.zone());
     // The preset is only needed for the presets' own limits
     let preset = limited_preset_sql(&config.queue);
@@ -793,6 +795,7 @@ pub(crate) async fn build_review_filter_query(
     requested_date: DateTime<Utc>,
     learn_ahead: bool,
 ) -> Result<Option<ReviewFilterQuery>, Error> {
+    resolve_preset_queries(db, config).await?;
     let (_, card_due_limit) = get_start_end_local_date(&requested_date, config.zone());
     let limits_left = daily_limits_left_with(db, config, requested_date).await?;
     let cards = cards_with_preset(&config.queue.presets);
