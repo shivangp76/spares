@@ -32,6 +32,7 @@ use crate::handlers::card::list_cards_handler;
 use crate::handlers::card::schedule_break_handler;
 use crate::handlers::card::unbury_cards_handler;
 use crate::handlers::card::update_cards_handler;
+use crate::handlers::goal::get_goal_status_handler;
 use crate::handlers::health_check_handler;
 use crate::handlers::image::IMAGE_BODY_LIMIT;
 #[cfg(not(target_family = "wasm"))]
@@ -412,6 +413,7 @@ fn review_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             post(get_statistics_graphs_handler),
         )
         .route("/api/statistics/steps", post(get_steps_stats_handler))
+        .route("/api/goals/status", get(get_goal_status_handler))
         .route("/api/review/config", get(get_review_config_handler))
         .route(
             "/api/review/unmasked-image-occlusion",
