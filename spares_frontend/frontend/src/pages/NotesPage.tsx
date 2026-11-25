@@ -44,7 +44,7 @@ import { useSavedSearches } from "../hooks/useSavedSearches";
 import { useTableSort } from "../hooks/useTableSort";
 import { useTableWidths } from "../hooks/useTableWidths";
 import { loginPath } from "../login";
-import { newNoteDraft } from "../noteDrafts";
+import { useDraftStore } from "../noteDrafts";
 import { askNotesBefore } from "../notesBefore";
 import {
   setNoteColumns,
@@ -225,6 +225,7 @@ function noteColumns(
 }
 
 export default function NotesPage() {
+  const { newNoteDraft } = useDraftStore();
   const { credentials } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();

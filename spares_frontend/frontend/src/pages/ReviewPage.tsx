@@ -70,7 +70,7 @@ import { usePendingRender } from "../local/copy";
 import { convertAhead } from "../local/pandoc";
 import { loginPath } from "../login";
 import { prepareNextCard } from "../nextCard";
-import { newNoteDraft } from "../noteDrafts";
+import { useDraftStore } from "../noteDrafts";
 import { askNotesBefore } from "../notesBefore";
 import {
   CARD_ZOOMS,
@@ -377,6 +377,7 @@ const RECENT_FILTER_PREFIX: Record<FilterMode, string> = {
 const sameFilter = (a: RecentFilter, b: RecentFilter) => a.mode === b.mode && a.input === b.input;
 
 export default function ReviewPage() {
+  const { newNoteDraft } = useDraftStore();
   const { credentials } = useAuth();
   const navigate = useNavigate();
   const { stateName } = useCardStates();
