@@ -1,3 +1,4 @@
+import { credentialsKey as STORAGE_KEY, copyAccount, requireCopyAccount } from "../local/copyScope";
 import {
   COPY_FILES_CACHE,
   COPY_RENDER_ASSETS_CACHE,
@@ -65,8 +66,6 @@ import type {
   UpdateTagRequest,
 } from "../types/spares";
 import { reportServerReachable } from "./reachability";
-
-const STORAGE_KEY = "spares_credentials";
 
 /**
  * The host the web app talks to: the one that serves it. The host only takes requests from its
@@ -225,6 +224,7 @@ async function cacheListPage<T>(key: string, fetch: Promise<T[]>): Promise<T[]> 
 
 /** For a `FormData` body, without `Content-Type`, which the browser sets with the multipart boundary. */
 function authHeaders(body?: RequestInit["body"]): HeadersInit {
+  if (copyAccount) requireCopyAccount();
   const { csrfToken } = getCredentials();
   if (body instanceof FormData) return { "X-CSRF-Token": csrfToken };
   if (body instanceof Blob)

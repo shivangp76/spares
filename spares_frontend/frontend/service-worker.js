@@ -30,31 +30,23 @@ const FONTS_CACHE = "spares-typst-fonts";
 const FONTS_URL = "https://cdn.jsdelivr.net/gh/typst/typst-assets@";
 
 const PAGE_URL = new URL("index.html", self.registration.scope).href;
-const precacheUrls = PRECACHE.map(
-  (path) => new URL(path, self.registration.scope).href,
-);
-const keepUrls = KEEP.map(
-  (path) => new URL(path, self.registration.scope).href,
-);
-const editorUrls = EDITOR.map(
-  (path) => new URL(path, self.registration.scope).href,
-);
+const precacheUrls = PRECACHE.map((path) => new URL(path, self.registration.scope).href);
+const keepUrls = KEEP.map((path) => new URL(path, self.registration.scope).href);
+const editorUrls = EDITOR.map((path) => new URL(path, self.registration.scope).href);
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const page = await caches.open(PAGE_CACHE);
       await page.add(new Request(PAGE_URL, { cache: "reload" }));
-      const localCopy = await caches.has(LOCAL_COPY_MARKER);
+      const localCopy = (await caches.keys()).some(
+        (name) => name === LOCAL_COPY_MARKER || name.startsWith(LOCAL_COPY_MARKER + ":"),
+      );
       if (localCopy) await cacheEditor(page);
       const assets = await caches.open(ASSETS_CACHE);
-      const cached = new Set(
-        (await assets.keys()).map((request) => request.url),
-      );
+      const cached = new Set((await assets.keys()).map((request) => request.url));
       const urls = localCopy ? [...precacheUrls, ...keepUrls] : precacheUrls;
-      await assets.addAll(
-        urls.filter((url) => url !== PAGE_URL && !cached.has(url)),
-      );
+      await assets.addAll(urls.filter((url) => url !== PAGE_URL && !cached.has(url)));
     })(),
   );
 });
@@ -65,8 +57,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       for (const name of await caches.keys()) {
-        if (name.startsWith("spares-page-") && name !== PAGE_CACHE)
-          await caches.delete(name);
+        if (name.startsWith("spares-page-") && name !== PAGE_CACHE) await caches.delete(name);
       }
       const assets = await caches.open(ASSETS_CACHE);
       const current = new Set([...precacheUrls, ...keepUrls]);
@@ -87,9 +78,7 @@ self.addEventListener("message", (event) => {
     event.waitUntil(
       (async () => {
         const assets = await caches.open(ASSETS_CACHE);
-        const cached = new Set(
-          (await assets.keys()).map((request) => request.url),
-        );
+        const cached = new Set((await assets.keys()).map((request) => request.url));
         await assets.addAll(keepUrls.filter((url) => !cached.has(url)));
         await cacheEditor(await caches.open(PAGE_CACHE));
       })(),
@@ -114,9 +103,9 @@ self.addEventListener("fetch", (event) => {
   // The server's data, which the app caches itself, and pandoc.wasm, which a device that keeps a
   // copy keeps itself (see src/local/pandoc.ts)
   if (
-    url.pathname.startsWith("/api/") ||
-    url.pathname.startsWith("/files/") ||
-    url.pathname.startsWith("/pandoc/")
+    url.pathname.startsWith("/api/")
+    || url.pathname.startsWith("/files/")
+    || url.pathname.startsWith("/pandoc/")
   )
     return;
 
@@ -167,8 +156,7 @@ async function cacheFirst(cacheName, request) {
   const cache = await caches.open(cacheName);
   // Or this build's page cache, which has the editor's files on a device that keeps a copy
   const cached =
-    (await cache.match(request)) ??
-    (await caches.match(request, { cacheName: PAGE_CACHE }));
+    (await cache.match(request)) ?? (await caches.match(request, { cacheName: PAGE_CACHE }));
   if (cached) return cached;
   const response = await fetch(request);
   if (response.ok) await cache.put(request, response.clone());

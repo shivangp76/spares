@@ -8,9 +8,11 @@ import {
   describeDownload,
   disableLocalCopy,
   enableLocalCopy,
+  recoverLegacyCopy,
   useLocalStatus,
   type SetupStep,
 } from "../local/copy";
+import { copyAccount, legacyCopy } from "../local/copyScope";
 import { canKeepCopy, getLocalCopy } from "../local/transport";
 import { errorMessage } from "../utils";
 
@@ -413,7 +415,20 @@ export default function LocalCopySettings() {
   return (
     <fieldset className="settings-section">
       <legend className="section-label">This Device</legend>
-      {body}
+      {!copy && legacyCopy() && !legacyCopy()?.collectionId && (
+        <p>
+          An older offline collection is stored on this browser. Sign in to its original account and
+          verify it online to recover its unsynced changes.{" "}
+          <button onClick={() => recoverLegacyCopy().catch((e) => setError(errorMessage(e)))}>
+            Recover older copy
+          </button>
+        </p>
+      )}
+      {copyAccount ? (
+        body
+      ) : (
+        <p>Log out and sign in again to identify the account for offline storage.</p>
+      )}
       <DeviceList
         active={local.active}
         own={local.active ? local.replica : null}
