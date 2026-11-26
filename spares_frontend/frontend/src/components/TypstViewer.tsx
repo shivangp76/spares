@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+
 import { audioLinkPath } from "../audio";
-import type { PagesPerRow } from "../preferences";
 import { scrollClozesIntoView } from "../clozeScroll";
+import type { PagesPerRow } from "../preferences";
 import { setTypstThemePreference, useTypstTheme } from "../theme";
 import { splitPages } from "../typst/pages";
 import { widthInputs } from "../typst/width";
@@ -25,9 +26,9 @@ interface Props {
 
 const XLINK = "http://www.w3.org/1999/xlink";
 // The template draws the card's ID (`cloze_tag_str` in spares_core) as invisible text at its first
-// answer cloze, for PDF viewers to search for. The SVG keeps it as text in its selection layer.
-// It is `card-<order>`, or `card-<note id>-<order>` in sources from before.
-const CARD_ID = /^card-([a-z]+-)?\d+$/;
+// answer cloze, for PDF viewers to search for. The SVG keeps it as text in its selection layer:
+// `card-<order>`.
+const CARD_ID = /^card-\d+$/;
 
 type State =
   | { source: string; width: number; svg: string; error?: undefined }
@@ -82,10 +83,7 @@ export default function TypstViewer({
   const [ref, viewerWidth] = useViewerWidth();
   const [result, setResult] = useState<State | null>(null);
   const resultPages = useMemo(
-    () =>
-      result?.svg === undefined || pagesPerRow === "1"
-        ? null
-        : splitPages(result.svg),
+    () => (result?.svg === undefined || pagesPerRow === "1" ? null : splitPages(result.svg)),
     [result, pagesPerRow],
   );
   // Pages are shown side by side once the source is known to have several, after which each is
@@ -106,8 +104,7 @@ export default function TypstViewer({
       ? null
       : stepWidth((viewerWidth - PAGE_GAP * (columns - 1)) / columns / zoom);
   // The width a source of one page is compiled for, which the next cards are likely compiled for
-  const singlePageWidth =
-    viewerWidth === null ? null : stepWidth(viewerWidth / zoom);
+  const singlePageWidth = viewerWidth === null ? null : stepWidth(viewerWidth / zoom);
   // Expanding compiles the source without the width input, so the template lays it out at its
   // default size, e.g. for long equations clipped at the screen's width. Tied to a source so the
   // next card starts fitted.
@@ -169,11 +166,7 @@ export default function TypstViewer({
 
   // Also on each recompile, e.g. for a new width or on expanding, since the cloze may have moved
   const shownSvg =
-    expanded && naturalSource === source
-      ? natural?.svg
-      : done
-        ? result.svg
-        : undefined;
+    expanded && naturalSource === source ? natural?.svg : done ? result.svg : undefined;
   useEffect(() => {
     if (!scrollToCloze || shownSvg === undefined || !ref.current) return;
     const id = [...ref.current.querySelectorAll(".tsel")].find((el) =>
@@ -186,9 +179,7 @@ export default function TypstViewer({
 
   const errorView = (error: string) => (
     <div>
-      <p style={{ color: "var(--danger)", fontSize: 13 }}>
-        Typst compilation failed
-      </p>
+      <p style={{ color: "var(--danger)", fontSize: 13 }}>Typst compilation failed</p>
       <pre style={{ fontSize: 12, whiteSpace: "pre-wrap" }}>{error}</pre>
     </div>
   );
@@ -253,19 +244,19 @@ export default function TypstViewer({
   }
 
   return (
-    <div ref={ref} style={{ position: "relative" }} onClick={onClick}>
+    <div
+      ref={ref}
+      style={{ position: "relative" }}
+      onClick={onClick}
+    >
       {content}
       {canExpand && (
         <div className="typst-tools">
           <button
             className="touch-target-small"
-            onClick={() =>
-              setTypstThemePreference(theme === "dark" ? "light" : "dark")
-            }
+            onClick={() => setTypstThemePreference(theme === "dark" ? "light" : "dark")}
             title={
-              theme === "dark"
-                ? "Show Typst pages in light mode"
-                : "Show Typst pages in dark mode"
+              theme === "dark" ? "Show Typst pages in light mode" : "Show Typst pages in dark mode"
             }
           >
             {theme === "dark" ? "Light" : "Dark"}
@@ -275,11 +266,7 @@ export default function TypstViewer({
             onClick={() => setExpandedSource(expanded ? null : source)}
             title={expanded ? "Fit to screen" : "Show at original size"}
           >
-            {!expanded
-              ? "Expand"
-              : naturalSource === source
-                ? "Fit"
-                : "Expanding…"}
+            {!expanded ? "Expand" : naturalSource === source ? "Fit" : "Expanding…"}
           </button>
         </div>
       )}

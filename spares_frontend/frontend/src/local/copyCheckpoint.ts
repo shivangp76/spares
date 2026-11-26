@@ -58,7 +58,7 @@ async function readSnapshot(db: IDBDatabase) {
   const tx = db.transaction([storeName, "revision"]);
   const revision: string | undefined = await requestResult(tx.objectStore("revision").get(0));
   if (cached && cached.revision === revision) return cached;
-  const [base, rows]: [string | undefined, (Entry | string)[]] = await Promise.all([
+  const [base, rows]: [string | undefined, string[]] = await Promise.all([
     requestResult(tx.objectStore("revision").get(1)),
     requestResult(tx.objectStore(storeName).getAll()),
   ]);
@@ -69,13 +69,10 @@ async function readSnapshot(db: IDBDatabase) {
     assets: Object.assign(Object.create(null), saved?.assets),
   };
   let deltaBytes = 0;
-  // Individual entries from older checkpoints precede the ordered batches.
-  for (const row of rows) if (typeof row !== "string") applyEntry(snapshot, "", row);
-  for (const row of rows)
-    if (typeof row === "string") {
-      deltaBytes += row.length;
-      for (const [key, entry] of JSON.parse(row) as Change[]) applyEntry(snapshot, key, entry);
-    }
+  for (const row of rows) {
+    deltaBytes += row.length;
+    for (const [key, entry] of JSON.parse(row) as Change[]) applyEntry(snapshot, key, entry);
+  }
   return { revision, snapshot, baseBytes: base?.length ?? 0, deltaBytes };
 }
 
