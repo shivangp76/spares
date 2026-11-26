@@ -11,6 +11,7 @@ mod render;
 mod search;
 pub mod share_bundle;
 pub mod shared_media;
+pub mod stale_files;
 pub(crate) mod update;
 pub use basic::*;
 pub use create::*;
