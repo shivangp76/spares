@@ -160,7 +160,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
     headers: {
       Authorization: `Bearer ${KEY}`,
       "Content-Type": "application/json",
-      "X-Spares-Sync-Protocol": "2",
+      "X-Spares-Sync-Protocol": "3",
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
