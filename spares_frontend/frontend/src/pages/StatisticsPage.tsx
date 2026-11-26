@@ -32,7 +32,7 @@ import RecentSearches from "../components/RecentSearches";
 import ReviewHeatmap from "../components/ReviewHeatmap";
 import SearchInput from "../components/SearchInput";
 import { useDataVersion } from "../dataVersion";
-import { reviewQueryPath } from "../goals";
+import { formatMinutes, reviewQueryPath } from "../goals";
 import { useAuth } from "../hooks/useAuth";
 import { useCardStates } from "../hooks/useCardStates";
 import { useRecentSearches } from "../hooks/useRecentSearches";
@@ -541,6 +541,19 @@ function GoalTable({ goal }: { goal: GoalStatus }) {
         {formatDay(goal.learned_by)} ({goal.days_to_learned_by} days)
         {goal.retention !== null && ` · recall target ${Math.round(goal.retention * 100)}%`}
       </p>
+      {whole && (
+        <p
+          style={{ ...note, marginTop: 0 }}
+          title="The next week's new cards, with their learning steps, and the cards due, at the pace of reviews so far. The new cards' later reviews come on top."
+        >
+          {goal.minutes_per_day === null
+            ? "Time a day at these limits unknown"
+            : `~${formatMinutes(goal.minutes_per_day)}/day at these limits`}
+          {" · "}
+          {formatMinutes((whole.weeks[whole.weeks.length - 1]?.minutes ?? 0) / 7)}
+          /day the last 7 days
+        </p>
+      )}
       {whole && (next || passed.length > 0) && (
         <p style={{ ...note, marginTop: 0 }}>
           {passed.map((milestone) => (
@@ -708,6 +721,26 @@ function GoalTable({ goal }: { goal: GoalStatus }) {
               values: whole.weeks.map((week) => week.learned),
               merge: "last",
             }}
+          />
+        </div>
+      )}
+      {whole && whole.weeks.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <p style={{ ...note, margin: "0 0 4px" }}>Minutes spent on its cards by week</p>
+          <BarChart
+            title={`${goal.name}: minutes by week`}
+            labels={labels}
+            series={[
+              {
+                key: "minutes",
+                label: "Minutes",
+                color: "var(--chart-bar)",
+                values: whole.weeks.map((week) => Math.round(week.minutes)),
+              },
+            ]}
+            labelHeading="Week of"
+            mergeToFit={false}
+            height={80}
           />
         </div>
       )}
