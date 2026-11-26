@@ -6,7 +6,7 @@ import { onServerBack } from "./api/reachability";
 import App from "./App.tsx";
 import { dataChanged } from "./dataVersion";
 import { startLocalCopy } from "./local/copy";
-import { credentialsKey, legacyCopyKey } from "./local/copyScope";
+import { credentialsKey } from "./local/copyScope";
 import { usesLocalCopy } from "./local/transport";
 import { startVersionChecks } from "./version";
 
@@ -30,13 +30,6 @@ onServerBack(() => {
 // changes sessions, before the old account can submit work into the new collection.
 window.addEventListener("storage", (event) => {
   if (event.key === credentialsKey || event.key === null) window.location.reload();
-  if (
-    event.key === legacyCopyKey
-    && event.oldValue
-    && event.newValue
-    && JSON.parse(event.oldValue).collectionId !== JSON.parse(event.newValue).collectionId
-  )
-    window.location.reload();
 });
 
 // A frozen page may miss a storage event while another tab changes the login.

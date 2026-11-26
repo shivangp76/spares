@@ -31,7 +31,8 @@ export interface CollectionProgress {
   total: number | null;
 }
 
-export type WorkerMessage = WorkerResponse | { progress: CollectionProgress | null };
+export type WorkerMessage =
+  WorkerResponse | { progress: CollectionProgress | null };
 
 /** How often a full download's progress is sent */
 const PROGRESS_MS = 250;
@@ -45,10 +46,10 @@ self.fetch = async (input, init) => {
   const request = input instanceof Request ? input : null;
   const url = new URL(request?.url ?? String(input), self.location.href);
   if (
-    (init?.method ?? request?.method ?? "GET") !== "GET"
-    || !url.pathname.endsWith("/api/sync/full")
-    || !response.ok
-    || !response.body
+    (init?.method ?? request?.method ?? "GET") !== "GET" ||
+    !url.pathname.endsWith("/api/sync/full") ||
+    !response.ok ||
+    !response.body
   ) {
     return response;
   }
@@ -86,7 +87,6 @@ self.fetch = async (input, init) => {
 
 const calls = {
   open: spares.open,
-  legacy_matches: spares.legacy_matches,
   status: spares.status,
   handle: spares.handle,
   enroll: spares.enroll,
@@ -102,10 +102,14 @@ const calls = {
 
 const ready = init();
 
-self.onmessage = async ({ data: { id, op, args } }: MessageEvent<WorkerRequest>) => {
+self.onmessage = async ({
+  data: { id, op, args },
+}: MessageEvent<WorkerRequest>) => {
   try {
     await ready;
-    const result = await (calls[op] as (...args: unknown[]) => Promise<unknown>)(...args);
+    const result = await (
+      calls[op] as (...args: unknown[]) => Promise<unknown>
+    )(...args);
     // A response body is handed over rather than copied
     const body = (result as { body?: unknown } | null)?.body;
     self.postMessage({ id, result } satisfies WorkerResponse, {
