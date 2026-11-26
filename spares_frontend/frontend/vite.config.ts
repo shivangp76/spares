@@ -14,22 +14,22 @@ import { basename, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
-import { defineConfig, type Plugin } from "vite";
+
 import react from "@vitejs/plugin-react";
-import { buildId } from "./build-id.ts";
+import { defineConfig, type Plugin } from "vite";
 import wasm from "vite-plugin-wasm";
+
+import { buildId } from "./build-id.ts";
 import { pandocWasm } from "./pandoc-wasm.ts";
 
-const SVGEDIT_EDITOR_DIR = fileURLToPath(
-  new URL("./svgedit/src/editor", import.meta.url),
-);
+const SVGEDIT_EDITOR_DIR = fileURLToPath(new URL("./svgedit/src/editor", import.meta.url));
+// TODO: the svgedit-copy, service-worker and precompress plugins write here even
+// with `--outDir`, so a build into another directory still rewrites `./dist`'s
+// svgedit files, `sw.js` and `.br`/`.gz` files.
 const DIST_DIR = fileURLToPath(new URL("./dist", import.meta.url));
 
 const IMAGE_OCCLUSION_TEMPLATE = fileURLToPath(
-  new URL(
-    "../../spares_core/src/parsers/image_occlusion/template.svg",
-    import.meta.url,
-  ),
+  new URL("../../spares_core/src/parsers/image_occlusion/template.svg", import.meta.url),
 );
 
 const BACKGROUND_PATH = "/__spares/background";
@@ -51,22 +51,19 @@ function imageOcclusionEditorConfig(): Plugin {
     name: "image-occlusion-editor-config",
     configureServer(server) {
       const background = process.env.SPARES_IMAGE_OCCLUSION_BACKGROUND;
-      server.middlewares.use(
-        "/__spares/image-occlusion-editor.json",
-        (_req, res) => {
-          const config = process.env.SPARES_IMAGE_OCCLUSION_EDITOR_CONFIG
-            ? JSON.parse(process.env.SPARES_IMAGE_OCCLUSION_EDITOR_CONFIG)
-            : { template: readFileSync(IMAGE_OCCLUSION_TEMPLATE, "utf8") };
-          if (background)
-            config.background = {
-              url: BACKGROUND_PATH,
-              name: basename(background),
-            };
-          res.setHeader("Content-Type", "application/json");
-          res.setHeader("Cache-Control", "no-store");
-          res.end(JSON.stringify(config));
-        },
-      );
+      server.middlewares.use("/__spares/image-occlusion-editor.json", (_req, res) => {
+        const config = process.env.SPARES_IMAGE_OCCLUSION_EDITOR_CONFIG
+          ? JSON.parse(process.env.SPARES_IMAGE_OCCLUSION_EDITOR_CONFIG)
+          : { template: readFileSync(IMAGE_OCCLUSION_TEMPLATE, "utf8") };
+        if (background)
+          config.background = {
+            url: BACKGROUND_PATH,
+            name: basename(background),
+          };
+        res.setHeader("Content-Type", "application/json");
+        res.setHeader("Cache-Control", "no-store");
+        res.end(JSON.stringify(config));
+      });
       // Only this one file is served, not the directory it is in
       server.middlewares.use(BACKGROUND_PATH, (_req, res) => {
         if (!background) {
@@ -76,8 +73,7 @@ function imageOcclusionEditorConfig(): Plugin {
         }
         res.setHeader(
           "Content-Type",
-          IMAGE_TYPES[extname(background).toLowerCase()] ??
-            "application/octet-stream",
+          IMAGE_TYPES[extname(background).toLowerCase()] ?? "application/octet-stream",
         );
         res.setHeader("Cache-Control", "no-store");
         createReadStream(background)
@@ -99,22 +95,16 @@ function copySvgeditAssets(): Plugin {
     apply: "build",
     closeBundle() {
       for (const dir of ["images", "extensions"]) {
-        cpSync(
-          `${SVGEDIT_EDITOR_DIR}/${dir}`,
-          `${DIST_DIR}/svgedit/src/editor/${dir}`,
-          {
-            recursive: true,
-            filter: (source) => !source.endsWith(".js"),
-          },
-        );
+        cpSync(`${SVGEDIT_EDITOR_DIR}/${dir}`, `${DIST_DIR}/svgedit/src/editor/${dir}`, {
+          recursive: true,
+          filter: (source) => !source.endsWith(".js"),
+        });
       }
     },
   };
 }
 
-const SERVICE_WORKER_TEMPLATE = fileURLToPath(
-  new URL("./service-worker.js", import.meta.url),
-);
+const SERVICE_WORKER_TEMPLATE = fileURLToPath(new URL("./service-worker.js", import.meta.url));
 
 function listFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -143,14 +133,11 @@ function serviceWorker(): Plugin {
           .sort();
         const template = readFileSync(SERVICE_WORKER_TEMPLATE, "utf8");
         const hash = createHash("sha256").update(template);
-        for (const path of files)
-          hash.update(path).update(readFileSync(join(DIST_DIR, path)));
+        for (const path of files) hash.update(path).update(readFileSync(join(DIST_DIR, path)));
         const precache = files.filter(
           (path) => !path.startsWith("svgedit/") && !path.endsWith(".wasm"),
         );
-        const keep = files.filter(
-          (path) => path.startsWith("assets/") && path.endsWith(".wasm"),
-        );
+        const keep = files.filter((path) => path.startsWith("assets/") && path.endsWith(".wasm"));
         const editor = files.filter((path) => path.startsWith("svgedit/"));
         const source = template
           .replace("__BUILD__", JSON.stringify(hash.digest("hex").slice(0, 16)))
@@ -216,9 +203,7 @@ function precompress(): Plugin {
         // Not files that come with their compressed copies, such as pandoc.wasm
         await Promise.all(
           listFiles(DIST_DIR)
-            .filter(
-              (path) => COMPRESSIBLE.test(path) && !existsSync(`${path}.br`),
-            )
+            .filter((path) => COMPRESSIBLE.test(path) && !existsSync(`${path}.br`))
             .map(async (path) => {
               const data = readFileSync(path);
               if (data.length < 1024) return;
@@ -259,9 +244,7 @@ export default defineConfig({
       // The image occlusion editor is its own page, embedded by the app in an iframe
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
-        svgedit: fileURLToPath(
-          new URL("./svgedit/src/editor/index.html", import.meta.url),
-        ),
+        svgedit: fileURLToPath(new URL("./svgedit/src/editor/index.html", import.meta.url)),
       },
     },
   },
@@ -301,8 +284,7 @@ export default defineConfig({
 
         // Regex to match import statements with .html files
         // This handles both single and double quotes
-        const htmlImportRegex =
-          /(import\s+[^'"`]*?from\s+['"`].*?)\.html(['"`])/g;
+        const htmlImportRegex = /(import\s+[^'"`]*?from\s+['"`].*?)\.html(['"`])/g;
 
         // Replace all matches by adding ?raw before the closing quote
         const transformedCode = code.replace(htmlImportRegex, "$1.html?raw$2");
