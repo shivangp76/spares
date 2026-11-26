@@ -67,6 +67,7 @@ import {
   useBuryUntilDate,
 } from "../hooks/useBuryUntilDate";
 import { useCardStates } from "../hooks/useCardStates";
+import { useGoalSearches } from "../hooks/useGoalSearches";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRecentSearches } from "../hooks/useRecentSearches";
 import { useSavedSearches } from "../hooks/useSavedSearches";
@@ -450,6 +451,8 @@ export default function ReviewPage() {
   const [sessionInfo, setSessionInfo] = useState<string | null>(null);
   // The searches saved on the Notes and Cards pages, to review the cards they find in one click
   const savedSearches = useSavedSearches();
+  // The goals of config.toml and their parts, likewise
+  const goals = useGoalSearches();
   const recentFilters = useRecentSearches<RecentFilter>("spares_review_recent_filters", sameFilter);
   const filterInputRef = useRef<HTMLInputElement>(null);
   // Find in queue, for the filter typed. Open when its query is in the URL, e.g. from a bookmark.
@@ -2185,6 +2188,32 @@ export default function ReviewPage() {
               ))}
             </div>
           )}
+          {goals.map((goal) => (
+            <div
+              key={goal.name}
+              className="saved-filters"
+            >
+              <span style={{ color: "var(--text-muted)" }}>Goal:</span>
+              {[[goal.name, goal.query] as const, ...goal.parts].map(([name, query], i) => (
+                <button
+                  key={i}
+                  onClick={() => {
+                    setFilterMode("query");
+                    setFilterInput(query);
+                    startReview("query", query);
+                  }}
+                  style={i === 0 ? { fontWeight: 600 } : undefined}
+                  title={
+                    i === 0
+                      ? `Review the cards of ${goal.name} due today`
+                      : `Review the cards of ${goal.name}'s part ${name} due today`
+                  }
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          ))}
           {filterMode === "query" && (
             <p style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>
               Queries using <code>limit</code> are saved to a filtered tag once per day, so running
