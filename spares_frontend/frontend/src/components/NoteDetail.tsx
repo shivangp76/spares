@@ -34,6 +34,7 @@ import ImageOcclusionEditor from "./ImageOcclusionEditor";
 import InsertAudioButton from "./InsertAudioButton";
 import InsertImageButton from "./InsertImageButton";
 import InsertImageOcclusionButton from "./InsertImageOcclusionButton";
+import LinkRelationMark from "./LinkRelationMark";
 import LocalGraph from "./LocalGraph";
 import NoteSyntaxButton from "./NoteSyntaxHelp";
 import Skeleton from "./Skeleton";
@@ -658,6 +659,7 @@ export default function NoteDetail({
                   className="button-link button-small"
                 >
                   {ln.searched_keyword} ({id === null ? "unmatched" : formatNoteId(id)})
+                  <LinkRelationMark relation={ln.relation} />
                 </button>
               );
             })}

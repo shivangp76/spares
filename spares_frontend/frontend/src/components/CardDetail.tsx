@@ -1,18 +1,9 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
-import {
-  forgetCard,
-  getCard,
-  getNote,
-  getReviewCardById,
-  updateCards,
-} from "../api/client";
-import type {
-  CardResponse,
-  GetReviewCardResponse,
-  NoteResponse,
-} from "../types/spares";
+
+import { forgetCard, getCard, getNote, getReviewCardById, updateCards } from "../api/client";
 import { useCardStates } from "../hooks/useCardStates";
 import { useFieldAbout } from "../hooks/useFieldAbout";
+import type { CardResponse, GetReviewCardResponse, NoteResponse } from "../types/spares";
 import {
   backPath,
   backWebPath,
@@ -24,6 +15,7 @@ import {
 import ActionResult, { type ActionOutcome } from "./ActionResult";
 import CardInfo from "./CardInfo";
 import CardRenderer from "./CardRenderer";
+import LinkRelationMark from "./LinkRelationMark";
 import NoteDetail, { type NotePaneHandle } from "./NoteDetail";
 
 const actionButton: React.CSSProperties = { padding: "6px 10px", fontSize: 13 };
@@ -98,8 +90,7 @@ export default function CardDetail({
         if (!cancelled) setReview({ cardId: card.id, version, result });
       },
       (e: unknown) => {
-        if (!cancelled)
-          setReview({ cardId: card.id, version, error: errorMessage(e) });
+        if (!cancelled) setReview({ cardId: card.id, version, error: errorMessage(e) });
       },
     );
     return () => {
@@ -120,8 +111,7 @@ export default function CardDetail({
   }
 
   // Buried by the user or the scheduler, until tomorrow or later today
-  const buried =
-    card.special_state !== null && card.special_state !== "Suspended";
+  const buried = card.special_state !== null && card.special_state !== "Suspended";
 
   function toggleSuspend() {
     const suspended = card.special_state === "Suspended";
@@ -184,9 +174,7 @@ export default function CardDetail({
   function submitGoTo() {
     const n = Number(goTo);
     if (!Number.isInteger(n) || n < 1 || n > total) {
-      setError(
-        `Invalid item number. Please enter a number between 1 and ${total}.`,
-      );
+      setError(`Invalid item number. Please enter a number between 1 and ${total}.`);
       return;
     }
     setError(null);
@@ -199,9 +187,7 @@ export default function CardDetail({
     toggleSuspend,
     toggleBury,
     toggleNote: () =>
-      panelNote?.id === card.note_id
-        ? notePane.current?.close()
-        : void openNote(card.note_id),
+      panelNote?.id === card.note_id ? notePane.current?.close() : void openNote(card.note_id),
     close: () => (panelNote ? notePane.current?.close() : onClose()),
   }));
 
@@ -307,13 +293,21 @@ export default function CardDetail({
           {card.order}
         </div>
         <div>
-          <div style={metaLabel} className="explained" title={about("c.state")}>
+          <div
+            style={metaLabel}
+            className="explained"
+            title={about("c.state")}
+          >
             State
           </div>
           {stateName(card.state)}
         </div>
         <div>
-          <div style={metaLabel} className="explained" title={about("c.due")}>
+          <div
+            style={metaLabel}
+            className="explained"
+            title={about("c.due")}
+          >
             Due
           </div>
           {new Date(card.due).toLocaleString()}
@@ -357,35 +351,23 @@ export default function CardDetail({
       </div>
 
       {!loaded && (
-        <div
-          style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 12 }}
-        >
-          Loading…
-        </div>
+        <div style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 12 }}>Loading…</div>
       )}
       {loaded && "error" in loaded && (
-        <div style={{ color: "var(--error)", fontSize: 13, marginBottom: 12 }}>
-          {loaded.error}
-        </div>
+        <div style={{ color: "var(--error)", fontSize: 13, marginBottom: 12 }}>{loaded.error}</div>
       )}
       {loaded && "result" in loaded && loaded.result === null && (
-        <div
-          style={{ color: "var(--text-muted)", fontSize: 13, marginBottom: 12 }}
-        >
+        <div style={{ color: "var(--text-muted)", fontSize: 13, marginBottom: 12 }}>
           Card no longer exists.
         </div>
       )}
-      {reviewCard &&
-        (reviewCard.cli ? (
+      {reviewCard
+        && (reviewCard.cli ? (
           <div style={renderBox}>
-            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>
-              {reviewCard.cli.surrounding}
-            </pre>
-            <p
-              style={{ color: "var(--warning)", fontSize: 13, marginBottom: 0 }}
-            >
-              This card is reviewed by running{" "}
-              <code>{reviewCard.cli.exec}</code>, which only the CLI can do.
+            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{reviewCard.cli.surrounding}</pre>
+            <p style={{ color: "var(--warning)", fontSize: 13, marginBottom: 0 }}>
+              This card is reviewed by running <code>{reviewCard.cli.exec}</code>, which only the
+              CLI can do.
             </p>
           </div>
         ) : (
@@ -417,28 +399,31 @@ export default function CardDetail({
           </>
         ))}
 
-      <div
-        style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}
-      >
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
         <button
           onClick={() =>
-            panelNote?.id === card.note_id
-              ? setPanelNote(null)
-              : openNote(card.note_id)
+            panelNote?.id === card.note_id ? setPanelNote(null) : openNote(card.note_id)
           }
           style={actionButton}
         >
           {panelNote?.id === card.note_id ? "Close Note" : "Edit Note"}
         </button>
-        <button onClick={toggleSuspend} style={actionButton}>
-          {card.special_state === "Suspended"
-            ? "Unsuspend Card"
-            : "Suspend Card"}
+        <button
+          onClick={toggleSuspend}
+          style={actionButton}
+        >
+          {card.special_state === "Suspended" ? "Unsuspend Card" : "Suspend Card"}
         </button>
-        <button onClick={toggleBury} style={actionButton}>
+        <button
+          onClick={toggleBury}
+          style={actionButton}
+        >
           {buried ? "Unbury Card" : "Bury Card"}
         </button>
-        <button onClick={forget} style={actionButton}>
+        <button
+          onClick={forget}
+          style={actionButton}
+        >
           Forget Card
         </button>
       </div>
@@ -448,9 +433,7 @@ export default function CardDetail({
           <summary style={{ cursor: "pointer", fontSize: 13 }}>
             Open Linked Notes ({reviewCard.linked_notes.length})
           </summary>
-          <div
-            style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}
-          >
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
             {reviewCard.linked_notes.map((ln) => (
               <button
                 key={`${ln.searched_keyword}-${ln.note_id}`}
@@ -458,6 +441,7 @@ export default function CardDetail({
                 style={actionButton}
               >
                 {ln.searched_keyword} ({formatNoteId(ln.note_id)})
+                <LinkRelationMark relation={ln.relation} />
               </button>
             ))}
           </div>
@@ -473,7 +457,10 @@ export default function CardDetail({
         {/* Only fetched while open */}
         {infoOpen && (
           <div style={{ marginTop: 8 }}>
-            <CardInfo cardId={card.id} version={infoVersion} />
+            <CardInfo
+              cardId={card.id}
+              version={infoVersion}
+            />
           </div>
         )}
       </details>

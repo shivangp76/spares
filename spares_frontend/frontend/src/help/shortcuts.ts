@@ -62,7 +62,7 @@ export const NOTE_EDITOR_SHORTCUTS: Shortcut[] = [
   {
     keys: ["Ctrl+N", "Ctrl+P"],
     description:
-      "Pick a completion, as in Vim: in a Typst note, keywords in #lin[…] and notes after inh: or mv:",
+      "Pick a completion, as in Vim: in a Typst note, keywords in #lin[…], rel: after #lin(, and notes after inh: or mv:",
   },
   { keys: ["Ctrl+Y"], description: "Accept the completion picked" },
   {

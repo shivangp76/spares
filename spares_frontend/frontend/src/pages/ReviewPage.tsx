@@ -45,6 +45,7 @@ import CardInfo from "../components/CardInfo";
 import CardRenderer from "../components/CardRenderer";
 import CodeText from "../components/CodeText";
 import { RedoIcon, UndoIcon } from "../components/Icons";
+import LinkRelationMark from "../components/LinkRelationMark";
 import { NavbarHelp } from "../components/Navbar";
 import type { NewNoteStart } from "../components/NewNoteForm";
 import type { NotePaneHandle } from "../components/NoteDetail";
@@ -3244,6 +3245,7 @@ export default function ReviewPage() {
                       style={toned(TONES.gray)}
                     >
                       {ln.searched_keyword} ({formatNoteId(ln.note_id)})
+                      <LinkRelationMark relation={ln.relation} />
                     </button>
                   ))}
                 </div>
