@@ -383,7 +383,7 @@ async function throwIfNotOk(res: Response, label: string): Promise<void> {
   throw Object.assign(new ApiError(message, span, queryField), diagnostics);
 }
 
-async function apiFetch<T>(label: string, path: string, init: RequestInit = {}): Promise<T> {
+export async function apiFetch<T>(label: string, path: string, init: RequestInit = {}): Promise<T> {
   const res = await apiSend(label, path, init);
   return res.json() as Promise<T>;
 }
