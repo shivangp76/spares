@@ -1,12 +1,14 @@
 import { lazy, Suspense, useRef, useState } from "react";
+
 import { useVimKeybindings } from "../preferences";
-import type { TypedAnswerInfo } from "../types/spares";
 import {
+  answerFor,
   compareTypedAnswer,
   isExact,
   type DiffSegment,
   type SegmentKind,
 } from "../typedAnswer";
+import type { TypedAnswerInfo } from "../types/spares";
 
 const SEGMENT_STYLES: Record<SegmentKind, React.CSSProperties> = {
   good: { color: "var(--tone-green-fg)", background: "var(--tone-green-bg)" },
@@ -66,9 +68,7 @@ export function TypedAnswerInputs({
       onSubmit();
       return;
     }
-    const next = form.current?.querySelector(
-      `[data-blank="${index + 1}"] :is(input, .cm-content)`,
-    );
+    const next = form.current?.querySelector(`[data-blank="${index + 1}"] :is(input, .cm-content)`);
     if (next instanceof HTMLElement) next.focus();
   }
   function setAnswer(index: number, value: string) {
@@ -84,8 +84,7 @@ export function TypedAnswerInputs({
     >
       {info.blanks.map((blank, i) => {
         const label = blankLabel(info, i);
-        const placeholder =
-          blank.hint ?? (label ? undefined : "Type the answer");
+        const placeholder = blank.hint ?? (label ? undefined : "Type the answer");
         const input = (
           <input
             value={answers[i] ?? ""}
@@ -147,7 +146,10 @@ function Segments({ segments }: { segments: DiffSegment[] }) {
   return (
     <>
       {segments.map((s, i) => (
-        <span key={i} style={SEGMENT_STYLES[s.kind]}>
+        <span
+          key={i}
+          style={SEGMENT_STYLES[s.kind]}
+        >
           {s.text}
         </span>
       ))}
@@ -157,17 +159,20 @@ function Segments({ segments }: { segments: DiffSegment[] }) {
 
 /** The answer typed into one blank, compared with its expected answer. */
 function BlankDiff({
-  expected,
+  expected: expectedAnswer,
+  alsoAccepted,
   typed,
   ignoreCase,
   ignoreCombining,
 }: {
   expected: string;
+  alsoAccepted?: string[];
   typed: string;
   ignoreCase: boolean;
   ignoreCombining: boolean;
 }) {
-  if (!typed.trim()) return <div style={answerText}>{expected}</div>;
+  if (!typed.trim()) return <div style={answerText}>{expectedAnswer}</div>;
+  const expected = answerFor(expectedAnswer, alsoAccepted, typed, ignoreCase, ignoreCombining);
   const diff = compareTypedAnswer(expected, typed, ignoreCase, ignoreCombining);
   if (isExact(diff))
     return (
@@ -180,7 +185,10 @@ function BlankDiff({
       <div>
         <Segments segments={diff.typed} />
       </div>
-      <div aria-hidden style={{ color: "var(--text-muted)" }}>
+      <div
+        aria-hidden
+        style={{ color: "var(--text-muted)" }}
+      >
         ↓
       </div>
       <div>
@@ -191,18 +199,10 @@ function BlankDiff({
 }
 
 /** The typed answers on the card back: compared with the expected answers, or shown for the reviewer to compare. */
-export function TypedAnswerResult({
-  info,
-  answers,
-}: {
-  info: TypedAnswerInfo;
-  answers: string[];
-}) {
+export function TypedAnswerResult({ info, answers }: { info: TypedAnswerInfo; answers: string[] }) {
   const [manual, setManual] = useState(info.mode.kind === "manual");
   const { ignore_case: ignoreCase, ignore_combining: ignoreCombining } =
-    info.mode.kind === "diff"
-      ? info.mode
-      : { ignore_case: false, ignore_combining: false };
+    info.mode.kind === "diff" ? info.mode : { ignore_case: false, ignore_combining: false };
   return (
     <div style={box}>
       <div style={{ display: "grid", gap: 10 }}>
@@ -234,6 +234,7 @@ export function TypedAnswerResult({
               ) : (
                 <BlankDiff
                   expected={blank.expected}
+                  alsoAccepted={blank.also_accepted}
                   typed={typed}
                   ignoreCase={ignoreCase}
                   ignoreCombining={ignoreCombining}
