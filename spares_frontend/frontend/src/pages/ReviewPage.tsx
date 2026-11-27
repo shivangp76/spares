@@ -50,6 +50,7 @@ import LinkRelationMark from "../components/LinkRelationMark";
 import { NavbarHelp } from "../components/Navbar";
 import type { NewNoteStart } from "../components/NewNoteForm";
 import type { NotePaneHandle } from "../components/NoteDetail";
+import OptimizeNudge from "../components/OptimizeNudge";
 import PageTitle from "../components/PageTitle";
 import FindInQueue from "../components/QueuePositions";
 import RecentSearches from "../components/RecentSearches";
@@ -2374,6 +2375,8 @@ export default function ReviewPage() {
             />
           )}
           {notePanel}
+          {/* Below the controls, so its arriving late moves none of them */}
+          {!emptyCollection && <OptimizeNudge onChanged={refreshStatistics} />}
           {history && (
             <div style={{ marginTop: 40 }}>
               <ReviewHeatmap
