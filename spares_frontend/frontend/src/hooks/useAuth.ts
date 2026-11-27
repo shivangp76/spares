@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 
 import { getCredentials, logout as endSession } from "../api/client";
+import { appPath } from "../demo";
 import type { Credentials } from "../types/spares";
 
 export function useAuth(): {
@@ -16,7 +17,7 @@ export function useAuth(): {
   }, []);
 
   function logout() {
-    void endSession().then(() => window.location.replace("/login"));
+    void endSession().then(() => window.location.replace(appPath("/login")));
   }
 
   return { credentials, logout };

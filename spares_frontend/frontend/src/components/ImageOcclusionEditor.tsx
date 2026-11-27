@@ -6,6 +6,7 @@ import {
   getImageOcclusionEditorConfig,
 } from "../api/client";
 import { askConfirm } from "../ask";
+import { appPath } from "../demo";
 import type { ImageOcclusionData, ImageOcclusionEditorConfig } from "../types/spares";
 import { errorMessage } from "../utils";
 
@@ -40,7 +41,7 @@ type Props =
       onClose: () => void;
     };
 
-const EDITOR_PATH = "/svgedit/src/editor/index.html";
+const EDITOR_PATH = appPath("/svgedit/src/editor/index.html");
 
 function imageSize(url: string): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {

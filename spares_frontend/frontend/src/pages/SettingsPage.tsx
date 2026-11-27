@@ -6,7 +6,9 @@ import LocalCopySettings from "../components/LocalCopySettings";
 import PageTitle from "../components/PageTitle";
 import SchedulerSettings from "../components/SchedulerSettings";
 import VersionSettings from "../components/VersionSettings";
+import { DEMO } from "../demo";
 import { useAuth } from "../hooks/useAuth";
+import { resetDemo } from "../local/demo";
 import { loginPath } from "../login";
 import {
   CARD_ZOOMS,
@@ -360,11 +362,25 @@ export default function SettingsPage() {
         </label>
       </fieldset>
 
-      <AccountSettings />
+      {DEMO ? (
+        // The demo has no account, host or copy to set up: only its collection here
+        <fieldset className="settings-section">
+          <legend>Demo</legend>
+          <p className="field-hint">
+            The demo&apos;s notes and reviews are kept in this browser only. Starting over deletes
+            your changes and loads them again.
+          </p>
+          <button onClick={() => void resetDemo()}>Reset demo</button>
+        </fieldset>
+      ) : (
+        <>
+          <AccountSettings />
 
-      <LocalCopySettings />
+          <LocalCopySettings />
 
-      <VersionSettings />
+          <VersionSettings />
+        </>
+      )}
     </div>
   );
 }

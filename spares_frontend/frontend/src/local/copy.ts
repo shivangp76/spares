@@ -12,6 +12,7 @@ import {
   type SyncReport,
 } from "../api/client";
 import { reportServerReachable } from "../api/reachability";
+import { DEMO, demoNeedsServer } from "../demo";
 import {
   openCheckpoints,
   forgetCheckpoints,
@@ -293,6 +294,7 @@ function syncHere(mode: "normal" | "full_download" | "full_upload"): Promise<Syn
   syncing ??= (async () => {
     // Inside the `try`, so a failure is never left in `syncing` for later syncs to return
     try {
+      if (DEMO) throw new LocalError(demoNeedsServer("Syncing"));
       const server = copyCredentials();
       setStatus({ syncing: true });
       const report = await syncWhileBusy(server, mode);
@@ -343,8 +345,15 @@ async function syncWhileBusy(
 }
 
 function syncInBackground(): void {
-  // Logged out, there is nothing to sync with, and no error worth showing
-  if (!status.active || status.fullSyncRequired || status.notEnrolled || sessionToken() === null)
+  // Logged out, there is nothing to sync with, and no error worth showing. Nor in the demo, which
+  // has no host.
+  if (
+    DEMO
+    || !status.active
+    || status.fullSyncRequired
+    || status.notEnrolled
+    || sessionToken() === null
+  )
     return;
   syncLocalCopy().catch(() => {
     // Kept in `status.error`, for the Sync button

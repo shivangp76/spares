@@ -11,11 +11,13 @@
 // 0.3–0.4 s, so a review asks for its cards ahead (src/nextCard.ts): the first while the review's
 // filter is picked, and each next one while the one before is shown.
 import { useEffect, useState } from "react";
+
+import { appPath } from "../demo";
 import type { PandocRequest, PandocResponse } from "./pandoc.worker";
 import { call } from "./transport";
 
 /** pandoc.wasm of the server's version (see pandoc-wasm.ts), which the copy keeps in `COPY_PANDOC_CACHE` */
-export const PANDOC_WASM_URL = new URL(__PANDOC_WASM__, location.origin).href;
+export const PANDOC_WASM_URL = new URL(appPath(__PANDOC_WASM__), location.origin).href;
 export const COPY_PANDOC_CACHE = "spares-copy-pandoc";
 
 const IDLE_MS = 60 * 1000;
@@ -45,8 +47,7 @@ function stopWorker(): void {
   worker?.terminate();
   worker = null;
   config = null;
-  for (const call of waiting.values())
-    call.reject(new Error("pandoc was stopped"));
+  for (const call of waiting.values()) call.reject(new Error("pandoc was stopped"));
   waiting.clear();
 }
 
@@ -80,9 +81,7 @@ async function convert(source: string): Promise<string> {
   const started = startWorker();
   const { version, web_defaults } = await started.config;
   const id = nextId++;
-  const html = new Promise<string>((resolve, reject) =>
-    waiting.set(id, { resolve, reject }),
-  );
+  const html = new Promise<string>((resolve, reject) => waiting.set(id, { resolve, reject }));
   started.worker.postMessage({
     id,
     source,
@@ -123,9 +122,7 @@ export function convertAhead(source: string): void {
 
 /** `source`'s HTML from pandoc, or `null` until it comes, or if pandoc fails. */
 export function usePandocHtml(source: string): string | null {
-  const [result, setResult] = useState<{ source: string; html: string } | null>(
-    null,
-  );
+  const [result, setResult] = useState<{ source: string; html: string } | null>(null);
   useEffect(() => {
     if (converted.has(source)) return;
     let cancelled = false;
@@ -136,17 +133,12 @@ export function usePandocHtml(source: string): string | null {
       (e) => {
         if (warned) return;
         warned = true;
-        console.warn(
-          "Showing Markdown cards changed on this device without pandoc:",
-          e,
-        );
+        console.warn("Showing Markdown cards changed on this device without pandoc:", e);
       },
     );
     return () => {
       cancelled = true;
     };
   }, [source]);
-  return (
-    converted.get(source) ?? (result?.source === source ? result.html : null)
-  );
+  return converted.get(source) ?? (result?.source === source ? result.html : null);
 }

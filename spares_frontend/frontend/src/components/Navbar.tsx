@@ -3,12 +3,15 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { describeReverted, redoEvent, undoEvent } from "../api/client";
 import { dataChanged } from "../dataVersion";
+import { DEMO } from "../demo";
 import { PAGE_HELP } from "../help/pages";
 import type { Keybinding } from "../help/shortcuts";
 import { dialogOpen, keyName, takesKeys } from "../keys";
+import { resetDemo } from "../local/demo";
 import { NAV_LINKS, isOnPage, type NavPlace } from "../navLinks";
 import { errorMessage } from "../utils";
 import CommandPalette from "./CommandPalette";
+import DemoBanner from "./DemoBanner";
 import { RedoIcon, UndoIcon } from "./Icons";
 import NavMenu from "./NavMenu";
 import OfflineIndicator from "./OfflineIndicator";
@@ -195,6 +198,7 @@ export default function Navbar({
   return (
     <PageHelpContext.Provider value={setPageHelpOpener}>
       <div className="app-navbar">
+        {DEMO && <DemoBanner />}
         <nav className="navbar">
           <div className="navbar-links">
             {linksIn("main").map(({ to, label }) =>
@@ -236,8 +240,9 @@ export default function Navbar({
             </span>
           </div>
           <div className="navbar-actions">
-            <UpdateIndicator />
-            <OfflineIndicator />
+            {/* The demo has no host to update from, be offline from or sync with */}
+            {!DEMO && <UpdateIndicator />}
+            {!DEMO && <OfflineIndicator />}
             <SavedCopiesNotice />
             <button
               onClick={() => setPaletteOpen(true)}
@@ -246,7 +251,7 @@ export default function Navbar({
             >
               Go to… <span className="key-hint">(Ctrl+K)</span>
             </button>
-            <SyncButton onStatus={showStatus} />
+            {!DEMO && <SyncButton onStatus={showStatus} />}
             <span className="navbar-split">
               <button
                 onClick={undoLatest}
@@ -294,7 +299,7 @@ export default function Navbar({
             <NavMenu
               label="Account"
               current={onAccountPage}
-              title="Settings, and logging out"
+              title={DEMO ? "Settings, and starting the demo over" : "Settings, and logging out"}
               align="right"
             >
               {linksIn("account").map((link) => (
@@ -307,9 +312,9 @@ export default function Navbar({
               <button
                 className="nav-menu-item"
                 role="menuitem"
-                onClick={onLogout}
+                onClick={DEMO ? () => void resetDemo() : onLogout}
               >
-                Log out
+                {DEMO ? "Reset demo" : "Log out"}
               </button>
             </NavMenu>
           </div>
