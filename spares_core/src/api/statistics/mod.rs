@@ -1,5 +1,6 @@
 mod graphs;
 pub(crate) mod local_time;
+pub mod recap;
 mod steps;
 pub mod tag_retention;
 #[cfg(test)]
