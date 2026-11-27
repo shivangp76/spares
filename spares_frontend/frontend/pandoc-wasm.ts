@@ -18,15 +18,11 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 
-const SETUP_VPS = fileURLToPath(
-  new URL("../../scripts/setup_vps.sh", import.meta.url),
-);
+const SETUP_VPS = fileURLToPath(new URL("../../scripts/setup_vps.sh", import.meta.url));
 
 /** The server's pandoc version, e.g. `3.12.1`. */
 export function pandocVersion(): string {
-  const version = /^PANDOC_VERSION="([^"]+)"$/m.exec(
-    readFileSync(SETUP_VPS, "utf8"),
-  )?.[1];
+  const version = /^PANDOC_VERSION="([^"]+)"$/m.exec(readFileSync(SETUP_VPS, "utf8"))?.[1];
   if (!version) throw new Error(`No PANDOC_VERSION in ${SETUP_VPS}`);
   return version;
 }
@@ -44,37 +40,32 @@ export async function pandocWasm(): Promise<{ version: string; path: string }> {
   if (existsSync(path)) return { version, path };
 
   console.log(`Downloading pandoc ${version}'s WebAssembly build`);
-  // Its name changes from release to release
+  // Its name changes from release to release. With `GITHUB_TOKEN` (CI passes the job's), the API
+  // counts the request against that token rather than the address, which CI runners share.
+  const token = process.env.GITHUB_TOKEN;
   const release = await fetch(
     `https://api.github.com/repos/jgm/pandoc/releases/tags/${version}`,
+    token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
   );
   if (!release.ok)
-    throw new Error(
-      `pandoc's release ${version}: ${release.status} ${await release.text()}`,
-    );
+    throw new Error(`pandoc's release ${version}: ${release.status} ${await release.text()}`);
   const assets = (
     (await release.json()) as {
       assets: { name: string; browser_download_url: string }[];
     }
   ).assets;
-  const asset = assets.find(
-    (asset) => asset.name.includes("wasm") && asset.name.endsWith(".zip"),
-  );
+  const asset = assets.find((asset) => asset.name.includes("wasm") && asset.name.endsWith(".zip"));
   if (!asset)
-    throw new Error(
-      `pandoc ${version} has no WebAssembly build. Its releases have one from 3.9.`,
-    );
+    throw new Error(`pandoc ${version} has no WebAssembly build. Its releases have one from 3.9.`);
   const zip = await fetch(asset.browser_download_url);
   if (!zip.ok) throw new Error(`${asset.browser_download_url}: ${zip.status}`);
   const dir = mkdtempSync(join(tmpdir(), "pandoc-wasm-"));
   let wasm: Buffer;
   try {
     writeFileSync(join(dir, asset.name), Buffer.from(await zip.arrayBuffer()));
-    wasm = execFileSync(
-      "unzip",
-      ["-p", join(dir, asset.name), "*pandoc.wasm"],
-      { maxBuffer: 512 * 1024 * 1024 },
-    );
+    wasm = execFileSync("unzip", ["-p", join(dir, asset.name), "*pandoc.wasm"], {
+      maxBuffer: 512 * 1024 * 1024,
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
