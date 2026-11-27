@@ -4,11 +4,7 @@
 // pandoc's `[…]{.mark}` spans, the template's YAML metadata, and raw blocks such as
 // ```` ```{=latex} ````. Math and other pandoc syntax show as they are written, until pandoc's own
 // HTML replaces it (see src/local/pandoc.ts).
-import {
-  Marked,
-  type TokenizerAndRendererExtension,
-  type Tokens,
-} from "marked";
+import { Marked, type TokenizerAndRendererExtension, type Tokens } from "marked";
 
 const MARK_ATTRIBUTES = "{.mark}";
 
@@ -21,9 +17,7 @@ export function markSpanLength(src: string): number | null {
     if (c === "\\") i++;
     else if (c === "[") depth++;
     else if (c === "]" && --depth === 0) {
-      return src.startsWith(MARK_ATTRIBUTES, i + 1)
-        ? i + 1 + MARK_ATTRIBUTES.length
-        : null;
+      return src.startsWith(MARK_ATTRIBUTES, i + 1) ? i + 1 + MARK_ATTRIBUTES.length : null;
     }
   }
   return null;
@@ -66,12 +60,19 @@ const cardMarked = new Marked({
 
 /** pandoc's YAML metadata block at the start of `source`, if any, removed. */
 function withoutMetadata(source: string): string {
-  return source.replace(
-    /^\s*---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/,
-    "",
-  );
+  return source.replace(/^\s*---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, "");
 }
 
 export function markdownCardHtml(source: string): string {
   return cardMarked.parse(withoutMetadata(source), { async: false });
+}
+
+// The parser writes the card's ID (`cloze_tag_str` in spares_core) at the start of its first
+// answer cloze, `[card-<order> _____]{.mark}`, for PDF viewers to search for. pandoc may wrap the
+// line after it.
+const CARD_ID = /<mark>card-\d+\s+/g;
+
+/** A Markdown card's HTML without the card's ID, which is only there for PDF viewers. */
+export function withoutCardId(html: string): string {
+  return html.replace(CARD_ID, "<mark>");
 }
