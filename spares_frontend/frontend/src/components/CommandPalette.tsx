@@ -1,7 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { type Command, looksLikeNoteId, matchCommands, startsAWord } from "../commandPalette";
+import {
+  type Command,
+  looksLikeNoteId,
+  currentPageCommands,
+  matchCommands,
+  startsAWord,
+} from "../commandPalette";
 import { useSavedSearches } from "../hooks/useSavedSearches";
 import { NAV_LINKS } from "../navLinks";
 
@@ -98,6 +104,7 @@ export default function CommandPalette({
         run: go("/review?query=&start"),
       },
       { id: "undo", label: "Undo the last change", hint: "Undo", run: onUndo },
+      ...currentPageCommands(),
       ...(syncButton && !syncButton.disabled
         ? [
             {
