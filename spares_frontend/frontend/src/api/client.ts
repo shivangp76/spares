@@ -39,6 +39,8 @@ import type {
   OptimizeStatusResponse,
   ImportTableRequest,
   TagRetention,
+  IntervalPreviewRequest,
+  IntervalPreviewResponse,
   ImportTableResponse,
   ParserResponse,
   QueryExample,
@@ -976,6 +978,18 @@ export async function optimizeScheduler(
     method: "POST",
     body: JSON.stringify({ apply }),
   });
+}
+
+/** The next interval of each rating for example cards, with config.toml's settings or `request`'s. */
+export async function previewIntervals(
+  schedulerName: string,
+  request: IntervalPreviewRequest,
+): Promise<IntervalPreviewResponse> {
+  return apiFetch(
+    "Interval preview",
+    `/api/scheduler/${encodeURIComponent(schedulerName)}/preview`,
+    { method: "POST", body: JSON.stringify(request) },
+  );
 }
 
 /** Whether optimizing again is worth it, and parameters the host fitted by itself. On the server,
