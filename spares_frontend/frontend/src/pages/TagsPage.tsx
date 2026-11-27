@@ -26,6 +26,7 @@ import { useRowKeys } from "../hooks/useRowKeys";
 import { useTableWidths } from "../hooks/useTableWidths";
 import { loginPath } from "../login";
 import { setTagsPageSize, useTagsPageSize } from "../preferences";
+import { useCaptureTags } from "../quickCapture";
 import { weakestFirst } from "../tagRetention";
 import type { TagResponse, TagRetention, UpdateTagRequest } from "../types/spares";
 import { errorMessage, td, th } from "../utils";
@@ -649,6 +650,11 @@ export default function TagsPage() {
     prevPage: view === "table" ? pages.pagination.prevPage : null,
     nextPage: view === "table" ? pages.pagination.nextPage : null,
   });
+
+  // A note written with `c` starts with the highlighted tag, unless it is filtered
+  const highlightedTag =
+    view === "table" && keys.highlighted >= 0 ? shown[keys.highlighted] : undefined;
+  useCaptureTags(highlightedTag && highlightedTag.query === null ? [highlightedTag.name] : null);
 
   return (
     <div

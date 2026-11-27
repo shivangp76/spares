@@ -1,4 +1,5 @@
 import {
+  CAPTURE_SHORTCUT,
   GO_TO_SHORTCUTS,
   HELP_SHORTCUT,
   PALETTE_SHORTCUT,
@@ -269,4 +270,9 @@ export const LOGIN_DOCS: DocLink = {
 };
 
 /** The shortcuts every page has, after the page's own. */
-export const GLOBAL_SHORTCUTS: Shortcut[] = [HELP_SHORTCUT, PALETTE_SHORTCUT, ...GO_TO_SHORTCUTS];
+export const GLOBAL_SHORTCUTS: Shortcut[] = [
+  HELP_SHORTCUT,
+  PALETTE_SHORTCUT,
+  CAPTURE_SHORTCUT,
+  ...GO_TO_SHORTCUTS,
+];

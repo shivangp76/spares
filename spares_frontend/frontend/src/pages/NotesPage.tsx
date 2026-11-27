@@ -54,6 +54,7 @@ import {
   type NoteColumn,
   type PageSize,
 } from "../preferences";
+import { searchedTag } from "../quickCapture";
 import type { IdsOrQuery, RowSelection } from "../selection";
 import type { NoteResponse, ShareSummary } from "../types/spares";
 import {
@@ -711,9 +712,16 @@ export default function NotesPage() {
       {
         keys: ["c"],
         codes: ["c"],
-        description: "Write a new note",
+        description:
+          "Write a new note, with the tag searched for (as tag=x) unless a draft is waiting",
         available: !creating,
-        run: () => void startNewNote(),
+        run: () => {
+          // Like quick capture elsewhere (`QuickCapture`): a draft is carried on
+          const tag = searchedTag(searchQuery);
+          void startNewNote(
+            tag !== null && newNoteDraft.load() === null ? { tags: [tag] } : undefined,
+          );
+        },
       },
       // A Mac's Delete key is Backspace
       {

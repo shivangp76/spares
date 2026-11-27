@@ -97,6 +97,7 @@ import {
   useSwipeToRate,
   useVimKeybindings,
 } from "../preferences";
+import { useCaptureTags } from "../quickCapture";
 import { swipeRating, useSwipeToRate as useCardSwipe, type SwipeOffset } from "../swipe";
 import {
   type GetReviewCardResponse,
@@ -614,6 +615,8 @@ export default function ReviewPage() {
   // The flipped card, which swiping rates on touchscreens
   const backSideRef = useRef<HTMLDivElement>(null);
   const swipeEnabled = useSwipeToRate();
+  // A note written with `c` while reviewing starts with the card's note's tags
+  useCaptureTags(card ? topicTags(card.tags) : null);
   const [keywordResults, setKeywordResults] = useState<{
     keyword: string;
     notes: NoteResponse[];
