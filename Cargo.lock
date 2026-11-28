@@ -5168,6 +5168,7 @@ dependencies = [
  "pretty_assertions",
  "rand 0.10.3",
  "rayon",
+ "regex",
  "reqwest",
  "resvg 0.49.0",
  "serde",

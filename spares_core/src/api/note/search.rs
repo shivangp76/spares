@@ -114,20 +114,14 @@ pub async fn search_page(
         limit,
         sort,
     } = body;
-    let sorted_query = match sort {
-        Some(sort) => sorted_query(&query, &sort)?,
-        None => query.clone(),
-    };
+    let mut evaluator = Evaluator::new(&query).ranked();
+    if let Some(sort) = sort {
+        validate_sort_field(&sort)?;
+        evaluator = evaluator.with_sort(sort.field, sort.descending);
+    }
     let limit = limit.clamp(1, MAX_PAGE_LIMIT);
     let offset = page.max(1).saturating_sub(1).saturating_mul(limit);
-    let (total, ids) = match Evaluator::new(&sorted_query)
-        .ranked()
-        .page_ids(db, output_type, offset, limit)
-        .await
-    {
-        Ok(result) => result,
-        Err(error) => return Err(query_error(db, &query, &sorted_query, error).await),
-    };
+    let (total, ids) = evaluator.page_ids(db, output_type, offset, limit).await?;
     match output_type {
         QueryReturnItemType::Notes => {
             let page_ids: Vec<_> = ids.into_iter().map(NoteId::from_packed).collect();
@@ -267,8 +261,8 @@ async fn card_matches(db: &SqlitePool, ids_sql: &str) -> Result<HashMap<CardId, 
     let rows: Vec<CardWithParser> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT c.*, p.name, CASE WHEN instr(substr(CAST(n.data AS BLOB), 1, {preview_bytes}), x'00') > 0
              THEN n.data ELSE substr(n.data, 1, {CARD_NOTE_PREVIEW_CHARS}) END AS note_preview,
-           COALESCE((SELECT JSON_GROUP_ARRAY(t.name) FROM note_tag nt JOIN tag t ON t.id = nt.tag_id
-             WHERE nt.note_id = n.id), '[]') AS note_tags,
+           COALESCE((SELECT JSON_GROUP_ARRAY(name) FROM (SELECT t.name FROM note_tag nt
+             JOIN tag t ON t.id = nt.tag_id WHERE nt.note_id = n.id ORDER BY t.name)), '[]') AS note_tags,
            COALESCE((SELECT JSON_GROUP_ARRAY(name) FROM (SELECT t.name FROM card_tag ct
              JOIN tag t ON t.id = ct.tag_id WHERE ct.card_id = c.id AND t.query IS NULL
              ORDER BY t.name)), '[]') AS card_tags,
@@ -312,7 +306,7 @@ async fn card_matches(db: &SqlitePool, ids_sql: &str) -> Result<HashMap<CardId, 
                     }
                 };
                 #[allow(clippy::cast_precision_loss)]
-                let elapsed_days = (now - at).num_seconds() as f64 / 86400.0;
+                let elapsed_days = (now - at).num_seconds().max(0) as f64 / 86400.0;
                 curve
                     .as_ref()
                     .map(|curve| curve(CardMemory::from(&row.card), elapsed_days))
@@ -345,21 +339,8 @@ async fn card_matches(db: &SqlitePool, ids_sql: &str) -> Result<HashMap<CardId, 
     Ok(matches)
 }
 
-/// The error of `query` alone, whose place in the query is right, as it isn't in the query with the
-/// sort added, or `error` if `query` alone has none.
-async fn query_error(db: &SqlitePool, query: &str, sorted_query: &str, error: Error) -> Error {
-    if query == sorted_query {
-        return error;
-    }
-    match Evaluator::new(query).get_note_ids(db).await {
-        Ok(_) => error,
-        Err(e) => e,
-    }
-}
-
-/// `query`, sorted by `sort` first.
-fn sorted_query(query: &str, sort: &SearchSort) -> Result<String, Error> {
-    // The field goes into the query, so it must be only a field.
+/// Validates that `sort.field` is a syntactically valid field name.
+fn validate_sort_field(sort: &SearchSort) -> Result<(), Error> {
     if sort.field.is_empty()
         || !sort
             .field
@@ -371,15 +352,7 @@ fn sorted_query(query: &str, sort: &SearchSort) -> Result<String, Error> {
             sort.field
         ))));
     }
-    let direction = if sort.descending { "desc" } else { "asc" };
-    let term = format!("sort_by_{direction}={}", sort.field);
-    Ok(if query.trim().is_empty() {
-        term
-    } else {
-        // Groups are evaluated in order, before the terms beside them, so the sort is in one of
-        // its own to come first. The query's keeps a top-level `or` in it from taking the sort.
-        format!("({term}) ({query})")
-    })
+    Ok(())
 }
 
 /// The token and keywords are read from one SQLite snapshot. Every keyword mutation
@@ -581,17 +554,7 @@ pub async fn get_note_graph(
         }
     }
 
-    let mut group_of: HashMap<NoteId, usize> = HashMap::new();
-    for (i, group_query) in groups.iter().enumerate() {
-        if group_query.trim().is_empty() {
-            continue;
-        }
-        for id in Evaluator::new(group_query).get_note_ids(db).await? {
-            if walk.reached.contains_key(&id) {
-                group_of.entry(id).or_insert(i);
-            }
-        }
-    }
+    let group_of = graph_groups(db, &groups, &walk.reached).await?;
 
     Ok(NoteGraphResponse {
         nodes: graph_nodes(db, &walk, &group_of).await?,
@@ -600,6 +563,38 @@ pub async fn get_note_graph(
         truncated: walk.truncated,
         links_generated: read_internal_config(db).await?.linked_notes_generated,
     })
+}
+
+async fn graph_groups(
+    db: &SqlitePool,
+    groups: &[String],
+    reached: &HashMap<NoteId, (GraphRelation, u32)>,
+) -> Result<HashMap<NoteId, usize>, Error> {
+    let mut group_of: HashMap<NoteId, usize> = HashMap::new();
+    for (i, group_query) in groups.iter().enumerate() {
+        if group_query.trim().is_empty() {
+            continue;
+        }
+        let ids = Evaluator::new(group_query)
+            .get_note_ids(db)
+            .await
+            .map_err(|e| match e {
+                Error::Library(LibraryError::Search { message, span, .. }) => {
+                    Error::Library(LibraryError::Search {
+                        message,
+                        span,
+                        query_field: Some(format!("groups[{i}]")),
+                    })
+                }
+                other => other,
+            })?;
+        for id in ids {
+            if reached.contains_key(&id) {
+                group_of.entry(id).or_insert(i);
+            }
+        }
+    }
+    Ok(group_of)
 }
 
 /// The notes a graph has reached so far, in the order they were reached.
@@ -1040,7 +1035,7 @@ mod tests {
             .await
             .unwrap();
         let query = "c.cloze~missing or c.cloze~answer or c.id>0";
-        for (page, expected) in [(1, vec!["b", "a"]), (2, vec!["c"]), (3, vec![])] {
+        for (page, expected) in [(1, vec!["b", "c"]), (2, vec!["a"]), (3, vec![])] {
             let result = search_page(
                 &pool,
                 SearchPageRequest {
@@ -1591,5 +1586,63 @@ mod tests {
         };
         let (nodes, _, _) = graph(&pool, all_down).await;
         assert_eq!(nodes.len(), 5);
+    }
+
+    #[sqlx::test]
+    async fn graph_group_error_identifies_the_offending_group(
+        pool_options: sqlx::sqlite::SqlitePoolOptions,
+        options: sqlx::sqlite::SqliteConnectOptions,
+    ) {
+        let pool = graph_pool(pool_options, options).await;
+        let request = NoteGraphRequest {
+            groups: vec!["id=a".to_string(), "c.nope=1".to_string()],
+            ..graph_request("id=a")
+        };
+        let err = get_note_graph(&pool, request).await.unwrap_err();
+        match err {
+            Error::Library(LibraryError::Search { query_field, .. }) => {
+                assert_eq!(query_field.as_deref(), Some("groups[1]"));
+            }
+            other => panic!("expected Search error with groups[1], got {other:?}"),
+        }
+    }
+
+    #[sqlx::test]
+    async fn search_page_sort_and_limit_and_sorted_card_tags(
+        pool_options: sqlx::sqlite::SqlitePoolOptions,
+        options: sqlx::sqlite::SqliteConnectOptions,
+    ) {
+        let pool = sort_pool(pool_options, options).await;
+        // Column sort applies before the query's limit without string concatenation.
+        let cards = card_page(
+            &pool,
+            "dog limit=2",
+            Some(SearchSort {
+                field: "c.due".to_string(),
+                descending: true,
+            }),
+        )
+        .await;
+        assert_eq!(note_ids(&cards), ["a", "c"]);
+
+        // Card note_tags come back sorted alphabetically.
+        for (id, name) in [(1, "zeta"), (2, "alpha"), (3, "middle")] {
+            sqlx::query(
+                "INSERT INTO tag (id, name, description, auto_delete, created_at, updated_at, usn, reschedule) VALUES (?, ?, '', 0, strftime('%s', 'now'), strftime('%s', 'now'), -1, 1)",
+            )
+            .bind(id)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO note_tag (note_id, tag_id) VALUES (?, ?)")
+                .bind("a".parse::<NoteId>().unwrap())
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let cards = card_page(&pool, "id=a", None).await;
+        assert_eq!(cards[0].note_tags, ["alpha", "middle", "zeta"]);
     }
 }

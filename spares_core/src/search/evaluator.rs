@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::OnceLock;
 
 use chrono::NaiveDate;
@@ -16,6 +17,7 @@ use sqlx::AssertSqlSafe;
 use sqlx::QueryBuilder;
 use sqlx::Sqlite;
 use sqlx::SqlitePool;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::LibraryError;
 use crate::api::note_position::in_link_cycle_sql;
@@ -25,7 +27,6 @@ use crate::api::statistics::local_time::Zone;
 use crate::config::QueueConfig;
 use crate::config::SparesExternalConfig;
 use crate::config::read_external_config;
-use crate::helpers::get_or_compile_regex;
 use crate::helpers::get_start_end_local_date;
 use crate::model::Card;
 use crate::model::CardId;
@@ -48,11 +49,32 @@ use crate::search::TokenTree;
 use crate::search::error_span;
 use crate::search::label_error;
 use crate::search::lexer::is_quote;
+use crate::search::parser::ParsedDate;
 use crate::search::parser::Parser;
+use crate::search::parser::parse_date;
 use crate::search::relative_date::Anchor;
 use crate::search::relative_date::local_day_start_sql;
 use crate::search::relative_date::local_month_start_sql;
 use crate::search::render_error;
+
+/// Compiles a `regex::Regex` (matching SQLite's `REGEXP` engine) with a bounded cache so
+/// long-running servers cannot grow unbounded memory from user queries.
+fn compile_search_regex(pattern: &str) -> Result<Arc<regex::Regex>, regex::Error> {
+    const MAX_CACHED_REGEXES: usize = 512;
+    type Cache = Mutex<HashMap<String, Arc<regex::Regex>>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(re) = map.get(pattern) {
+        return Ok(Arc::clone(re));
+    }
+    let re = Arc::new(regex::Regex::new(pattern)?);
+    if map.len() >= MAX_CACHED_REGEXES {
+        map.clear();
+    }
+    map.insert(pattern.to_string(), Arc::clone(&re));
+    Ok(re)
+}
 
 pub(crate) struct Evaluator<'de> {
     query: &'de str,
@@ -60,6 +82,9 @@ pub(crate) struct Evaluator<'de> {
     /// Extra SQL condition that every result must satisfy. It is applied inside each limited `or`
     /// branch *before* that branch's LIMIT, so limits count only in-scope items.
     scope: Option<String>,
+    /// Optional primary sort prepended ahead of the query's own `sort_by_*`, e.g. from clicking a
+    /// table column header in the web app.
+    extra_sort: Option<(String, bool)>,
     /// See [`Evaluator::ranked`].
     rank_cards: bool,
 }
@@ -70,6 +95,7 @@ impl<'de> Evaluator<'de> {
             query: input,
             parser: Parser::new(input),
             scope: None,
+            extra_sort: None,
             rank_cards: false,
         }
     }
@@ -88,6 +114,12 @@ impl<'de> Evaluator<'de> {
         self
     }
 
+    /// Prepends a primary sort (field name, descending) ahead of any sort written in the query.
+    pub(crate) fn with_sort(mut self, field: String, descending: bool) -> Self {
+        self.extra_sort = Some((field, descending));
+        self
+    }
+
     #[cfg(test)]
     fn evaluate(self, internal_output_type: EvaluatorReturnItemType) -> Result<String, Report> {
         let token_tree = self.parser.parse_expression()?;
@@ -96,6 +128,7 @@ impl<'de> Evaluator<'de> {
             internal_output_type,
             false,
             self.scope.as_deref(),
+            self.extra_sort.as_ref().map(|(f, d)| (f.as_str(), *d)),
             self.rank_cards,
         )
     }
@@ -105,12 +138,16 @@ impl<'de> Evaluator<'de> {
         internal_output_type: EvaluatorReturnItemType,
         needs_parser: bool,
         scope: Option<&str>,
+        extra_sort: Option<(&str, bool)>,
         rank_cards: bool,
     ) -> Result<String, Report> {
         let mut context = EvaluationContext::new(internal_output_type, scope.map(str::to_string));
         context.root_context = true;
         if needs_parser {
             context.table_requirements.needs_parser = true;
+        }
+        if let Some((field_name, descending)) = extra_sort {
+            apply_sort_field(field_name, descending, &mut context)?;
         }
         token_tree.evaluate(&mut context)?;
         // Notes found by words come in order of relevance, unless the query sorts them, and so do
@@ -147,12 +184,30 @@ impl<'de> Evaluator<'de> {
             .parse_expression()
             .map_err(search_error(query))?;
         check_references_exist(query, &token_tree, db).await?;
-        ensure_positions_if_read(&token_tree, db).await?;
+        ensure_positions_if_read(
+            &token_tree,
+            self.extra_sort.as_ref().map(|(f, _)| f.as_str()),
+            db,
+        )
+        .await?;
+
+        if has_cloze_field(&token_tree) {
+            return Self::get_cloze_note_ids(
+                &token_tree,
+                query,
+                self.scope.as_deref(),
+                self.extra_sort.as_ref().map(|(f, d)| (f.as_str(), *d)),
+                db,
+            )
+            .await;
+        }
+
         let query_str = Self::build_query_from_tree(
             &token_tree,
             EvaluatorReturnItemType::NoteIds,
             false,
             self.scope.as_deref(),
+            self.extra_sort.as_ref().map(|(f, d)| (f.as_str(), *d)),
             self.rank_cards,
         )
         .map_err(search_error(query))?;
@@ -182,21 +237,22 @@ impl<'de> Evaluator<'de> {
             .parse_expression()
             .map_err(search_error(query))?;
         check_references_exist(query, &token_tree, db).await?;
-        ensure_positions_if_read(&token_tree, db).await?;
+        ensure_positions_if_read(
+            &token_tree,
+            self.extra_sort.as_ref().map(|(f, _)| f.as_str()),
+            db,
+        )
+        .await?;
 
         if has_cloze_field(&token_tree) {
-            let mut cards = Vec::new();
-            Self::visit_cloze_cards(
+            return Self::get_cloze_cards(
                 &token_tree,
                 query,
                 self.scope.as_deref(),
+                self.extra_sort.as_ref().map(|(f, d)| (f.as_str(), *d)),
                 db,
-                |_, card, parser| {
-                    cards.push((card, parser));
-                },
             )
-            .await?;
-            return Ok(cards);
+            .await;
         }
 
         let query_str = Self::build_query_from_tree(
@@ -204,6 +260,7 @@ impl<'de> Evaluator<'de> {
             EvaluatorReturnItemType::Cards,
             true,
             self.scope.as_deref(),
+            self.extra_sort.as_ref().map(|(f, d)| (f.as_str(), *d)),
             self.rank_cards,
         )
         .map_err(search_error(query))?;
@@ -230,32 +287,43 @@ impl<'de> Evaluator<'de> {
             output_type,
             EvaluatorReturnItemType::Notes | EvaluatorReturnItemType::Cards
         );
-        let sql = |tree: &TokenTree| {
+        let extra_sort = self.extra_sort.as_ref().map(|(f, d)| (f.as_str(), *d));
+        let sql = |tree: &TokenTree, item_type: EvaluatorReturnItemType| {
             Self::build_query_from_tree(
                 tree,
-                output_type,
+                item_type,
                 needs_parser,
                 self.scope.as_deref(),
+                extra_sort,
                 self.rank_cards,
             )
             .map(|sql| format_sql(&sql))
             .map_err(&to_error)
         };
         let mut out = format!("Parsed:\n{token_tree}\n\nSQL:\n");
-        let is_cards = matches!(
-            output_type,
-            EvaluatorReturnItemType::Cards | EvaluatorReturnItemType::CardIds
-        );
-        if is_cards && has_cloze_field(&token_tree) {
-            out.push_str(
-                "`c.cloze` is matched after the database query, so each of these runs on its own and \
-                 the cards they find are combined:\n",
+        if has_cloze_field(&token_tree) {
+            // Validate the full query first (catches invalid regexes, sorts, limits, etc.).
+            let _ = sql(&token_tree, output_type)?;
+            let is_notes = matches!(
+                output_type,
+                EvaluatorReturnItemType::Notes | EvaluatorReturnItemType::NoteIds
             );
-            for disjunct in to_dnf(token_tree) {
-                let _ = write!(out, "\n{}\n", sql(&disjunct)?);
+            let item_label = if is_notes { "notes" } else { "cards" };
+            let _ = writeln!(
+                out,
+                "`c.cloze` is matched after the database query, so each of these runs on its own and \
+                 the {item_label} they find are combined:"
+            );
+            let (without_limit, _) = strip_top_level_limit(&token_tree);
+            for disjunct in to_dnf(push_cloze_negations(without_limit, false)) {
+                let _ = write!(
+                    out,
+                    "\n{}\n",
+                    sql(&disjunct, EvaluatorReturnItemType::Cards)?
+                );
             }
         } else {
-            out.push_str(&sql(&token_tree)?);
+            out.push_str(&sql(&token_tree, output_type)?);
             out.push('\n');
         }
         Ok(out)
@@ -289,23 +357,40 @@ impl<'de> Evaluator<'de> {
             .parse_expression()
             .map_err(search_error(self.query))?;
         check_references_exist(self.query, &tree, db).await?;
-        ensure_positions_if_read(&tree, db).await?;
+        ensure_positions_if_read(&tree, self.extra_sort.as_ref().map(|(f, _)| f.as_str()), db)
+            .await?;
+        let extra_sort = self.extra_sort.as_ref().map(|(f, d)| (f.as_str(), *d));
         let output = match item {
             QueryReturnItemType::Cards if has_cloze_field(&tree) => {
-                let mut ids = Vec::new();
-                let total = Self::visit_cloze_cards(
+                let ids = Self::get_cloze_card_ids(
                     &tree,
                     self.query,
                     self.scope.as_deref(),
+                    extra_sort,
                     db,
-                    |index, card, _| {
-                        if index >= offset && ids.len() < limit {
-                            ids.push(card.id);
-                        }
-                    },
                 )
                 .await?;
-                return Ok((total, ids));
+                let total = ids.len();
+                let page = ids.into_iter().skip(offset).take(limit).collect();
+                return Ok((total, page));
+            }
+            QueryReturnItemType::Notes if has_cloze_field(&tree) => {
+                let ids = Self::get_cloze_note_ids(
+                    &tree,
+                    self.query,
+                    self.scope.as_deref(),
+                    extra_sort,
+                    db,
+                )
+                .await?;
+                let total = ids.len();
+                let page = ids
+                    .into_iter()
+                    .skip(offset)
+                    .take(limit)
+                    .map(NoteId::packed)
+                    .collect();
+                return Ok((total, page));
             }
             QueryReturnItemType::Cards => EvaluatorReturnItemType::CardIds,
             QueryReturnItemType::Notes => EvaluatorReturnItemType::NoteIds,
@@ -315,6 +400,7 @@ impl<'de> Evaluator<'de> {
             output,
             false,
             self.scope.as_deref(),
+            extra_sort,
             self.rank_cards,
         )
         .map_err(search_error(self.query))?;
@@ -347,19 +433,22 @@ impl<'de> Evaluator<'de> {
             .parse_expression()
             .map_err(search_error(query))?;
         check_references_exist(query, &token_tree, db).await?;
-        ensure_positions_if_read(&token_tree, db).await?;
+        ensure_positions_if_read(
+            &token_tree,
+            self.extra_sort.as_ref().map(|(f, _)| f.as_str()),
+            db,
+        )
+        .await?;
 
         if has_cloze_field(&token_tree) {
-            let mut ids = Vec::new();
-            Self::visit_cloze_cards(
+            return Self::get_cloze_card_ids(
                 &token_tree,
                 query,
                 self.scope.as_deref(),
+                self.extra_sort.as_ref().map(|(f, d)| (f.as_str(), *d)),
                 db,
-                |_, card, _| ids.push(card.id),
             )
-            .await?;
-            return Ok(ids);
+            .await;
         }
 
         let query_str = Self::build_query_from_tree(
@@ -367,6 +456,7 @@ impl<'de> Evaluator<'de> {
             EvaluatorReturnItemType::CardIds,
             false,
             self.scope.as_deref(),
+            self.extra_sort.as_ref().map(|(f, d)| (f.as_str(), *d)),
             self.rank_cards,
         )
         .map_err(search_error(query))?;
@@ -406,79 +496,370 @@ impl<'de> Evaluator<'de> {
         Ok(context.build_query(EvaluatorReturnItemType::CardIds))
     }
 
-    /// Cloze path: convert the query tree to DNF, then for each disjunct run SQL +
-    /// optional in-memory cloze filtering, and union the results.
-    async fn visit_cloze_cards(
+    /// Evaluates a query containing `c.cloze` for card output, respecting negation, `=`, global
+    /// ordering across `or` branches, and top-level `limit` (applied after cloze filtering).
+    async fn get_cloze_cards(
         token_tree: &TokenTree<'_>,
         query: &str,
         scope: Option<&str>,
+        extra_sort: Option<(&str, bool)>,
         db: &SqlitePool,
-        mut visit: impl FnMut(usize, Card, String),
-    ) -> Result<usize, crate::Error> {
+    ) -> Result<Vec<(Card, String)>, crate::Error> {
         #[derive(sqlx::FromRow)]
-        struct Candidate {
+        struct EnrichedCard {
             #[sqlx(flatten)]
             card: Card,
+            #[sqlx(rename = "name")]
+            parser_name: String,
+        }
+        let (matched_ids, outer_ctx) =
+            Self::eval_cloze_card_ids(token_tree, query, scope, extra_sort, db).await?;
+        if matched_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids_sql = matched_ids.iter().map(i64::to_string).join(", ");
+        let mut order_ctx = outer_ctx;
+        order_ctx.table_requirements.needs_parser = true;
+        order_ctx.table_requirements.needs_note_data = false;
+        order_ctx.where_clauses = vec![format!("c.id IN ({ids_sql})")];
+        order_ctx.complete_order_by(EvaluatorReturnItemType::Cards);
+        let sql = order_ctx.build_query(EvaluatorReturnItemType::Cards);
+        let rows: Vec<EnrichedCard> = sqlx::query_as(AssertSqlSafe(sql))
+            .fetch_all(db)
+            .await
+            .map_err(|e| crate::Error::Sqlx { source: e })?;
+        Ok(rows.into_iter().map(|r| (r.card, r.parser_name)).collect())
+    }
+
+    /// Evaluates a query containing `c.cloze` for card IDs.
+    async fn get_cloze_card_ids(
+        token_tree: &TokenTree<'_>,
+        query: &str,
+        scope: Option<&str>,
+        extra_sort: Option<(&str, bool)>,
+        db: &SqlitePool,
+    ) -> Result<Vec<CardId>, crate::Error> {
+        let (matched_ids, outer_ctx) =
+            Self::eval_cloze_card_ids(token_tree, query, scope, extra_sort, db).await?;
+        if matched_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids_sql = matched_ids.iter().map(i64::to_string).join(", ");
+        let mut order_ctx = outer_ctx;
+        order_ctx.table_requirements.needs_note_data = false;
+        order_ctx.where_clauses = vec![format!("c.id IN ({ids_sql})")];
+        order_ctx.complete_order_by(EvaluatorReturnItemType::CardIds);
+        let sql = order_ctx.build_query(EvaluatorReturnItemType::CardIds);
+        sqlx::query_scalar(AssertSqlSafe(sql))
+            .fetch_all(db)
+            .await
+            .map_err(|e| crate::Error::Sqlx { source: e })
+    }
+
+    /// Evaluates a query containing `c.cloze` for note IDs.
+    ///
+    /// A note matches a disjunct if:
+    /// - when the disjunct has any positive `c.cloze` condition, at least one card of the note
+    ///   satisfies the disjunct (including its cloze conditions), OR
+    /// - when the disjunct has only negated `c.cloze` conditions (e.g. `-c.cloze~Paris`), the note
+    ///   satisfies the non-cloze SQL conditions and NO card of the note matches the forbidden
+    ///   cloze pattern(s).
+    async fn get_cloze_note_ids(
+        token_tree: &TokenTree<'_>,
+        query: &str,
+        scope: Option<&str>,
+        extra_sort: Option<(&str, bool)>,
+        db: &SqlitePool,
+    ) -> Result<Vec<NoteId>, crate::Error> {
+        // Validate the whole tree first and capture top-level ordering & limit.
+        let mut outer_ctx =
+            EvaluationContext::new(EvaluatorReturnItemType::NoteIds, scope.map(str::to_string));
+        outer_ctx.root_context = true;
+        if let Some((field_name, descending)) = extra_sort {
+            apply_sort_field(field_name, descending, &mut outer_ctx)
+                .map_err(search_error(query))?;
+        }
+        token_tree
+            .evaluate(&mut outer_ctx)
+            .map_err(search_error(query))?;
+        if let Some(words) = relevance_match(token_tree)
+            && outer_ctx.order_by.is_empty()
+        {
+            outer_ctx.relevance_match = Some(words);
+            outer_ctx.order_by.push(RELEVANCE_ORDER.to_string());
+            outer_ctx.order_by.extend(
+                default_order(EvaluatorReturnItemType::NoteIds)
+                    .iter()
+                    .map(ToString::to_string),
+            );
+        }
+
+        let (without_limit, _) = strip_top_level_limit(token_tree);
+        let disjuncts = to_dnf(push_cloze_negations(without_limit, false));
+        let all_parsers = get_all_parsers();
+        let error = |source| crate::Error::Sqlx { source };
+        let mut tx = db.begin().await.map_err(error)?;
+        let mut matched_note_ids: HashSet<NoteId> = HashSet::new();
+
+        let mut contexts = HashMap::new();
+        for disjunct in &disjuncts {
+            let conditions = extract_cloze_conditions(disjunct).map_err(search_error(query))?;
+            let build_sql = |output, include_note_data| {
+                Self::build_query_from_tree(disjunct, output, include_note_data, scope, None, false)
+                    .map_err(search_error(query))
+            };
+            if conditions.is_empty() {
+                let sql = build_sql(EvaluatorReturnItemType::NoteIds, false)?;
+                let ids: Vec<NoteId> = sqlx::query_scalar(AssertSqlSafe(sql))
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(error)?;
+                matched_note_ids.extend(ids);
+            } else if conditions.iter().any(|c| !c.negated) {
+                // At least one card of the note must satisfy this disjunct (SQL + cloze).
+                let sql = build_sql(EvaluatorReturnItemType::Cards, true)?;
+                collect_positive_cloze_notes(
+                    &mut tx,
+                    sql,
+                    &conditions,
+                    &all_parsers,
+                    &mut contexts,
+                    &mut matched_note_ids,
+                )
+                .await?;
+            } else {
+                // Only negated cloze conditions (e.g. `-c.cloze~Paris`):
+                // a note matches iff it passes the non-cloze SQL and NO card of the note violates
+                // the negated cloze conditions (including notes with 0 cards).
+                let sql = build_sql(EvaluatorReturnItemType::NoteIds, false)?;
+                collect_negated_cloze_notes(
+                    &mut tx,
+                    sql,
+                    &conditions,
+                    &all_parsers,
+                    &mut contexts,
+                    &mut matched_note_ids,
+                )
+                .await?;
+            }
+        }
+        tx.commit().await.map_err(error)?;
+
+        if matched_note_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids_sql = matched_note_ids
+            .iter()
+            .map(|id| id.packed().to_string())
+            .join(", ");
+        outer_ctx.table_requirements.needs_note_data = false;
+        outer_ctx.where_clauses = vec![format!("n.id IN ({ids_sql})")];
+        outer_ctx.complete_order_by(EvaluatorReturnItemType::NoteIds);
+        let sql = outer_ctx.build_query(EvaluatorReturnItemType::NoteIds);
+        sqlx::query_scalar(AssertSqlSafe(sql))
+            .fetch_all(db)
+            .await
+            .map_err(error)
+    }
+
+    /// Evaluates a query containing `c.cloze` to the set of matching card IDs (unordered) and the
+    /// validated outer `EvaluationContext` carrying the query's top-level `order_by`, `limit`, and
+    /// `table_requirements` (for final ordering & limiting).
+    async fn eval_cloze_card_ids(
+        token_tree: &TokenTree<'_>,
+        query: &str,
+        scope: Option<&str>,
+        extra_sort: Option<(&str, bool)>,
+        db: &SqlitePool,
+    ) -> Result<(Vec<CardId>, EvaluationContext), crate::Error> {
+        #[derive(sqlx::FromRow)]
+        struct Candidate {
+            id: CardId,
+            note_id: NoteId,
+            order: u32,
             #[sqlx(rename = "name")]
             parser_name: String,
             #[sqlx(default)]
             note_data: Option<String>,
         }
-        let disjuncts = to_dnf(token_tree.clone());
+        // Validate the full tree first and collect outer sort/limit/table requirements.
+        let mut outer_ctx =
+            EvaluationContext::new(EvaluatorReturnItemType::CardIds, scope.map(str::to_string));
+        outer_ctx.root_context = true;
+        if let Some((field_name, descending)) = extra_sort {
+            apply_sort_field(field_name, descending, &mut outer_ctx)
+                .map_err(search_error(query))?;
+        }
+        token_tree
+            .evaluate(&mut outer_ctx)
+            .map_err(search_error(query))?;
+
+        let (without_limit, _) = strip_top_level_limit(token_tree);
+        let disjuncts = to_dnf(push_cloze_negations(without_limit, false));
         let mut seen_ids: HashSet<CardId> = HashSet::new();
+        let mut matched_ids: Vec<CardId> = Vec::new();
         let mut contexts = HashMap::new();
         let all_parsers = get_all_parsers();
-        // Cached byte ranges must refer to the same note text across OR branches.
         let error = |source| crate::Error::Sqlx { source };
         let mut tx = db.begin().await.map_err(error)?;
         for disjunct in &disjuncts {
-            let patterns = extract_cloze_patterns(disjunct);
+            let conditions = extract_cloze_conditions(disjunct).map_err(search_error(query))?;
             let sql = Self::build_query_from_tree(
                 disjunct,
                 EvaluatorReturnItemType::Cards,
                 true,
                 scope,
+                None,
                 false,
             )
             .map_err(search_error(query))?;
             info!("{}", sql);
             let mut candidates = sqlx::query_as::<_, Candidate>(AssertSqlSafe(sql)).fetch(&mut *tx);
             while let Some(candidate) = candidates.try_next().await.map_err(error)? {
-                if seen_ids.contains(&candidate.card.id) {
+                if seen_ids.contains(&candidate.id) {
                     continue;
                 }
-                if let Some(data) = candidate.note_data {
-                    if candidate.card.order == 0 {
-                        continue;
-                    }
-                    let context = match contexts.entry(candidate.card.note_id) {
-                        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            let parser = find_parser(&candidate.parser_name, &all_parsers)?;
-                            entry.insert(
-                                cloze_contexts(parser.as_ref(), &data)
-                                    .map_err(crate::Error::Library)?,
-                            )
-                        }
-                    };
-                    let Some(range) = context.get(candidate.card.order) else {
-                        continue;
-                    };
-                    if !patterns
-                        .iter()
-                        .all(|pattern| pattern.matches(&data[range.clone()]))
-                    {
-                        continue;
-                    }
+                if !conditions.is_empty()
+                    && !card_matches_cloze(
+                        candidate.note_id,
+                        candidate.order,
+                        &candidate.parser_name,
+                        candidate.note_data.as_deref(),
+                        &conditions,
+                        &all_parsers,
+                        &mut contexts,
+                    )?
+                {
+                    continue;
                 }
-                let index = seen_ids.len();
-                seen_ids.insert(candidate.card.id);
-                visit(index, candidate.card, candidate.parser_name);
+                seen_ids.insert(candidate.id);
+                matched_ids.push(candidate.id);
             }
         }
         tx.commit().await.map_err(error)?;
-        Ok(seen_ids.len())
+        Ok((matched_ids, outer_ctx))
     }
+}
+
+#[derive(sqlx::FromRow)]
+struct ClozeCardCandidate {
+    note_id: NoteId,
+    order: u32,
+    #[sqlx(rename = "name")]
+    parser_name: String,
+    #[sqlx(default)]
+    note_data: Option<String>,
+}
+
+async fn collect_positive_cloze_notes(
+    conn: &mut sqlx::SqliteConnection,
+    sql: String,
+    conditions: &[ClozeCondition],
+    all_parsers: &[fn() -> Box<dyn crate::parsers::Parseable>],
+    contexts: &mut HashMap<NoteId, crate::parsers::ClozeContexts>,
+    matched_note_ids: &mut HashSet<NoteId>,
+) -> Result<(), crate::Error> {
+    let error = |source| crate::Error::Sqlx { source };
+    let mut candidates = sqlx::query_as::<_, ClozeCardCandidate>(AssertSqlSafe(sql)).fetch(conn);
+    while let Some(candidate) = candidates.try_next().await.map_err(error)? {
+        if matched_note_ids.contains(&candidate.note_id) {
+            continue;
+        }
+        if card_matches_cloze(
+            candidate.note_id,
+            candidate.order,
+            &candidate.parser_name,
+            candidate.note_data.as_deref(),
+            conditions,
+            all_parsers,
+            contexts,
+        )? {
+            matched_note_ids.insert(candidate.note_id);
+        }
+    }
+    Ok(())
+}
+
+async fn collect_negated_cloze_notes(
+    conn: &mut sqlx::SqliteConnection,
+    sql: String,
+    conditions: &[ClozeCondition],
+    all_parsers: &[fn() -> Box<dyn crate::parsers::Parseable>],
+    contexts: &mut HashMap<NoteId, crate::parsers::ClozeContexts>,
+    matched_note_ids: &mut HashSet<NoteId>,
+) -> Result<(), crate::Error> {
+    let error = |source| crate::Error::Sqlx { source };
+    let note_ids: Vec<NoteId> = sqlx::query_scalar(AssertSqlSafe(sql))
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(error)?;
+    if note_ids.is_empty() {
+        return Ok(());
+    }
+    let ids_sql = note_ids.iter().map(|id| id.packed().to_string()).join(", ");
+    let cards_sql = format!(
+        "SELECT c.id, c.note_id, c.\"order\", p.name, n.data AS note_data \
+         FROM card c JOIN note n ON n.id = c.note_id JOIN parser p ON n.parser_id = p.id \
+         WHERE c.note_id IN ({ids_sql})"
+    );
+    let mut disallowed_notes: HashSet<NoteId> = HashSet::new();
+    let mut candidates =
+        sqlx::query_as::<_, ClozeCardCandidate>(AssertSqlSafe(cards_sql)).fetch(conn);
+    while let Some(candidate) = candidates.try_next().await.map_err(error)? {
+        if disallowed_notes.contains(&candidate.note_id) {
+            continue;
+        }
+        // If any card fails the negated conditions (i.e. matches a forbidden pattern),
+        // exclude the whole note.
+        if !card_matches_cloze(
+            candidate.note_id,
+            candidate.order,
+            &candidate.parser_name,
+            candidate.note_data.as_deref(),
+            conditions,
+            all_parsers,
+            contexts,
+        )? {
+            disallowed_notes.insert(candidate.note_id);
+        }
+    }
+    for id in note_ids {
+        if !disallowed_notes.contains(&id) {
+            matched_note_ids.insert(id);
+        }
+    }
+    Ok(())
+}
+
+/// Checks whether a candidate card satisfies all `conditions` (both positive and negated).
+fn card_matches_cloze(
+    note_id: NoteId,
+    card_order: u32,
+    parser_name: &str,
+    note_data: Option<&str>,
+    conditions: &[ClozeCondition],
+    all_parsers: &[fn() -> Box<dyn crate::parsers::Parseable>],
+    contexts: &mut HashMap<NoteId, crate::parsers::ClozeContexts>,
+) -> Result<bool, crate::Error> {
+    let Some(data) = note_data else {
+        return Ok(conditions.iter().all(|c| c.negated));
+    };
+    let cloze_text = if card_order == 0 {
+        None
+    } else {
+        let context = match contexts.entry(note_id) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let parser = find_parser(parser_name, all_parsers)?;
+                entry.insert(cloze_contexts(parser.as_ref(), data).map_err(crate::Error::Library)?)
+            }
+        };
+        context.get(card_order).map(|range| &data[range])
+    };
+    Ok(conditions.iter().all(|cond| match cloze_text {
+        Some(text) => cond.matches(text),
+        None => cond.negated,
+    }))
 }
 
 /// Converts an error in `query` to the error returned for a search.
@@ -911,7 +1292,7 @@ impl Field {
             .and_then(|rest| rest.strip_suffix(']'))
         {
             return Ok(Field::Card(CardField::Retrievability(Some(
-                point_in_time_sql("c.retrievability", time)?,
+                time.to_string(),
             ))));
         }
         if let Some(range) = normalized_value_str
@@ -998,7 +1379,7 @@ impl Field {
     }
 
     #[expect(clippy::too_many_lines)]
-    fn to_sql_str(&self, value_str: &str) -> Result<String, Error> {
+    fn to_sql_str(&self, value_str: &str, context: &EvaluationContext) -> Result<String, Error> {
         let with_op = move |field_name: &str| format!("{} {}", field_name, value_str);
         // Never NULL, so negating it matches the cards that have no value, like new cards.
         let never_null = move |expr: &str| format!("COALESCE({expr} {value_str}, 0)");
@@ -1018,11 +1399,17 @@ impl Field {
                 NoteField::CreatedAt => with_op("n.created_at"),
                 NoteField::UpdatedAt => with_op("n.updated_at"),
                 NoteField::ParserName => with_op("p.name"),
-                // The note's tags, or the card's. `EXISTS` is never NULL, so a note without cards
-                // can still match, and `-tag=x` matches it when it isn't tagged.
-                NoteField::Tag => format!(
-                    "(EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND {value_str}) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND {value_str}))"
-                ),
+                // The note's tags, or the card's. On note searches, check card tags via a
+                // correlated subquery over `card c2` so `-tag=x` is the exact complement of
+                // `tag=x` even for multi-card notes.
+                NoteField::Tag => match context.output_type {
+                    EvaluatorReturnItemType::Notes | EvaluatorReturnItemType::NoteIds => format!(
+                        "(EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND {value_str}) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND {value_str}))"
+                    ),
+                    EvaluatorReturnItemType::Cards | EvaluatorReturnItemType::CardIds => format!(
+                        "(EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND {value_str}) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND {value_str}))"
+                    ),
+                },
                 NoteField::Keyword => {
                     format!(
                         "EXISTS (SELECT 1 FROM note_keyword nk WHERE nk.note_id = n.id AND nk.keyword {})",
@@ -1091,9 +1478,9 @@ impl Field {
                         value_str
                     )
                 }
-                CardField::Rated(range) => rated_sql(Some(value_str), range.as_deref())?,
+                CardField::Rated(range) => rated_sql(Some(value_str), range.as_deref(), context)?,
                 CardField::Postponed(range) => {
-                    postponed_sql(!value_str.contains("false"), range.as_deref())?
+                    postponed_sql(!value_str.contains("false"), range.as_deref(), context)?
                 }
                 CardField::Reviewed => never_null(&last_rated_sql()),
                 CardField::Reps => with_op(&reps_sql()),
@@ -1188,7 +1575,41 @@ impl Field {
         }
     }
 
-    fn to_order_by_expr(field: &Field) -> Result<String, Error> {
+    /// Whether `field` can be passed to `sort_by_asc` / `sort_by_desc` (without reading config).
+    fn is_sortable(field: &Field) -> bool {
+        matches!(
+            field,
+            Field::Note(
+                NoteField::Id
+                    | NoteField::CreatedAt
+                    | NoteField::UpdatedAt
+                    | NoteField::Position
+                    | NoteField::ParserName
+                    | NoteField::Data
+                    | NoteField::Keyword
+                    | NoteField::Tag
+                    | NoteField::LinkedToKeyword
+                    | NoteField::LinkRelation
+            ) | Field::Card(
+                CardField::Id
+                    | CardField::CreatedAt
+                    | CardField::UpdatedAt
+                    | CardField::Due
+                    | CardField::Stability
+                    | CardField::Difficulty
+                    | CardField::DesiredRetention
+                    | CardField::State
+                    | CardField::Count
+                    | CardField::Reviewed
+                    | CardField::Reps
+                    | CardField::Lapses
+                    | CardField::Interval
+                    | CardField::Retrievability(None)
+            )
+        )
+    }
+
+    fn to_order_by_expr(field: &Field, context: &EvaluationContext) -> Result<String, Error> {
         let field_type = field.get_field_type();
         match field_type {
             FieldType::Integer | FieldType::Float | FieldType::DateTime | FieldType::String => {}
@@ -1196,13 +1617,17 @@ impl Field {
                 return Err(miette!("it holds {}", field_type.describe()));
             }
         }
+        let is_notes = matches!(
+            context.output_type,
+            EvaluatorReturnItemType::Notes | EvaluatorReturnItemType::NoteIds
+        );
         match field {
             Field::Note(note_field) => match note_field {
-                NoteField::Id
-                | NoteField::LinkedToNote
+                NoteField::Id => Ok("n.id".to_string()),
+                NoteField::LinkedToNote
                 | NoteField::LinkedFromNote
                 | NoteField::PrerequisiteOf
-                | NoteField::DependentOf => Ok("n.id".to_string()),
+                | NoteField::DependentOf => Err(miette!("a note can have many links")),
                 NoteField::CreatedAt => Ok("n.created_at".to_string()),
                 NoteField::UpdatedAt => Ok("n.updated_at".to_string()),
                 NoteField::Position => Ok(position_sql("n")),
@@ -1212,10 +1637,13 @@ impl Field {
                     "(SELECT min(nk.keyword) FROM note_keyword nk WHERE nk.note_id = n.id)"
                         .to_string(),
                 ),
-                NoteField::Tag => Ok(
-                    "(SELECT min(t.name) FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id)"
-                        .to_string(),
-                ),
+                NoteField::Tag => Ok(if is_notes {
+                    "(SELECT min(name) FROM (SELECT t.name FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id UNION ALL SELECT t.name FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id))"
+                        .to_string()
+                } else {
+                    "(SELECT min(name) FROM (SELECT t.name FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id UNION ALL SELECT t.name FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id))"
+                        .to_string()
+                }),
                 NoteField::LinkedToKeyword => Ok(
                     "(SELECT min(nl.searched_keyword) FROM note_link nl WHERE nl.parent_note_id = n.id)"
                         .to_string(),
@@ -1232,18 +1660,33 @@ impl Field {
                 CardField::CreatedAt => Ok("c.created_at".to_string()),
                 CardField::UpdatedAt => Ok("c.updated_at".to_string()),
                 CardField::Due => Ok("c.due".to_string()),
-                CardField::Stability => Ok("c.stability".to_string()),
-                CardField::Difficulty => Ok("c.difficulty".to_string()),
+                // New cards have no meaningful stability or difficulty (the UI displays `—`), so
+                // treat them as NULL and put them last in either sort direction.
+                CardField::Stability => {
+                    Ok(format!("(CASE WHEN c.state != {NEW_CARD_STATE} THEN c.stability END)"))
+                }
+                CardField::Difficulty => {
+                    Ok(format!("(CASE WHEN c.state != {NEW_CARD_STATE} THEN c.difficulty END)"))
+                }
                 CardField::DesiredRetention => Ok("c.desired_retention".to_string()),
                 CardField::State => Ok("c.state".to_string()),
                 CardField::Count => {
                     Ok("(SELECT COUNT(*) FROM card c2 WHERE c2.note_id = n.id)".to_string())
                 }
-                CardField::Reviewed => Ok(last_rated_sql()),
+                CardField::Reviewed => Ok(if is_notes {
+                    // On note searches, sort by the note's latest review across all of its cards,
+                    // matching `NotesPage`'s "Last reviewed" column.
+                    format!(
+                        "(SELECT MAX(rl.reviewed_at) FROM review_log rl JOIN card c2 ON c2.id = rl.card_id WHERE c2.note_id = n.id AND rl.kind = {})",
+                        ReviewLogKind::Review as u8
+                    )
+                } else {
+                    last_rated_sql()
+                }),
                 CardField::Reps => Ok(reps_sql()),
                 CardField::Lapses => Ok(lapses_sql()),
                 CardField::Interval => Ok(interval_sql()),
-                CardField::Retrievability(None) => retrievability_sql(),
+                CardField::Retrievability(None) => Ok(retrievability_sql(context.config()?)),
                 CardField::Retrievability(Some(_)) => Err(miette!(
                     "only `c.retrievability` now can be sorted by, not at a time"
                 )),
@@ -1273,7 +1716,6 @@ struct TableRequirements {
     needs_parser: bool,
     needs_card: bool,
     needs_review_log: bool,
-    needs_note_link: bool,
     /// Set when a `c.cloze` condition is present; causes `build_query` to include
     /// `n.data AS note_data` in the `Cards` SELECT for in-memory cloze filtering.
     needs_note_data: bool,
@@ -1285,19 +1727,17 @@ impl TableRequirements {
         match field {
             Field::Note(note_field) => match note_field {
                 NoteField::ParserName => req.needs_parser = true,
-                // NoteField::Tag => req.needs_tag = true,
-                NoteField::Tag => req.needs_card = true,
-                NoteField::LinkedToNote
-                | NoteField::LinkedToKeyword
-                | NoteField::LinkedFromNote => req.needs_note_link = true,
                 _ => {}
             },
-            Field::Card(card_field) => {
-                req.needs_card = true;
-                if matches!(card_field, CardField::Cloze) {
+            Field::Card(card_field) => match card_field {
+                // `c.count` only queries `n.id` in a correlated subquery.
+                CardField::Count => {}
+                CardField::Cloze => {
+                    req.needs_card = true;
                     req.needs_note_data = true;
                 }
-            }
+                _ => req.needs_card = true,
+            },
             // Sort fields don't have requirements until we know the target field name,
             // which is determined during evaluation, not parsing
             Field::SortAsc(_) | Field::SortDesc(_) | Field::Limit => {}
@@ -1309,7 +1749,6 @@ impl TableRequirements {
         self.needs_parser |= other.needs_parser;
         self.needs_card |= other.needs_card;
         self.needs_review_log |= other.needs_review_log;
-        self.needs_note_link |= other.needs_note_link;
         self.needs_note_data |= other.needs_note_data;
     }
 }
@@ -1475,10 +1914,6 @@ impl EvaluationContext {
             self.query_builder
                 .push(" LEFT JOIN parser p ON n.parser_id = p.id");
         }
-        if self.table_requirements.needs_note_link {
-            self.query_builder
-                .push(" LEFT JOIN note_link nl ON n.id = nl.parent_note_id");
-        }
 
         // Add WHERE clause if we have conditions
         if !self.where_clauses.is_empty() {
@@ -1529,10 +1964,10 @@ trait Evaluate {
 
 impl Evaluate for TokenTree<'_> {
     fn evaluate(&self, context: &mut EvaluationContext) -> Result<(), Error> {
-        let requirements = self.analyze_requirements()?;
-        context.table_requirements.merge(&requirements);
         match self {
             TokenTree::Atom(Atom::Field(name), span) => {
+                let req = self.analyze_requirements()?;
+                context.table_requirements.merge(&req);
                 evaluate_bare_field(name, context).map_err(|e| label_error(e, *span, "this field"))
             }
             TokenTree::Atom(atom, _) => atom.evaluate(context),
@@ -1543,14 +1978,15 @@ impl Evaluate for TokenTree<'_> {
                         .iter()
                         .any(|tree| matches!(tree, TokenTree::Atom(Atom::Nil, _)))
                     {
-                        return Err(miette!("Found nil atom inside op."));
+                        return Err(miette!("Empty parentheses"));
                     }
                     for tree in trees {
                         let mut inner_context = context.child();
                         tree.evaluate(&mut inner_context)?;
-                        // A parenthesized `or` branch with its own limit, like
-                        // `(tag=a limit=5) or (tag=b limit=10)`, becomes a self-contained
-                        // subquery. Any sort inside it decides which items the limit keeps.
+                        // A parenthesized group with its own limit, like
+                        // `(tag=a limit=5) or (tag=b limit=10)` or `tag=a and (tag=b limit=5)`,
+                        // becomes a self-contained subquery so the limit applies to the group
+                        // it is written in.
                         if matches!(op, Op::Or) && inner_context.limit.is_some() {
                             if !matches!(tree, TokenTree::Cons(Op::Group, _)) {
                                 return Err(label_error(
@@ -1561,9 +1997,13 @@ impl Evaluate for TokenTree<'_> {
                                     "this has a limit",
                                 ));
                             }
-                            context
-                                .table_requirements
-                                .merge(&inner_context.table_requirements);
+                            clauses.push(inner_context.into_limited_branch_clause()?);
+                            continue;
+                        }
+                        if matches!(op, Op::And)
+                            && inner_context.limit.is_some()
+                            && matches!(tree, TokenTree::Cons(Op::Group, _))
+                        {
                             clauses.push(inner_context.into_limited_branch_clause()?);
                             continue;
                         }
@@ -1624,7 +2064,11 @@ impl Evaluate for TokenTree<'_> {
                 | Op::LessThan
                 | Op::LessThanEqual
                 | Op::Equal
-                | Op::Tilde => evaluate_field_value(trees, context, *op, self.span()),
+                | Op::Tilde => {
+                    let req = self.analyze_requirements()?;
+                    context.table_requirements.merge(&req);
+                    evaluate_field_value(trees, context, *op, self.span())
+                }
             },
         }
     }
@@ -1666,6 +2110,11 @@ fn evaluate_minus(trees: &[TokenTree], context: &mut EvaluationContext) -> Resul
     if trees.len() != 1 {
         return Err(miette!("Minus operation requires exactly one operand"));
     }
+    if tree_has_limit(&trees[0]) {
+        return Err(miette!(
+            "Cannot negate limit. Limit cannot be used with the minus operator."
+        ));
+    }
     let mut inner_context = context.child();
     if !matches!(
         trees[0],
@@ -1679,7 +2128,8 @@ fn evaluate_minus(trees: &[TokenTree], context: &mut EvaluationContext) -> Resul
                     | Op::Tilde
                     | Op::Group
                     | Op::And
-                    | Op::Or,
+                    | Op::Or
+                    | Op::Minus,
                 _
             )
     ) {
@@ -1698,7 +2148,35 @@ fn evaluate_minus(trees: &[TokenTree], context: &mut EvaluationContext) -> Resul
             "Cannot negate limit. Limit cannot be used with the minus operator."
         ));
     }
+    // A negated `c.cloze` comparison (after `push_cloze_negations`) is filtered in Rust, so its
+    // SQL candidate over-approximation stays `1` rather than `NOT (1)`.
+    if is_cloze_comparison(&trees[0]) {
+        context.add_where_clause("1".to_string());
+        context
+            .table_requirements
+            .merge(&inner_context.table_requirements);
+        return Ok(());
+    }
     if let Some(clause) = inner_context.where_clauses.first() {
+        if matches!(
+            context.output_type,
+            EvaluatorReturnItemType::Notes | EvaluatorReturnItemType::NoteIds
+        ) && inner_context.table_requirements.needs_card
+        {
+            // Negating a predicate that touches card fields on a Note search must match notes for
+            // which NO card (and no cardless row) satisfies the inner condition, so `-P` is the
+            // exact complement of `P` for both multi-card and cardless notes.
+            context.add_where_clause(format!(
+                "NOT EXISTS (SELECT 1 FROM (SELECT 1) LEFT JOIN card c ON c.note_id = n.id WHERE {clause})"
+            ));
+            context.table_requirements.needs_parser |=
+                inner_context.table_requirements.needs_parser;
+            context.table_requirements.needs_review_log |=
+                inner_context.table_requirements.needs_review_log;
+            context.table_requirements.needs_note_data |=
+                inner_context.table_requirements.needs_note_data;
+            return Ok(());
+        }
         context.add_where_clause(format!("NOT ({})", clause));
     }
     context
@@ -1707,21 +2185,21 @@ fn evaluate_minus(trees: &[TokenTree], context: &mut EvaluationContext) -> Resul
     Ok(())
 }
 
-/// A field on its own, which is a condition only for a custom data path like `custom_data.flag`:
-/// the key is there and its value is not `false` or `null`. A boolean field on its own, like
+/// A field on its own, which is a condition only for a custom data path like `custom_data.flag`,
+/// `c.rated` / `c.rated[today]`, or `c.postponed[today]`. A boolean field on its own, like
 /// `c.suspended`, was already given `=true` by the lexer.
 fn evaluate_bare_field(name: &str, context: &mut EvaluationContext) -> Result<(), Error> {
     let (column, path) = match Field::from_str(name)? {
         Field::Note(NoteField::CustomData(path)) => ("n.custom_data", path),
         Field::Card(CardField::CustomData(path)) => ("c.custom_data", path),
-        // Any rating at the time, as in `c.rated[today]`.
-        Field::Card(CardField::Rated(Some(range))) => {
-            context.add_where_clause(rated_sql(None, Some(&range))?);
+        // Any rating ever (`c.rated`) or at the time (`c.rated[today]`).
+        Field::Card(CardField::Rated(range)) => {
+            context.add_where_clause(rated_sql(None, range.as_deref(), context)?);
             return Ok(());
         }
         // A postponement at the time, as in `c.postponed[today]`.
         Field::Card(CardField::Postponed(Some(range))) => {
-            context.add_where_clause(postponed_sql(true, Some(&range))?);
+            context.add_where_clause(postponed_sql(true, Some(&range), context)?);
             return Ok(());
         }
         _ => {
@@ -1749,12 +2227,21 @@ fn validate_field_value_types(
     match (field_type, value_type) {
         (FieldType::Integer, FieldType::Integer)
         | (FieldType::Float, FieldType::Float | FieldType::Integer)
-        | (FieldType::String | FieldType::Json, _)
+        | (
+            FieldType::String | FieldType::Json,
+            FieldType::String
+            | FieldType::Integer
+            | FieldType::Float
+            | FieldType::Boolean
+            | FieldType::Regex,
+        )
         | (FieldType::DateTime, FieldType::DateTime)
         | (FieldType::Boolean, FieldType::Boolean) => Ok(()),
         _ => {
             let value = match value {
-                TokenTree::Atom(Atom::String(s) | Atom::Word(s), _) => s.to_string(),
+                TokenTree::Atom(Atom::String(s) | Atom::Word(s) | Atom::DateLiteral(s), _) => {
+                    s.to_string()
+                }
                 value => value.to_string(),
             };
             let example = if matches!(field_type, FieldType::Boolean) {
@@ -1781,9 +2268,7 @@ fn sortable_fields() -> Vec<&'static str> {
     FIELDS
         .iter()
         .map(|doc| doc.name)
-        .filter(|name| {
-            Field::from_str(name).is_ok_and(|field| Field::to_order_by_expr(&field).is_ok())
-        })
+        .filter(|name| Field::from_str(name).is_ok_and(|field| Field::is_sortable(&field)))
         .collect()
 }
 
@@ -1802,9 +2287,12 @@ pub(crate) fn field_infos() -> Vec<crate::search::FieldInfo> {
                     Ok(Field::Card(CardField::State)) => {
                         card_states().into_iter().map(|(name, _)| name).collect()
                     }
+                    Ok(Field::Note(NoteField::LinkRelation)) => {
+                        LINK_RELATIONS.iter().map(|s| (*s).to_string()).collect()
+                    }
                     _ => Vec::new(),
                 },
-                sortable: field.is_ok_and(|field| Field::to_order_by_expr(&field).is_ok()),
+                sortable: field.is_ok_and(|field| Field::is_sortable(&field)),
             }
         })
         .collect()
@@ -1823,26 +2311,56 @@ fn field_example(field_name: &str) -> Option<&'static str> {
 }
 
 fn validate_field_operator_types(
+    field: &Field,
     field_name: &str,
     field_type: &FieldType,
     op: Op,
 ) -> Result<(), Error> {
+    if matches!(
+        field,
+        Field::Note(
+            NoteField::LinkedToNote
+                | NoteField::LinkedFromNote
+                | NoteField::PrerequisiteOf
+                | NoteField::DependentOf
+        )
+    ) && !matches!(op, Op::Equal)
+    {
+        return Err(miette!(
+            help = match field_example(field_name) {
+                Some(example) => format!("Use `=` or `!=`, as in `{example}`"),
+                None => "Use `=` or `!=`".to_string(),
+            },
+            "`{field_name}` holds a note id, so it can't use `{op}`",
+        ));
+    }
     match (field_type, op) {
         (
             FieldType::String | FieldType::Boolean,
             Op::LessThan | Op::LessThanEqual | Op::GreaterThan | Op::GreaterThanEqual,
         )
-        | (FieldType::Integer | FieldType::Float | FieldType::Boolean, Op::Tilde) => Err(miette!(
-            help = match (field_type, field_example(field_name)) {
-                (FieldType::String, _) =>
-                    "Use `=` to match it exactly or `~` to search within it".to_string(),
-                (FieldType::Boolean, _) => format!("Use `=`, as in `{field_name}=true`"),
-                (_, Some(example)) => format!("Use `=`, `<`, `<=`, `>` or `>=`, as in `{example}`"),
-                (_, None) => "Use `=`, `<`, `<=`, `>` or `>=`".to_string(),
-            },
-            "`{field_name}` holds {}, so it can't use `{op}`",
-            field_type.describe(),
-        )),
+        | (
+            FieldType::Integer | FieldType::Float | FieldType::Boolean | FieldType::DateTime,
+            Op::Tilde,
+        ) => {
+            let holds = if matches!(field, Field::Note(NoteField::Id)) {
+                "a note id"
+            } else {
+                field_type.describe()
+            };
+            Err(miette!(
+                help = match (field_type, field_example(field_name)) {
+                    (FieldType::String, _) =>
+                        "Use `=` to match it exactly or `~` to search within it".to_string(),
+                    (FieldType::Boolean, _) => format!("Use `=`, as in `{field_name}=true`"),
+                    (_, Some(example)) => {
+                        format!("Use `=`, `<`, `<=`, `>` or `>=`, as in `{example}`")
+                    }
+                    (_, None) => "Use `=`, `<`, `<=`, `>` or `>=`".to_string(),
+                },
+                "`{field_name}` holds {holds}, so it can't use `{op}`",
+            ))
+        }
         _ => Ok(()),
     }
 }
@@ -1929,6 +2447,7 @@ fn evaluate_link_query(
         ));
     }
     let mut query_context = EvaluationContext::new(EvaluatorReturnItemType::NoteIds, None);
+    query_context.config = Arc::clone(&context.config);
     query.evaluate(&mut query_context)?;
     let notes = query_context.build_query(EvaluatorReturnItemType::NoteIds);
     context.add_where_clause(format!(
@@ -1941,9 +2460,8 @@ fn evaluate_link_query(
 /// parentheses by following links one or more steps (`prerequisite_of`), or reaches one
 /// (`dependent_of`). Two options may go in the parentheses, anded with the query:
 ///
-/// - `depth<=N` (or `depth=N`, or `depth<N`): follow at most `N` steps. `depth<=1` is
-///   `linked_to_note`'s reverse for `prerequisite_of`: the notes linked from the query's notes.
-///   Without it, links are followed as far as they go, cycles included.
+/// - `depth<=N` (or `depth<N`, or `depth=N`): follow at most `N` steps (`depth=N` matches notes
+///   at distance `N`). Without it, links are followed as far as they go, cycles included.
 /// - `via=(query)`: only step onto notes matching it, so the walk goes through and ends at such
 ///   notes. `prerequisite_of=(tag=spdes via=(tag=functional-analysis))` is the
 ///   functional-analysis notes the SPDE notes build on, through functional analysis alone, not
@@ -1973,10 +2491,19 @@ fn evaluate_link_walk(
     }
     let mut terms = Vec::new();
     and_terms(query, &mut terms);
-    let mut max_depth = None;
+    let mut max_depth: Option<(u32, bool)> = None;
     let mut via = None;
     let mut seed_terms = Vec::new();
     for term in terms {
+        if let TokenTree::Cons(Op::Minus, inner) = term
+            && let Some(option) = inner.iter().find_map(walk_option_in)
+        {
+            return Err(label_error(
+                miette!("`{option}` cannot be negated"),
+                term.span(),
+                "this option",
+            ));
+        }
         let TokenTree::Cons(term_op, children) = term else {
             seed_terms.push(term.clone());
             continue;
@@ -1987,26 +2514,14 @@ fn evaluate_link_walk(
         };
         match (name, term_op, children.get(1)) {
             ("depth", Op::Equal | Op::LessThanEqual | Op::LessThan, Some(value)) => {
-                let TokenTree::Atom(Atom::Integer(n), span) = value else {
+                if max_depth.is_some() {
                     return Err(label_error(
-                        miette!("`depth` takes a whole number of steps, as in `depth<=2`"),
-                        value.span(),
-                        "not a whole number",
-                    ));
-                };
-                let n = if matches!(term_op, Op::LessThan) {
-                    *n - 1
-                } else {
-                    *n
-                };
-                if n < 1 {
-                    return Err(label_error(
-                        miette!("`depth` must allow at least one step"),
-                        *span,
-                        "this depth",
+                        miette!("`depth` can only be specified once"),
+                        term.span(),
+                        "another depth",
                     ));
                 }
-                max_depth = Some(u32::try_from(n).unwrap_or(u32::MAX));
+                max_depth = Some(parse_walk_depth(*term_op, value)?);
             }
             ("depth", _, _) => {
                 return Err(label_error(
@@ -2016,10 +2531,12 @@ fn evaluate_link_walk(
                 ));
             }
             ("via", Op::Equal, Some(TokenTree::Cons(Op::Group, via_query))) => {
-                let [via_query] = via_query.as_slice() else {
-                    return Err(miette!("Missing query in `via=(…)`"));
-                };
-                via = Some(link_query_notes(via_query, "via", context)?);
+                via = Some(parse_walk_via(
+                    via.is_some(),
+                    term.span(),
+                    via_query,
+                    context,
+                )?);
             }
             ("via", _, _) => {
                 return Err(label_error(
@@ -2057,6 +2574,49 @@ fn evaluate_link_walk(
     let seed = link_query_notes(&seed, field_name, context)?;
     context.add_where_clause(link_walk_sql(field, &seed, via.as_deref(), max_depth));
     Ok(())
+}
+
+fn parse_walk_via(
+    already_set: bool,
+    span: Span,
+    via_query: &[TokenTree],
+    context: &mut EvaluationContext,
+) -> Result<String, Error> {
+    if already_set {
+        return Err(label_error(
+            miette!("`via` can only be specified once"),
+            span,
+            "another via",
+        ));
+    }
+    let [via_query] = via_query else {
+        return Err(miette!("Missing query in `via=(…)`"));
+    };
+    link_query_notes(via_query, "via", context)
+}
+
+fn parse_walk_depth(term_op: Op, value: &TokenTree) -> Result<(u32, bool), Error> {
+    let TokenTree::Atom(Atom::Integer(n), span) = value else {
+        return Err(label_error(
+            miette!("`depth` takes a whole number of steps, as in `depth<=2`"),
+            value.span(),
+            "not a whole number",
+        ));
+    };
+    let exact = matches!(term_op, Op::Equal);
+    let n = if matches!(term_op, Op::LessThan) {
+        *n - 1
+    } else {
+        *n
+    };
+    if n < 1 {
+        return Err(label_error(
+            miette!("`depth` must allow at least one step"),
+            *span,
+            "this depth",
+        ));
+    }
+    Ok((u32::try_from(n).unwrap_or(u32::MAX), exact))
 }
 
 /// The name of a link walk's option (`depth` or `via`) written in `tree` as a field, if there is
@@ -2099,6 +2659,9 @@ fn and_terms<'a, 'de>(tree: &'a TokenTree<'de>, terms: &mut Vec<&'a TokenTree<'d
     }
 }
 
+/// The valid names for `link_relation`.
+const LINK_RELATIONS: [&str; 3] = ["prerequisite", "dependent", "related"];
+
 /// The SQL for the ids of the notes matching `query`, a query in a link's parentheses written
 /// after `field_name`.
 fn link_query_notes(
@@ -2106,6 +2669,11 @@ fn link_query_notes(
     field_name: &str,
     context: &EvaluationContext,
 ) -> Result<String, Error> {
+    if matches!(query, TokenTree::Atom(Atom::Nil, _)) {
+        return Err(miette!(
+            "The parentheses after `{field_name}=` are empty. Write a query in them, as in `{field_name}=(tag=history)`"
+        ));
+    }
     if tree_has_modifier(query) {
         return Err(miette!(
             "A sort or limit can't go in `{field_name}=(…)`, since it only says which notes are linked"
@@ -2145,8 +2713,13 @@ fn link_walk_from_sql(field: &Field, value_str: &str) -> String {
 
 /// The condition that `n` is reached by following links from the notes `seed` selects
 /// (`prerequisite_of`), or reaches them (`dependent_of`), stepping only onto the notes `via`
-/// selects, at most `max_depth` steps. See [`evaluate_link_walk`].
-fn link_walk_sql(field: &Field, seed: &str, via: Option<&str>, max_depth: Option<u32>) -> String {
+/// selects, at most `max_depth` steps (or exact depth when `exact` is true).
+fn link_walk_sql(
+    field: &Field,
+    seed: &str,
+    via: Option<&str>,
+    max_depth: Option<(u32, bool)>,
+) -> String {
     // A step goes from a note to one of its prerequisites (`prerequisite_of`) or the other way
     // (`dependent_of`), whichever way the link that makes it points (see `LinkRelation`).
     let (from, to) = match field {
@@ -2161,20 +2734,25 @@ fn link_walk_sql(field: &Field, seed: &str, via: Option<&str>, max_depth: Option
     let via = via.map_or_else(String::new, |via| format!(" AND nl.{to} IN ({via})"));
     // With a depth, each note is kept once per depth it is reached at, which ends since depths
     // are bounded. Without one, `UNION` keeps each note once, which ends on cycles too.
-    let (columns, first, next, bound) = match max_depth {
-        Some(max) => (
+    let (columns, first, next, bound, filter) = match max_depth {
+        Some((max, exact)) => (
             "id, depth",
             ", 1",
             format!(", {walk}.depth + 1"),
             format!(" AND {walk}.depth < {max}"),
+            if exact {
+                format!(" WHERE depth = {max}")
+            } else {
+                String::new()
+            },
         ),
-        None => ("id", "", String::new(), String::new()),
+        None => ("id", "", String::new(), String::new(), String::new()),
     };
     format!(
         "n.id IN (WITH RECURSIVE {walk}({columns}) AS (\
          SELECT nl.{to}{first} FROM note_prerequisite nl WHERE nl.{from} IN ({seed}) AND nl.{to} IS NOT NULL{via} \
          UNION SELECT nl.{to}{next} FROM {walk} JOIN note_prerequisite nl ON nl.{from} = {walk}.id \
-         WHERE nl.{to} IS NOT NULL{via}{bound}) SELECT id FROM {walk})"
+         WHERE nl.{to} IS NOT NULL{via}{bound}) SELECT id FROM {walk}{filter})"
     )
 }
 
@@ -2189,6 +2767,58 @@ fn tree_has_modifier(tree: &TokenTree) -> bool {
     }
 }
 
+/// Adds `field_name` (ascending or descending) to `context.order_by`, merging table requirements
+/// and placing NULL / unreviewed / new-card values last.
+fn apply_sort_field(
+    rhs_field_name: &str,
+    descending: bool,
+    context: &mut EvaluationContext,
+) -> Result<(), Error> {
+    let target_field = Field::from_str(rhs_field_name)?;
+    let order_expr = Field::to_order_by_expr(&target_field, context).map_err(|e| {
+        miette!(
+            help = format!(
+                "The fields that can be sorted are {}",
+                sortable_fields().join(", ")
+            ),
+            "Can't sort by `{rhs_field_name}`, since {e}",
+        )
+    })?;
+    // On note searches, `c.reviewed` uses a note-level correlated subquery (no outer `card c` join).
+    let needs_outer_card = !(matches!(
+        context.output_type,
+        EvaluatorReturnItemType::Notes | EvaluatorReturnItemType::NoteIds
+    ) && matches!(target_field, Field::Card(CardField::Reviewed)));
+    if needs_outer_card {
+        context
+            .table_requirements
+            .merge(&TableRequirements::analyze_field(target_field.clone()));
+    }
+    // Items without a value (e.g. new cards for `c.stability`/`c.difficulty`/`c.retrievability`,
+    // unreviewed cards for `c.reviewed`/`c.interval`, or untagged/unlinked notes) come last in
+    // either sort direction.
+    if matches!(
+        target_field,
+        Field::Card(
+            CardField::Reviewed
+                | CardField::Interval
+                | CardField::Retrievability(_)
+                | CardField::Stability
+                | CardField::Difficulty
+        ) | Field::Note(
+            NoteField::Tag
+                | NoteField::Keyword
+                | NoteField::LinkedToKeyword
+                | NoteField::LinkRelation
+        )
+    ) {
+        context.order_by.push(format!("({order_expr}) IS NULL ASC"));
+    }
+    let dir = if descending { "DESC" } else { "ASC" };
+    context.order_by.push(format!("{order_expr} {dir}"));
+    Ok(())
+}
+
 /// Adds the condition that `field` compares with `value` by `op`. `field_name` is the field as
 /// written and `comparison_span` where the comparison is, for errors.
 #[expect(clippy::too_many_lines)]
@@ -2200,6 +2830,13 @@ fn evaluate_comparison(
     op: Op,
     comparison_span: Span,
 ) -> Result<(), Error> {
+    if matches!(value, TokenTree::Cons(..)) {
+        return Err(label_error(
+            miette!("Expected a value after `{field_name} {op}`, not another comparison"),
+            value.span(),
+            "unexpected comparison",
+        ));
+    }
     let field_type = field.get_field_type();
 
     let mut value_context = context.child();
@@ -2222,6 +2859,49 @@ fn evaluate_comparison(
         value_context.params = vec![date.to_sql(context.zone()?)];
         value_type = FieldType::DateTime;
         relative_date = Some(date);
+    }
+    // A date-shaped literal (like `2026-10-17` or `2026-10-17T14:30:00Z`) is parsed as a date only
+    // when compared against a date field; against text or JSON fields it stays its exact raw text.
+    let mut parsed_date_literal = None;
+    if let TokenTree::Atom(Atom::DateLiteral(raw), span) = value {
+        if matches!(field_type, FieldType::DateTime) {
+            if matches!(op, Op::Tilde) {
+                return Err(label_error(
+                    miette!(
+                        help = match field_example(field_name) {
+                            Some(example) => {
+                                format!("Use `=`, `<`, `<=`, `>` or `>=`, as in `{example}`")
+                            }
+                            None => "Use `=`, `<`, `<=`, `>` or `>=`".to_string(),
+                        },
+                        "`{field_name}` holds a date, so it can't use `{op}`",
+                    ),
+                    comparison_span,
+                    "this comparison",
+                ));
+            }
+            let parsed = parse_date(raw).map_err(|e| label_error(e, *span, "this date"))?;
+            let zone = context.zone()?;
+            value_context.params = vec![match parsed {
+                ParsedDate::Date(d) => local_day_start_sql(d, 0, zone),
+                ParsedDate::DateTime(dt) => dt.timestamp().to_string(),
+                ParsedDate::LocalDateTime(ldt) => {
+                    if zone.is_server() {
+                        format!(
+                            "(SELECT CAST(strftime('%s', '{}', 'utc') AS INTEGER))",
+                            ldt.format("%Y-%m-%d %H:%M:%S")
+                        )
+                    } else {
+                        zone.to_utc(ldt).timestamp().to_string()
+                    }
+                }
+            }];
+            value_type = FieldType::DateTime;
+            parsed_date_literal = Some(parsed);
+        } else {
+            value_context.params = vec![raw.to_string()];
+            value_type = FieldType::String;
+        }
     }
     if relative_date.is_some() && matches!(op, Op::Tilde) {
         return Err(miette!(
@@ -2257,8 +2937,8 @@ fn evaluate_comparison(
     // stands for the whole local period, so `created_at=2026-10-17` finds notes created any time
     // that day and `created_at=2026` any time that year. Against a text field, it is just the
     // text.
-    let period = match (value, &relative_date, month_or_year) {
-        (TokenTree::Atom(Atom::Date(_), _), _, _) | (_, _, Some(_))
+    let period = match (parsed_date_literal, &relative_date, month_or_year) {
+        (Some(ParsedDate::Date(_)), _, _) | (_, _, Some(_))
             if matches!(field_type, FieldType::DateTime) && matches!(op, Op::Tilde) =>
         {
             return Err(miette!(
@@ -2273,19 +2953,12 @@ fn evaluate_comparison(
                 local_month_start_sql(start, months, zone),
             ))
         }
-        (TokenTree::Atom(Atom::Date(date), _), _, _)
-            if matches!(field_type, FieldType::DateTime) =>
-        {
+        (Some(ParsedDate::Date(date)), _, _) => {
             let zone = context.zone()?;
             Some((
-                local_day_start_sql(*date, 0, zone),
-                local_day_start_sql(*date, 1, zone),
+                local_day_start_sql(date, 0, zone),
+                local_day_start_sql(date, 1, zone),
             ))
-        }
-        (TokenTree::Atom(Atom::Date(date), _), _, _) => {
-            value_context.params = vec![date.to_string()];
-            value_type = FieldType::String;
-            None
         }
         (_, Some(date), _) => match date.next_day() {
             Some(next) => {
@@ -2323,6 +2996,33 @@ fn evaluate_comparison(
         let _ = write!(state, " /* {name} */");
     }
 
+    // Link relations are matched case-insensitively and validated for exact `=` comparisons.
+    if matches!(field, Field::Note(NoteField::LinkRelation)) && matches!(op, Op::Equal) {
+        if matches!(value_type, FieldType::Regex) {
+            return Err(miette!(
+                "A regex string cannot be used with operator `{}`. Try changing the operator to `{}` or changing the regex string to a string.",
+                op,
+                Op::Tilde
+            ));
+        }
+        let name = value_context
+            .params
+            .pop()
+            .ok_or_else(|| miette!("Missing value"))?;
+        let canonical = LINK_RELATIONS
+            .iter()
+            .copied()
+            .find(|rel| rel.eq_ignore_ascii_case(&name))
+            .ok_or_else(|| {
+                miette!(
+                    help = format!("The link relations are {}", or_list(&LINK_RELATIONS)),
+                    "`{name}` is not a link relation",
+                )
+            })?;
+        value_context.params.push(canonical.to_string());
+        value_type = FieldType::String;
+    }
+
     // Note ids are written as letters and stored packed, which keeps their order, so a letter id
     // becomes its packed integer and is then compared like any integer. Numbers are rejected, so
     // that an old query like `id>100` cannot silently change meaning.
@@ -2337,6 +3037,9 @@ fn evaluate_comparison(
         )
     ) && !matches!(op, Op::Tilde)
     {
+        // Validate the operator first so e.g. `linked_to_note>gir` reports the operator error.
+        validate_field_operator_types(field, field_name, &field_type, op)
+            .map_err(|e| label_error(e, comparison_span, "this comparison"))?;
         let value = value_context
             .params
             .pop()
@@ -2361,6 +3064,7 @@ fn evaluate_comparison(
             .first()
             .ok_or_else(|| miette!("Missing sort field name"))?
             .clone();
+        let descending = matches!(field, Field::SortDesc(_));
         // Several fields, like `sort_by_asc=c.due,c.stability`, sort by each in turn.
         for rhs_field_name in rhs.split(',').map(str::trim) {
             if rhs_field_name.is_empty() {
@@ -2368,34 +3072,7 @@ fn evaluate_comparison(
                     "Missing a field in `{rhs}`. Separate fields with `,`, as in `sort_by_asc=c.due,c.stability`"
                 ));
             }
-            let target_field = Field::from_str(rhs_field_name)?;
-            let order_expr = Field::to_order_by_expr(&target_field).map_err(|e| {
-                miette!(
-                    help = format!(
-                        "The fields that can be sorted are {}",
-                        sortable_fields().join(", ")
-                    ),
-                    "Can't sort by `{rhs_field_name}`, since {e}",
-                )
-            })?;
-            // Merge table requirements for the sort target field
-            context
-                .table_requirements
-                .merge(&TableRequirements::analyze_field(target_field.clone()));
-            // Cards with no value, like new cards for `c.retrievability`, come last either way.
-            if matches!(
-                target_field,
-                Field::Card(
-                    CardField::Reviewed | CardField::Interval | CardField::Retrievability(_)
-                )
-            ) {
-                context.order_by.push(format!("({order_expr}) IS NULL ASC"));
-            }
-            match field {
-                Field::SortAsc(_) => context.order_by.push(format!("{order_expr} ASC")),
-                Field::SortDesc(_) => context.order_by.push(format!("{order_expr} DESC")),
-                _ => {}
-            }
+            apply_sort_field(rhs_field_name, descending, context)?;
         }
         return Ok(());
     }
@@ -2408,15 +3085,28 @@ fn evaluate_comparison(
         if context.limit.is_some() {
             return Err(miette!("limit can only be specified once"));
         }
-        let limit_value = value_context
+        let raw_limit = value_context
             .params
             .first()
-            .ok_or_else(|| miette!("Missing limit value"))?
-            .parse::<u64>()
-            .map_err(|_| miette!("Limit value must be a positive integer"))?;
-        context.limit = Some(limit_value);
+            .ok_or_else(|| miette!("Missing limit value"))?;
+        let limit_i64 = raw_limit
+            .parse::<i64>()
+            .ok()
+            .filter(|&n| n >= 0)
+            .ok_or_else(|| miette!("Limit value must be a non-negative integer"))?;
+        context.limit = Some(limit_i64.cast_unsigned());
         return Ok(());
     }
+
+    // Ensure field and operator have valid type before generating SQL (so e.g. `created_at~...`
+    // or `c.stability~2` reports the operator mismatch cleanly).
+    validate_field_operator_types(field, field_name, &field_type, op)
+        .map_err(|e| label_error(e, comparison_span, "this comparison"))?;
+
+    // Ensure field and value have the same type
+    validate_field_value_types(field_name, &field_type, &value_type, value)
+        .map_err(|e| label_error(e, value.span(), &format!("not {}", field_type.describe())))?;
+
     match op {
         Op::Equal | Op::GreaterThan | Op::GreaterThanEqual | Op::LessThan | Op::LessThanEqual => {
             if matches!(value_type, FieldType::Regex) {
@@ -2448,7 +3138,10 @@ fn evaluate_comparison(
                     && let Ok(value) = value_param.parse::<f64>()
                 {
                     let elapsed = match at {
-                        Some(at) => retrievability_elapsed_at_sql(at),
+                        Some(time) => {
+                            let at_sql = point_in_time_sql("c.retrievability", time, context)?;
+                            retrievability_elapsed_at_sql(&at_sql)
+                        }
                         None => retrievability_elapsed_sql(),
                     };
                     value_context.params.push(format!(
@@ -2482,6 +3175,16 @@ fn evaluate_comparison(
         Op::Tilde => {
             if let Some(value_param) = value_context.params.pop() {
                 if matches!(value_type, FieldType::Regex) {
+                    // Validate regex syntax up front so invalid patterns return a 400 Search error
+                    // with a span (including in `--explain` and `save_search`) instead of a 500
+                    // SQLite runtime error.
+                    compile_search_regex(&value_param).map_err(|e| {
+                        label_error(
+                            miette!("Invalid regex `{value_param}`: {e}"),
+                            value.span(),
+                            "invalid regex",
+                        )
+                    })?;
                     value_context
                         .params
                         .push(format!("REGEXP {}", sql_string(&value_param)));
@@ -2511,25 +3214,13 @@ fn evaluate_comparison(
     }
     let value_str = value_context.params.join(" ");
 
-    // Ensure field and operator have valid type
-    // - Strings do not have an order
-    // - Booleans do not have an order
-    // - Booleans cannot use containment operator
-    // - Numbers cannot use containment operator
-    validate_field_operator_types(field_name, &field_type, op)
-        .map_err(|e| label_error(e, comparison_span, "this comparison"))?;
-
-    // Ensure field and value have the same type
-    validate_field_value_types(field_name, &field_type, &value_type, value)
-        .map_err(|e| label_error(e, value.span(), &format!("not {}", field_type.describe())))?;
-
     let sql_condition = match field {
         Field::Card(CardField::WaitingOnLinks) => {
             let config = context.config()?;
             waiting_on_links_condition(&config.queue, Zone::from_config(config), &value_str)
         }
         Field::Card(CardField::Leech) => leech_sql(context.config()?, &value_str),
-        _ => field.to_sql_str(&value_str)?,
+        _ => field.to_sql_str(&value_str, context)?,
     };
     context.add_where_clause(sql_condition);
     Ok(())
@@ -2581,12 +3272,8 @@ pub(crate) fn interval_sql() -> String {
 }
 
 /// SQL for the retrievability of the card now, as [`card_retrievability_sql`] describes.
-fn retrievability_sql() -> Result<String, Error> {
-    let config = read_external_config().map_err(|e| miette!("{e}"))?;
-    Ok(card_retrievability_sql(
-        &config,
-        &retrievability_elapsed_sql(),
-    ))
+fn retrievability_sql(config: &SparesExternalConfig) -> String {
+    card_retrievability_sql(config, &retrievability_elapsed_sql())
 }
 
 /// Seconds from the card's last review to `at`, SQL for a Unix time, for
@@ -2598,7 +3285,11 @@ fn retrievability_elapsed_at_sql(at: &str) -> String {
 /// The SQL for the Unix time written in `field`'s brackets, like the `2027-05-01` of
 /// `c.retrievability[2027-05-01]`: a date stands for the start of that local day, and a time or a
 /// relative date like `now+30d` or `today+30d` for itself (`today` is the start of today).
-fn point_in_time_sql(field: &str, time: &str) -> Result<String, Error> {
+fn point_in_time_sql(
+    field: &str,
+    time: &str,
+    context: &EvaluationContext,
+) -> Result<String, Error> {
     let invalid = || {
         miette!(
             help = format!(
@@ -2607,21 +3298,22 @@ fn point_in_time_sql(field: &str, time: &str) -> Result<String, Error> {
             "`{field}[{time}]` doesn't say when",
         )
     };
-    if time.starts_with(['<', '>', '=']) {
+    if time.starts_with(['<', '>', '=', '!']) {
         return Err(invalid());
     }
     // `c.reviewed>=time` compiles to `rl.reviewed_at >= <the start of the time>`.
-    let condition = review_time_sql(field, &format!(">={time}")).map_err(|_| invalid())?;
+    let condition = review_time_sql(field, &format!(">={time}"), context).map_err(|_| invalid())?;
     condition
         .strip_prefix("rl.reviewed_at >= ")
         .map(str::to_string)
         .ok_or_else(invalid)
 }
 
-/// Seconds since the card's last review, for [`card_retrievability_sql`]
+/// Seconds since the card's last review, clamped to at least 0 (so future-dated reviews from clock
+/// skew don't produce negative elapsed time), for [`card_retrievability_sql`].
 fn retrievability_elapsed_sql() -> String {
     format!(
-        "(CAST(strftime('%s', 'now') AS INTEGER) - {})",
+        "MAX(CAST(strftime('%s', 'now') AS INTEGER) - {}, 0)",
         last_rated_sql()
     )
 }
@@ -2648,7 +3340,11 @@ fn recall_bound(op: Op, value: f64) -> String {
 /// Whether the card has a rating in a review, which compares with `value_str` if there is one,
 /// at the time written in `range`, like the `>=today-7d` of `c.rated[>=today-7d]`. Crams are left
 /// out, since the card's schedule is not based on them.
-fn rated_sql(value_str: Option<&str>, range: Option<&str>) -> Result<String, Error> {
+fn rated_sql(
+    value_str: Option<&str>,
+    range: Option<&str>,
+    context: &EvaluationContext,
+) -> Result<String, Error> {
     let mut sql = format!(
         "EXISTS (SELECT 1 FROM review_log rl WHERE rl.card_id = c.id AND rl.kind = {}",
         ReviewLogKind::Review as u8
@@ -2657,7 +3353,7 @@ fn rated_sql(value_str: Option<&str>, range: Option<&str>) -> Result<String, Err
         let _ = write!(sql, " AND rl.rating {value_str}");
     }
     if let Some(range) = range {
-        let _ = write!(sql, " AND {}", review_time_sql("c.rated", range)?);
+        let _ = write!(sql, " AND {}", review_time_sql("c.rated", range, context)?);
     }
     sql.push(')');
     Ok(sql)
@@ -2667,23 +3363,70 @@ fn rated_sql(value_str: Option<&str>, range: Option<&str>) -> Result<String, Err
 /// [`ReviewLogKind::Reschedule`] row, at the time written in `range`, like the `today` of
 /// `c.postponed[today]`, if there is one. `EXISTS` is never NULL, so `-c.postponed` matches the
 /// cards that never were.
-fn postponed_sql(is_true: bool, range: Option<&str>) -> Result<String, Error> {
+fn postponed_sql(
+    is_true: bool,
+    range: Option<&str>,
+    context: &EvaluationContext,
+) -> Result<String, Error> {
     let mut sql = format!(
         "EXISTS (SELECT 1 FROM review_log rl WHERE rl.card_id = c.id AND rl.kind = {} \
          AND json_extract(rl.custom_data, '$.due') > json_extract(rl.custom_data, '$.previous_due')",
         ReviewLogKind::Reschedule as u8
     );
     if let Some(range) = range {
-        let _ = write!(sql, " AND {}", review_time_sql("c.postponed", range)?);
+        let _ = write!(
+            sql,
+            " AND {}",
+            review_time_sql("c.postponed", range, context)?
+        );
     }
     sql.push(')');
     Ok(if is_true { sql } else { format!("NOT {sql}") })
 }
 
+/// Parses the date comparison inside brackets like `c.rated[>=today-7d]` or `c.postponed[!=today]`
+/// into a synthetic `c.reviewed<op><value>` tree.
+fn parse_bracket_time_tree(range: &str) -> Result<TokenTree<'static>, ()> {
+    let written = if range.starts_with("!=") || range.starts_with(['<', '>', '=']) {
+        format!("c.reviewed{range}")
+    } else {
+        format!("c.reviewed={range}")
+    };
+    let parsed = Parser::new(&written).parse_expression().map_err(|_| ())?;
+    Ok(clone_owned_tree(&parsed))
+}
+
+fn clone_owned_tree(tree: &TokenTree<'_>) -> TokenTree<'static> {
+    match tree {
+        TokenTree::Atom(atom, span) => TokenTree::Atom(
+            match atom {
+                Atom::Field(s) => Atom::Field(std::borrow::Cow::Owned(s.to_string())),
+                Atom::String(s) => Atom::String(std::borrow::Cow::Owned(s.to_string())),
+                Atom::Word(s) => Atom::Word(std::borrow::Cow::Owned(s.to_string())),
+                Atom::Integer(n) => Atom::Integer(*n),
+                Atom::Float(n) => Atom::Float(*n),
+                Atom::Boolean(b) => Atom::Boolean(*b),
+                Atom::DateLiteral(s) => Atom::DateLiteral(std::borrow::Cow::Owned(s.to_string())),
+                Atom::RelativeDate(d) => Atom::RelativeDate(d.clone()),
+                Atom::Regex(s) => Atom::Regex(std::borrow::Cow::Owned(s.to_string())),
+                Atom::Nil => Atom::Nil,
+            },
+            *span,
+        ),
+        TokenTree::Cons(op, children) => {
+            TokenTree::Cons(*op, children.iter().map(clone_owned_tree).collect())
+        }
+    }
+}
+
 /// The condition on when a review log row was that is written in `range`, the brackets of
-/// `field[…]`, like `c.rated[…]`: a comparison with a date, like `>=today-7d`, or a date, which
-/// means the row was in it, like `2026-10`. Dates work as they do for other date fields.
-fn review_time_sql(field: &str, range: &str) -> Result<String, Error> {
+/// `field[…]`, like `c.rated[…]`: a comparison with a date, like `>=today-7d`, `!=today`, or a
+/// date, which means the row was in it, like `2026-10`. Dates work as they do for other date fields.
+fn review_time_sql(
+    field: &str,
+    range: &str,
+    parent_context: &EvaluationContext,
+) -> Result<String, Error> {
     let shown = format!("{field}[{range}]");
     let invalid = || {
         miette!(
@@ -2693,26 +3436,23 @@ fn review_time_sql(field: &str, range: &str) -> Result<String, Error> {
             "`{shown}` doesn't say when it was",
         )
     };
-    let written = if range.starts_with(['<', '>', '=']) {
-        format!("c.reviewed{range}")
-    } else {
-        format!("c.reviewed={range}")
+    let tree = parse_bracket_time_tree(range).map_err(|()| invalid())?;
+    let (negate, inner) = match &tree {
+        TokenTree::Cons(Op::Minus, children) if children.len() == 1 => (true, &children[0]),
+        other => (false, other),
     };
-    let tree = Parser::new(&written)
-        .parse_expression()
-        .map_err(|_| invalid())?;
     let TokenTree::Cons(
         op
         @ (Op::Equal | Op::GreaterThan | Op::GreaterThanEqual | Op::LessThan | Op::LessThanEqual),
         children,
-    ) = &tree
+    ) = inner
     else {
         return Err(invalid());
     };
     let [_, value] = children.as_slice() else {
         return Err(invalid());
     };
-    let mut context = EvaluationContext::new(EvaluatorReturnItemType::CardIds, None);
+    let mut context = parent_context.child();
     evaluate_comparison(
         &Field::Card(CardField::ReviewedAt),
         &shown,
@@ -2730,7 +3470,12 @@ fn review_time_sql(field: &str, range: &str) -> Result<String, Error> {
         ),
         None => miette!("{}", e.chain().last().unwrap_or(&*e)),
     })?;
-    context.where_clauses.pop().ok_or_else(invalid)
+    let clause = context.where_clauses.pop().ok_or_else(invalid)?;
+    Ok(if negate {
+        format!("NOT ({clause})")
+    } else {
+        clause
+    })
 }
 
 /// The SQL of `c.waiting_on_links` compared with `value_str`: the cards that
@@ -2750,43 +3495,64 @@ pub(crate) fn waiting_on_links_condition(
     }
 }
 
-/// A pattern extracted from a `c.cloze ~ ...` condition for in-memory matching.
-struct ClozePattern {
-    /// The regex written, or the one [`text_regex`] makes for text. `None` when it is invalid.
-    regex: Option<Arc<fancy_regex::Regex>>,
+/// A condition extracted from a `c.cloze ~ ...` or `c.cloze = ...` term (possibly negated) for
+/// in-memory matching.
+enum ClozeMatchKind {
+    Regex(Arc<regex::Regex>),
+    Exact(String),
 }
 
-impl ClozePattern {
+struct ClozeCondition {
+    kind: ClozeMatchKind,
+    negated: bool,
+}
+
+impl ClozeCondition {
     fn matches(&self, text: &str) -> bool {
-        self.regex
-            .as_ref()
-            .and_then(|re| re.is_match(text).ok())
-            .unwrap_or(false)
+        let matched = match &self.kind {
+            ClozeMatchKind::Regex(re) => re.is_match(text),
+            ClozeMatchKind::Exact(expected) => text == expected,
+        };
+        if self.negated { !matched } else { matched }
     }
 }
 
 /// Base letters and the accented letters that `~` finds them with, so `cafe` finds `café`.
-/// Upper case letters are matched by ignoring case.
-const ACCENTED_LETTERS: [(char, &str); 19] = [
-    ('a', "àáâãäåāăą"),
+/// Upper case letters are matched by ignoring case. Includes Latin (including Vietnamese
+/// precomposed vowels), Greek tonos/dialytika, and Cyrillic (`ё`, `й`, `ѓ`, `ќ`).
+const ACCENTED_LETTERS: [(char, &str); 30] = [
+    ('a', "àáâãäåāăąạảấầẩẫậắằẳẵặ"),
     ('c', "çćĉċč"),
     ('d', "ďđ"),
-    ('e', "èéêëēĕėęě"),
+    ('e', "èéêëēĕėęěẹẻẽếềểễệ"),
     ('g', "ĝğġģ"),
     ('h', "ĥħ"),
-    ('i', "ìíîïĩīĭįı"),
+    ('i', "ìíîïĩīĭįıịỉ"),
     ('j', "ĵ"),
     ('k', "ķ"),
     ('l', "ĺļľŀł"),
     ('n', "ñńņňŉ"),
-    ('o', "òóôõöøōŏő"),
+    ('o', "òóôõöøōŏőọỏốồổỗộớờởỡợ"),
     ('r', "ŕŗř"),
     ('s', "śŝşšș"),
     ('t', "ţťŧț"),
-    ('u', "ùúûüũūŭůűų"),
+    ('u', "ùúûüũūŭůűųụủứừửữự"),
     ('w', "ŵ"),
-    ('y', "ýÿŷ"),
+    ('y', "ýÿŷỳỵỷỹ"),
     ('z', "źżž"),
+    // Greek
+    ('α', "ά"),
+    ('ε', "έ"),
+    ('η', "ή"),
+    ('ι', "ίϊΐ"),
+    ('ο', "ό"),
+    ('υ', "ύϋΰ"),
+    ('ω', "ώ"),
+    // Cyrillic
+    ('е', "ё"),
+    ('и', "й"),
+    ('г', "ѓ"),
+    ('к', "ќ"),
 ];
 
 /// [`text_regex`] for SQLite's `REGEXP`, which is much faster without `\b`: the `regex` crate can't
@@ -2797,24 +3563,33 @@ const ACCENTED_LETTERS: [(char, &str); 19] = [
 /// may not start with a word character, like `²`, keeps `\b`.
 fn sql_text_regex(text: &str, word_start: bool) -> String {
     let pattern = text_regex(text, word_start);
-    let starts_with_word_char =
-        text.starts_with(|c: char| c.is_alphabetic() || c.is_ascii_digit() || c == '_');
+    let starts_with_word_char = strip_combining_marks(text)
+        .starts_with(|c: char| c.is_alphabetic() || c.is_ascii_digit() || c == '_');
     match pattern.strip_prefix("(?i)\\b") {
         Some(rest) if starts_with_word_char => format!("(?i)(?:^|\\W){rest}"),
         _ => pattern,
     }
 }
 
+/// Decomposes `text` with NFD and strips combining marks, so queries written with combining
+/// accents (e.g. macOS NFD `cafe\u{0301}`) match both precomposed (`café`) and unaccented (`cafe`)
+/// text.
+fn strip_combining_marks(text: &str) -> String {
+    text.nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .collect()
+}
+
 /// A regex that finds `text` anywhere, or with `word_start` only at the start of a word, ignoring
-/// case and accents in any script, so `cafe` and `CAFÉ` both find `Café`. An accent written as its
-/// own combining character is ignored too. It only uses what both SQLite's `REGEXP` (the `regex`
-/// crate) and `fancy_regex` support.
+/// case and accents in any script, so `cafe` and `CAFÉ` (NFC or NFD) both find `Café`. An accent
+/// written as its own combining character is ignored in both the query and the target text.
 fn text_regex(text: &str, word_start: bool) -> String {
+    let normalized = strip_combining_marks(text);
     let mut pattern = String::from("(?i)");
-    if word_start && text.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+    if word_start && normalized.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
         pattern.push_str("\\b");
     }
-    for c in text.chars() {
+    for c in normalized.chars() {
         let lower = c.to_lowercase().next().unwrap_or(c);
         let accented = ACCENTED_LETTERS
             .iter()
@@ -2834,6 +3609,19 @@ fn text_regex(text: &str, word_start: bool) -> String {
     pattern
 }
 
+/// The raw text of an atom when used as a text value (e.g. `data~2024`, `c.cloze~2026-10-17`,
+/// `tag=true`), or `None` for regexes, relative dates, fields, and nil.
+fn atom_as_text(atom: &Atom<'_>) -> Option<(String, bool)> {
+    match atom {
+        Atom::String(s) => Some((s.to_string(), false)),
+        Atom::Word(s) | Atom::DateLiteral(s) => Some((s.to_string(), true)),
+        Atom::Integer(n) => Some((n.to_string(), true)),
+        Atom::Float(n) => Some((n.to_string(), true)),
+        Atom::Boolean(b) => Some((b.to_string(), true)),
+        _ => None,
+    }
+}
+
 /// The regexes of what `query` searches the note's text for, to mark where a note matches: its
 /// words, quoted text and regexes compared with `data` by `~`. Terms under `-`, and in the query of
 /// a link like `linked_to_note=(verb)`, are left out, since the note need not contain them. A query
@@ -2846,9 +3634,7 @@ pub(crate) fn text_patterns(query: &str) -> Vec<String> {
         .into_iter()
         .filter_map(|term| match term {
             Atom::Regex(r) => Some(r.to_string()),
-            Atom::String(s) => Some(text_regex(s, false)),
-            Atom::Word(s) => Some(text_regex(s, true)),
-            _ => None,
+            other => atom_as_text(other).map(|(s, word_start)| text_regex(&s, word_start)),
         })
         .collect()
 }
@@ -2903,15 +3689,13 @@ fn relevance_cte(words: &str) -> String {
 fn relevance_match(tree: &TokenTree) -> Option<String> {
     let phrases = text_terms(tree)
         .into_iter()
-        .filter_map(|term| match term {
-            Atom::String(s) | Atom::Word(s) => {
-                let words = s
-                    .split(|c: char| !c.is_alphanumeric())
-                    .filter(|word| !word.is_empty())
-                    .collect::<Vec<_>>();
-                (!words.is_empty()).then(|| format!("\"{}\"*", words.join(" ")))
-            }
-            _ => None,
+        .filter_map(|term| {
+            let (s, _) = atom_as_text(term)?;
+            let words = s
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>();
+            (!words.is_empty()).then(|| format!("\"{}\"*", words.join(" ")))
         })
         .collect::<Vec<_>>();
     if phrases.is_empty() {
@@ -2928,11 +3712,10 @@ const MAX_TEXT_MATCHES: usize = 200;
 pub(crate) fn text_matches(patterns: &[String], text: &str) -> Vec<(usize, usize)> {
     let mut ranges = patterns
         .iter()
-        .filter_map(|pattern| get_or_compile_regex(pattern).ok())
+        .filter_map(|pattern| compile_search_regex(pattern).ok())
         .flat_map(|regex| {
             regex
                 .find_iter(text)
-                .map_while(Result::ok)
                 .filter(|m| !m.range().is_empty())
                 .take(MAX_TEXT_MATCHES)
                 .map(|m| m.range())
@@ -2959,6 +3742,93 @@ pub(crate) fn text_matches(patterns: &[String], text: &str) -> Vec<(usize, usize
         .into_iter()
         .map(|range| (to_utf16(range.start), to_utf16(range.end)))
         .collect()
+}
+
+/// Removes top-level `limit=N` modifiers from `tree` (leaving any inside nested `Op::Group`
+/// branches intact) so cloze candidate SQL queries do not prematurely apply `LIMIT` before
+/// in-memory cloze filtering.
+fn strip_top_level_limit<'de>(tree: &TokenTree<'de>) -> (TokenTree<'de>, Option<TokenTree<'de>>) {
+    match tree {
+        TokenTree::Cons(Op::Equal, children)
+            if matches!(
+                children.first(),
+                Some(TokenTree::Atom(Atom::Field(f), _)) if f.as_ref() == "limit"
+            ) =>
+        {
+            (
+                TokenTree::Atom(Atom::Nil, Span::default()),
+                Some(tree.clone()),
+            )
+        }
+        TokenTree::Cons(Op::And, children) => {
+            let mut kept = Vec::new();
+            let mut stripped = None;
+            for child in children {
+                let (c, lim) = strip_top_level_limit(child);
+                if lim.is_some() {
+                    stripped = lim;
+                }
+                if !matches!(c, TokenTree::Atom(Atom::Nil, _)) {
+                    kept.push(c);
+                }
+            }
+            let out = match kept.len() {
+                0 => TokenTree::Atom(Atom::Nil, Span::default()),
+                1 => kept.pop().expect("one"),
+                _ => TokenTree::Cons(Op::And, kept),
+            };
+            (out, stripped)
+        }
+        other => (other.clone(), None),
+    }
+}
+
+/// Pushes `Op::Minus` inward via De Morgan's laws whenever a negated subtree contains `c.cloze`,
+/// so every `c.cloze` comparison sits directly at a leaf (possibly wrapped in a single `Op::Minus`)
+/// before converting to DNF. Subtrees without `c.cloze` keep `Op::Minus` intact for SQL.
+fn push_cloze_negations(tree: TokenTree<'_>, negated: bool) -> TokenTree<'_> {
+    if !has_cloze_field(&tree) {
+        return if negated {
+            TokenTree::Cons(Op::Minus, vec![tree])
+        } else {
+            tree
+        };
+    }
+    match tree {
+        TokenTree::Cons(Op::Minus, mut children) if children.len() == 1 => {
+            push_cloze_negations(children.remove(0), !negated)
+        }
+        TokenTree::Cons(Op::Group, mut children) if children.len() == 1 => {
+            push_cloze_negations(children.remove(0), negated)
+        }
+        TokenTree::Cons(Op::And, children) => {
+            let new_op = if negated { Op::Or } else { Op::And };
+            TokenTree::Cons(
+                new_op,
+                children
+                    .into_iter()
+                    .map(|c| push_cloze_negations(c, negated))
+                    .collect(),
+            )
+        }
+        TokenTree::Cons(Op::Or, children) => {
+            let new_op = if negated { Op::And } else { Op::Or };
+            TokenTree::Cons(
+                new_op,
+                children
+                    .into_iter()
+                    .map(|c| push_cloze_negations(c, negated))
+                    .collect(),
+            )
+        }
+        other => {
+            if negated {
+                TokenTree::Cons(Op::Minus, vec![other])
+            } else {
+                other
+            }
+        }
+    }
 }
 
 /// Converts a `TokenTree` to Disjunctive Normal Form (a `Vec` of conjunctions).
@@ -3010,16 +3880,31 @@ fn to_dnf(tree: TokenTree<'_>) -> Vec<TokenTree<'_>> {
     }
 }
 
-/// Fails if the query refers to a note or card that doesn't exist, as in `note[gir].created_at`.
-/// Comparing against a missing item would otherwise match nothing, with no hint why.
+/// Fails if the query refers to a note or card that doesn't exist, as in `note[gir].created_at`
+/// or `c.rated[>=note[gir].created_at]`. Comparing against a missing item would otherwise match
+/// nothing, with no hint why.
 async fn check_references_exist(
     query: &str,
     tree: &TokenTree<'_>,
     db: &SqlitePool,
 ) -> Result<(), crate::Error> {
-    fn collect<'a>(tree: &'a TokenTree, dates: &mut Vec<(&'a RelativeDate, Span)>) {
+    fn collect(tree: &TokenTree<'_>, dates: &mut Vec<(RelativeDate, Span)>) {
         match tree {
-            TokenTree::Atom(Atom::RelativeDate(date), span) => dates.push((date, *span)),
+            TokenTree::Atom(Atom::RelativeDate(date), span) => dates.push((date.clone(), *span)),
+            TokenTree::Atom(Atom::Field(name), span) => {
+                if let Ok(Field::Card(
+                    CardField::Rated(Some(range))
+                    | CardField::Postponed(Some(range))
+                    | CardField::Retrievability(Some(range)),
+                )) = Field::from_str(name)
+                    && let Ok(bracket_tree) = parse_bracket_time_tree(&range)
+                {
+                    let mut inner = Vec::new();
+                    collect(&bracket_tree, &mut inner);
+                    // Report the span of the enclosing field in the user's query.
+                    dates.extend(inner.into_iter().map(|(d, _)| (d, *span)));
+                }
+            }
             TokenTree::Atom(_, _) => {}
             TokenTree::Cons(_, children) => {
                 for child in children {
@@ -3063,31 +3948,37 @@ pub(crate) fn tree_has_limit(tree: &TokenTree) -> bool {
     }
 }
 
-/// Returns true if the token tree contains a `c.cloze` field reference.
 /// Whether `tree` uses a field that reads notes' positions (see [`crate::api::note_position`]),
-/// to compare or to sort by, as in `sort_by_asc=c.due,position`.
+/// to compare or to sort by, as in `sort_by_asc=c.due,position` or `sort_by_asc="position"`.
+fn field_reads_positions(name: &str) -> bool {
+    name.split(',').any(|part| {
+        Field::from_str(part.trim()).is_ok_and(|f| {
+            matches!(
+                f,
+                Field::Card(CardField::WaitingOnLinks)
+                    | Field::Note(NoteField::Position | NoteField::InLinkCycle)
+            )
+        })
+    })
+}
+
 fn reads_positions(tree: &TokenTree) -> bool {
     match tree {
-        TokenTree::Atom(Atom::Field(f) | Atom::Word(f), _) => f.split(',').any(|name| {
-            Field::from_str(name.trim()).is_ok_and(|f| {
-                matches!(
-                    f,
-                    Field::Card(CardField::WaitingOnLinks)
-                        | Field::Note(NoteField::Position | NoteField::InLinkCycle)
-                )
-            })
-        }),
+        TokenTree::Atom(Atom::Field(f) | Atom::Word(f) | Atom::String(f), _) => {
+            field_reads_positions(f)
+        }
         TokenTree::Cons(_, children) => children.iter().any(reads_positions),
         TokenTree::Atom(_, _) => false,
     }
 }
 
-/// Works out notes' positions again if `tree` reads them and they changed.
+/// Works out notes' positions again if `tree` (or `extra_sort`) reads them and they changed.
 async fn ensure_positions_if_read(
     tree: &TokenTree<'_>,
+    extra_sort: Option<&str>,
     db: &SqlitePool,
 ) -> Result<(), crate::Error> {
-    if !reads_positions(tree) {
+    if !reads_positions(tree) && !extra_sort.is_some_and(field_reads_positions) {
         return Ok(());
     }
     let config = read_external_config()?;
@@ -3104,41 +3995,167 @@ fn has_cloze_field(tree: &TokenTree) -> bool {
     }
 }
 
-/// Recursively extracts all `c.cloze ~ value` patterns from the token tree.
-fn extract_cloze_patterns(tree: &TokenTree) -> Vec<ClozePattern> {
-    match tree {
-        TokenTree::Cons(Op::Tilde, children) if children.len() == 2 => {
-            let is_cloze = matches!(
-                &children[0],
-                TokenTree::Atom(Atom::Field(f), _)
-                if Field::from_str(f).is_ok_and(|f| matches!(f, Field::Card(CardField::Cloze)))
-            );
-            if is_cloze {
-                return match &children[1] {
-                    TokenTree::Atom(Atom::Regex(r), _) => {
-                        vec![ClozePattern {
-                            regex: get_or_compile_regex(r).ok(),
-                        }]
-                    }
-                    TokenTree::Atom(Atom::String(s), _) => {
-                        vec![ClozePattern {
-                            regex: get_or_compile_regex(&text_regex(s, false)).ok(),
-                        }]
-                    }
-                    TokenTree::Atom(Atom::Word(s), _) => {
-                        vec![ClozePattern {
-                            regex: get_or_compile_regex(&text_regex(s, true)).ok(),
-                        }]
-                    }
-                    _ => vec![],
-                };
+/// Whether `tree` is directly a `c.cloze ~ ...` or `c.cloze = ...` comparison.
+fn is_cloze_comparison(tree: &TokenTree) -> bool {
+    matches!(
+        tree,
+        TokenTree::Cons(Op::Tilde | Op::Equal, children)
+            if matches!(
+                children.first(),
+                Some(TokenTree::Atom(Atom::Field(f), _))
+                    if Field::from_str(f).is_ok_and(|f| matches!(f, Field::Card(CardField::Cloze)))
+            )
+    )
+}
+
+/// Extracts all `c.cloze` conditions (positive and negated, `~` and `=`) from a DNF conjunction.
+fn extract_cloze_conditions(tree: &TokenTree) -> Result<Vec<ClozeCondition>, Error> {
+    fn collect(
+        tree: &TokenTree,
+        negated: bool,
+        out: &mut Vec<ClozeCondition>,
+    ) -> Result<(), Error> {
+        match tree {
+            TokenTree::Cons(Op::Minus, children) if children.len() == 1 => {
+                collect(&children[0], !negated, out)
             }
-            // Not a cloze field — recurse into children
-            children.iter().flat_map(extract_cloze_patterns).collect()
+            TokenTree::Cons(op @ (Op::Tilde | Op::Equal), children) if children.len() == 2 => {
+                let is_cloze = matches!(
+                    &children[0],
+                    TokenTree::Atom(Atom::Field(f), _)
+                    if Field::from_str(f).is_ok_and(|f| matches!(f, Field::Card(CardField::Cloze)))
+                );
+                if is_cloze {
+                    let kind = match (op, &children[1]) {
+                        (Op::Tilde, TokenTree::Atom(Atom::Regex(r), span)) => {
+                            let re = compile_search_regex(r).map_err(|e| {
+                                label_error(
+                                    miette!("Invalid regex `{r}`: {e}"),
+                                    *span,
+                                    "invalid regex",
+                                )
+                            })?;
+                            ClozeMatchKind::Regex(re)
+                        }
+                        (Op::Tilde, TokenTree::Atom(atom, _)) => {
+                            if let Some((text, word_start)) = atom_as_text(atom) {
+                                let re = compile_search_regex(&text_regex(&text, word_start))
+                                    .map_err(|e| miette!("Invalid regex: {e}"))?;
+                                ClozeMatchKind::Regex(re)
+                            } else {
+                                return Ok(());
+                            }
+                        }
+                        (Op::Equal, TokenTree::Atom(atom, _)) => {
+                            if let Some((text, _)) = atom_as_text(atom) {
+                                ClozeMatchKind::Exact(text)
+                            } else {
+                                return Ok(());
+                            }
+                        }
+                        _ => return Ok(()),
+                    };
+                    out.push(ClozeCondition { kind, negated });
+                    return Ok(());
+                }
+                for child in children {
+                    collect(child, negated, out)?;
+                }
+                Ok(())
+            }
+            TokenTree::Cons(_, children) => {
+                for child in children {
+                    collect(child, negated, out)?;
+                }
+                Ok(())
+            }
+            TokenTree::Atom(_, _) => Ok(()),
         }
-        TokenTree::Cons(_, children) => children.iter().flat_map(extract_cloze_patterns).collect(),
-        TokenTree::Atom(_, _) => vec![],
     }
+    let mut out = Vec::new();
+    collect(tree, false, &mut out)?;
+    Ok(out)
+}
+
+/// A `tag` predicate extracted from a search query, used by filtered-tag validation to prevent a
+/// filtered tag from depending on another filtered tag (including via case, hierarchy, `~`, or
+/// regex).
+pub(crate) enum TagPredicate {
+    /// `tag=value` (matches `value` or `value:*`, ASCII case-insensitively)
+    Exact(String),
+    /// `tag~value` (substring match ignoring case and accents)
+    Contains(String),
+    /// `tag~re:"pattern"` (regex match)
+    Regex(String),
+}
+
+impl TagPredicate {
+    /// Whether this predicate would match a tag named `tag_name`.
+    pub(crate) fn matches_tag(&self, tag_name: &str) -> bool {
+        match self {
+            TagPredicate::Exact(target) => {
+                tag_name.eq_ignore_ascii_case(target)
+                    || (tag_name.len() > target.len()
+                        && tag_name
+                            .get(..target.len())
+                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(target))
+                        && tag_name.as_bytes().get(target.len()) == Some(&b':'))
+            }
+            TagPredicate::Contains(needle) => compile_search_regex(&text_regex(needle, false))
+                .is_ok_and(|re| re.is_match(tag_name)),
+            TagPredicate::Regex(pattern) => {
+                compile_search_regex(pattern).is_ok_and(|re| re.is_match(tag_name))
+            }
+        }
+    }
+}
+
+/// Parses `query` and returns every `tag` predicate in it (including inside nested link queries).
+pub(crate) fn extract_tag_predicates(query: &str) -> Result<Vec<TagPredicate>, crate::Error> {
+    fn collect(tree: &TokenTree<'_>, out: &mut Vec<TagPredicate>) {
+        match tree {
+            TokenTree::Cons(op @ (Op::Equal | Op::Tilde), children) if children.len() == 2 => {
+                let is_tag = matches!(
+                    &children[0],
+                    TokenTree::Atom(Atom::Field(f), _) if f.as_ref() == "tag"
+                );
+                if is_tag {
+                    match (op, &children[1]) {
+                        (Op::Equal, TokenTree::Atom(atom, _)) => {
+                            if let Some((text, _)) = atom_as_text(atom) {
+                                out.push(TagPredicate::Exact(text));
+                            }
+                        }
+                        (Op::Tilde, TokenTree::Atom(Atom::Regex(r), _)) => {
+                            out.push(TagPredicate::Regex(r.to_string()));
+                        }
+                        (Op::Tilde, TokenTree::Atom(atom, _)) => {
+                            if let Some((text, _)) = atom_as_text(atom) {
+                                out.push(TagPredicate::Contains(text));
+                            }
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+                for child in children {
+                    collect(child, out);
+                }
+            }
+            TokenTree::Cons(_, children) => {
+                for child in children {
+                    collect(child, out);
+                }
+            }
+            TokenTree::Atom(_, _) => {}
+        }
+    }
+    let tree = Parser::new(query)
+        .parse_expression()
+        .map_err(search_error(query))?;
+    let mut out = Vec::new();
+    collect(&tree, &mut out);
+    Ok(out)
 }
 
 impl Evaluate for Atom<'_> {
@@ -3149,7 +4166,7 @@ impl Evaluate for Atom<'_> {
                 context.params.push((*field).to_string());
                 Ok(())
             }
-            Atom::String(s) | Atom::Word(s) => {
+            Atom::String(s) | Atom::Word(s) | Atom::DateLiteral(s) => {
                 context.value_type = Some(FieldType::String);
                 context.params.push(s.to_string());
                 Ok(())
@@ -3167,30 +4184,6 @@ impl Evaluate for Atom<'_> {
             Atom::Boolean(b) => {
                 context.value_type = Some(FieldType::Boolean);
                 context.params.push(b.to_string());
-                Ok(())
-            }
-            Atom::DateTime(d) => {
-                context.value_type = Some(FieldType::DateTime);
-                context.params.push(d.timestamp().to_string());
-                Ok(())
-            }
-            Atom::Date(d) => {
-                context.value_type = Some(FieldType::DateTime);
-                let sql = local_day_start_sql(*d, 0, context.zone()?);
-                context.params.push(sql);
-                Ok(())
-            }
-            Atom::LocalDateTime(d) => {
-                context.value_type = Some(FieldType::DateTime);
-                let zone = context.zone()?;
-                context.params.push(if zone.is_server() {
-                    format!(
-                        "(SELECT CAST(strftime('%s', '{}', 'utc') AS INTEGER))",
-                        d.format("%Y-%m-%d %H:%M:%S")
-                    )
-                } else {
-                    zone.to_utc(*d).timestamp().to_string()
-                });
                 Ok(())
             }
             Atom::RelativeDate(d) => {
@@ -3279,7 +4272,11 @@ mod tests {
         let order = |query| Evaluator::new(query).card_order_by().unwrap();
         assert_eq!(
             order("tag=a sort_by_desc=c.difficulty sort_by_asc=c.due"),
-            ["c.difficulty DESC", "c.due ASC"]
+            [
+                "((CASE WHEN c.state != 0 THEN c.difficulty END)) IS NULL ASC",
+                "(CASE WHEN c.state != 0 THEN c.difficulty END) DESC",
+                "c.due ASC",
+            ]
         );
         assert_eq!(order("tag=a"), Vec::<String>::new());
         // A sort inside a limited branch only picks what the branch keeps
@@ -3304,7 +4301,7 @@ mod tests {
             ),
             (
                 "c.desired_retention!=0.9",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE NOT (c.desired_retention BETWEEN 0.899999 AND 0.900001) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE NOT EXISTS (SELECT 1 FROM (SELECT 1) LEFT JOIN card c ON c.note_id = n.id WHERE c.desired_retention BETWEEN 0.899999 AND 0.900001) ORDER BY n.id ASC",
             ),
             // Only data search - no joins needed
             (
@@ -3314,45 +4311,45 @@ mod tests {
             // Card count
             (
                 "c.count=2",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE (SELECT COUNT(*) FROM card c2 WHERE c2.note_id = n.id) = 2 ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE (SELECT COUNT(*) FROM card c2 WHERE c2.note_id = n.id) = 2 ORDER BY n.id ASC",
             ),
             (
                 "dog c.count>=2",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE (n.data REGEXP text(word dog) AND (SELECT COUNT(*) FROM card c2 WHERE c2.note_id = n.id) >= 2) ORDER BY rank(\"dog\"*), n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE (n.data REGEXP text(word dog) AND (SELECT COUNT(*) FROM card c2 WHERE c2.note_id = n.id) >= 2) ORDER BY rank(\"dog\"*), n.id ASC",
             ),
-            // Tag search - needs tag joins and special field matching syntax
+            // Tag search - checks note tags and correlated card tags without outer card join
             (
                 "tag=math",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) ORDER BY n.id ASC",
             ),
             (
                 r#"tag="math:measure-theory:homework""#,
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math:measure-theory:homework' OR t.name LIKE 'math:measure-theory:homework:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'math:measure-theory:homework' OR t.name LIKE 'math:measure-theory:homework:%'))) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math:measure-theory:homework' OR t.name LIKE 'math:measure-theory:homework:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'math:measure-theory:homework' OR t.name LIKE 'math:measure-theory:homework:%'))) ORDER BY n.id ASC",
             ),
             // Exclude tag
             (
                 "-tag=math",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE NOT ((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')))) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE NOT ((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')))) ORDER BY n.id ASC",
             ),
             // linked_to_note
             (
                 "linked_to_note=gir",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN note_link nl ON n.id = nl.parent_note_id WHERE EXISTS (SELECT 1 FROM note_link nl WHERE nl.parent_note_id = n.id AND nl.linked_note_id = 76967537148) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE EXISTS (SELECT 1 FROM note_link nl WHERE nl.parent_note_id = n.id AND nl.linked_note_id = 76967537148) ORDER BY n.id ASC",
             ),
             // Exclude linked_to_note
             (
                 "-linked_to_note=gir",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN note_link nl ON n.id = nl.parent_note_id WHERE NOT (EXISTS (SELECT 1 FROM note_link nl WHERE nl.parent_note_id = n.id AND nl.linked_note_id = 76967537148)) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE NOT (EXISTS (SELECT 1 FROM note_link nl WHERE nl.parent_note_id = n.id AND nl.linked_note_id = 76967537148)) ORDER BY n.id ASC",
             ),
             // linked_to_keyword
             (
                 r#"linked_to_keyword="foo""#,
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN note_link nl ON n.id = nl.parent_note_id WHERE EXISTS (SELECT 1 FROM note_link nl WHERE nl.parent_note_id = n.id AND nl.searched_keyword = 'foo') ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE EXISTS (SELECT 1 FROM note_link nl WHERE nl.parent_note_id = n.id AND nl.searched_keyword = 'foo') ORDER BY n.id ASC",
             ),
             // linked_from_note
             (
                 "linked_from_note=a",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN note_link nl ON n.id = nl.parent_note_id WHERE EXISTS (SELECT 1 FROM note_link nl WHERE nl.linked_note_id = n.id AND nl.parent_note_id = 10460353203) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE EXISTS (SELECT 1 FROM note_link nl WHERE nl.linked_note_id = n.id AND nl.parent_note_id = 10460353203) ORDER BY n.id ASC",
             ),
             // Note ids, in any case, compared in the order of their letters
             (
@@ -3366,21 +4363,21 @@ mod tests {
             // Convert types
             (
                 "tag=2 or tag=true",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE ((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE '2' OR t.name LIKE '2:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE '2' OR t.name LIKE '2:%'))) OR (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'true' OR t.name LIKE 'true:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'true' OR t.name LIKE 'true:%')))) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE ((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE '2' OR t.name LIKE '2:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE '2' OR t.name LIKE '2:%'))) OR (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'true' OR t.name LIKE 'true:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'true' OR t.name LIKE 'true:%')))) ORDER BY n.id ASC",
             ),
-            // Card search - needs card join
+            // Card search - negated card field uses NOT EXISTS on note searches
             (
                 "-card.scheduler_buried=true",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE NOT (c.special_state IS 3) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE NOT EXISTS (SELECT 1 FROM (SELECT 1) LEFT JOIN card c ON c.note_id = n.id WHERE c.special_state IS 3) ORDER BY n.id ASC",
             ),
             // Complex query - needs multiple joins
             (
                 "dog and tag=math and -card.suspended=true",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE ((n.data REGEXP text(word dog) AND (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')))) AND NOT (c.special_state IS 1)) ORDER BY rank(\"dog\"*), n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE ((n.data REGEXP text(word dog) AND (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')))) AND NOT EXISTS (SELECT 1 FROM (SELECT 1) LEFT JOIN card c ON c.note_id = n.id WHERE c.special_state IS 1)) ORDER BY rank(\"dog\"*), n.id ASC",
             ),
             (
                 "dog and tag=math and card.suspended=false",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE ((n.data REGEXP text(word dog) AND (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')))) AND c.special_state IS NOT 1) ORDER BY rank(\"dog\"*), n.id ASC",
+                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE ((n.data REGEXP text(word dog) AND (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')))) AND c.special_state IS NOT 1) ORDER BY rank(\"dog\"*), n.id ASC",
             ),
             // Custom data - no joins needed
             (
@@ -3395,7 +4392,7 @@ mod tests {
             // A path on its own: the key is there and isn't `false` or `null`
             (
                 "custom_data.flag -card.custom_data.a.b[0]",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE (COALESCE(json_type(n.custom_data, '$.flag') NOT IN ('false', 'null'), 0) AND NOT (COALESCE(json_type(c.custom_data, '$.a.b[0]') NOT IN ('false', 'null'), 0))) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE (COALESCE(json_type(n.custom_data, '$.flag') NOT IN ('false', 'null'), 0) AND NOT EXISTS (SELECT 1 FROM (SELECT 1) LEFT JOIN card c ON c.note_id = n.id WHERE COALESCE(json_type(c.custom_data, '$.a.b[0]') NOT IN ('false', 'null'), 0))) ORDER BY n.id ASC",
             ),
             (
                 "-custom_data.a.b=true c.custom_data.array[0].key>=1",
@@ -3412,7 +4409,7 @@ mod tests {
             ),
             (
                 "tag~re:\"^math\"",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND t.name REGEXP '^math') OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND t.name REGEXP '^math')) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND t.name REGEXP '^math') OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND t.name REGEXP '^math')) ORDER BY n.id ASC",
             ),
             // Negated groups
             (
@@ -3421,15 +4418,15 @@ mod tests {
             ),
             (
                 "-(tag=math or dog)",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE NOT (((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) OR n.data REGEXP text(word dog))) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE NOT (((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) OR n.data REGEXP text(word dog))) ORDER BY n.id ASC",
             ),
             (
                 "-(tag=math and data~foo)",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE NOT (((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) AND n.data REGEXP text(word foo))) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE NOT (((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) AND n.data REGEXP text(word foo))) ORDER BY n.id ASC",
             ),
             (
                 "tag=math and -(data~re:\"20[0-9][0-9]-(fall|winter)-[0-9]+\" or data~re:\"fall[0-9][0-9]-sol[0-9]-[0-9]+\")",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE ((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) AND NOT ((n.data REGEXP '20[0-9][0-9]-(fall|winter)-[0-9]+' OR n.data REGEXP 'fall[0-9][0-9]-sol[0-9]-[0-9]+'))) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE ((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) AND NOT ((n.data REGEXP '20[0-9][0-9]-(fall|winter)-[0-9]+' OR n.data REGEXP 'fall[0-9][0-9]-sol[0-9]-[0-9]+'))) ORDER BY n.id ASC",
             ),
             // Values are quoted and LIKE wildcards are matched literally.
             (
@@ -3442,7 +4439,7 @@ mod tests {
             ),
             (
                 r#"custom_data["a's key"]>=1 tag="a_b""#,
-                r#"SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE (COALESCE(json_extract(n.custom_data, '$."a''s key"') >= 1, 0) AND (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'a\_b' ESCAPE '\' OR t.name LIKE 'a\_b:%' ESCAPE '\')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'a\_b' ESCAPE '\' OR t.name LIKE 'a\_b:%' ESCAPE '\')))) ORDER BY n.id ASC"#,
+                r#"SELECT DISTINCT n.id FROM note n WHERE (COALESCE(json_extract(n.custom_data, '$."a''s key"') >= 1, 0) AND (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'a\_b' ESCAPE '\' OR t.name LIKE 'a\_b:%' ESCAPE '\')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'a\_b' ESCAPE '\' OR t.name LIKE 'a\_b:%' ESCAPE '\')))) ORDER BY n.id ASC"#,
             ),
             // Words that start with a keyword, numbers and bare boolean fields
             (
@@ -3452,12 +4449,12 @@ mod tests {
             // Card states by name
             (
                 "c.state=new or c.state!=Review",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE (c.state = 0 /* new */ OR NOT (c.state = 2 /* review */)) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE (c.state = 0 /* new */ OR NOT EXISTS (SELECT 1 FROM (SELECT 1) LEFT JOIN card c ON c.note_id = n.id WHERE c.state = 2 /* review */)) ORDER BY n.id ASC",
             ),
             // `!=` and `not` negate
             (
                 "c.state!=0 not dog",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE (NOT (c.state = 0 /* new */) AND NOT (n.data REGEXP text(word dog))) ORDER BY n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE (NOT EXISTS (SELECT 1 FROM (SELECT 1) LEFT JOIN card c ON c.note_id = n.id WHERE c.state = 0 /* new */) AND NOT (n.data REGEXP text(word dog))) ORDER BY n.id ASC",
             ),
             // `and` binds tighter than `or`
             (
@@ -3686,10 +4683,10 @@ mod tests {
                 "created_at>=2026-10-17T12:00:00Z",
                 "SELECT DISTINCT n.id FROM note n WHERE n.created_at >= 1792238400 ORDER BY n.id ASC".to_string(),
             ),
-            // Against text, a date is text.
+            // Against text, a date is text (and ranked like a bare date word).
             (
                 "data~2026-10-17",
-                "SELECT DISTINCT n.id FROM note n WHERE n.data REGEXP text(word 2026-10-17) ORDER BY n.id ASC".to_string(),
+                "SELECT DISTINCT n.id FROM note n WHERE n.data REGEXP text(word 2026-10-17) ORDER BY rank(\"2026 10 17\"*), n.id ASC".to_string(),
             ),
             (
                 "-created_at>=now-12h",
@@ -4300,7 +5297,11 @@ mod tests {
                 .map(|l| l.parse::<NoteId>().unwrap())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(notes("-c.user_buried").await, ids(&["a", "b", "c"]));
+        // `-c.user_buried` on notes is the exact complement of `c.user_buried`, while
+        // `c.user_buried=false` finds notes having a non-buried card.
+        assert_eq!(notes("c.user_buried").await, ids(&["a"]));
+        assert_eq!(notes("-c.user_buried").await, ids(&["b", "c"]));
+        assert_eq!(notes("c.user_buried=false").await, ids(&["a", "b", "c"]));
         assert_eq!(notes("-c.suspended").await, ids(&["a", "b"]));
     }
 
@@ -4633,7 +5634,7 @@ mod tests {
             "٣d",
         ];
         for word in ["cat", "électron", "_x", "3d", "²x", "٣d", "çat"] {
-            let marked = get_or_compile_regex(&text_regex(word, true)).unwrap();
+            let marked = compile_search_regex(&text_regex(word, true)).unwrap();
             for text in texts {
                 let in_sql: bool = sqlx::query_scalar("SELECT ? REGEXP ?")
                     .bind(text)
@@ -4641,11 +5642,7 @@ mod tests {
                     .fetch_one(&pool)
                     .await
                     .unwrap();
-                assert_eq!(
-                    in_sql,
-                    marked.is_match(text).unwrap(),
-                    "`{word}` in {text:?}"
-                );
+                assert_eq!(in_sql, marked.is_match(text), "`{word}` in {text:?}");
             }
         }
     }
@@ -4787,10 +5784,10 @@ mod tests {
                 "sort_by_asc=id",
                 "SELECT DISTINCT n.id FROM note n ORDER BY n.id ASC",
             ),
-            // Sort by card field
+            // Sort by card field (new cards have no stability/difficulty and come last)
             (
                 "sort_by_asc=c.stability",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id ORDER BY c.stability ASC, n.id ASC",
+                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id ORDER BY ((CASE WHEN c.state != 0 THEN c.stability END)) IS NULL ASC, (CASE WHEN c.state != 0 THEN c.stability END) ASC, n.id ASC",
             ),
             // Sort by card due date
             (
@@ -4800,7 +5797,7 @@ mod tests {
             // Sort by numeric card fields
             (
                 "sort_by_asc=c.difficulty",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id ORDER BY c.difficulty ASC, n.id ASC",
+                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id ORDER BY ((CASE WHEN c.state != 0 THEN c.difficulty END)) IS NULL ASC, (CASE WHEN c.state != 0 THEN c.difficulty END) ASC, n.id ASC",
             ),
             (
                 "sort_by_desc=c.desired_retention",
@@ -4819,46 +5816,41 @@ mod tests {
             // Sort by card count
             (
                 "sort_by_asc=c.count",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id ORDER BY (SELECT COUNT(*) FROM card c2 WHERE c2.note_id = n.id) ASC, n.id ASC",
+                "SELECT DISTINCT n.id FROM note n ORDER BY (SELECT COUNT(*) FROM card c2 WHERE c2.note_id = n.id) ASC, n.id ASC",
             ),
             // Several fields in one sort
             (
                 "sort_by_asc=c.due,c.stability sort_by_desc=\"created_at, id\"",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id ORDER BY c.due ASC, c.stability ASC, n.created_at DESC, n.id DESC",
+                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id ORDER BY c.due ASC, ((CASE WHEN c.state != 0 THEN c.stability END)) IS NULL ASC, (CASE WHEN c.state != 0 THEN c.stability END) ASC, n.created_at DESC, n.id DESC",
             ),
             // Multiple sorts
             (
                 "sort_by_desc=c.stability sort_by_asc=c.id",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id ORDER BY c.stability DESC, c.id ASC, n.id ASC",
+                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id ORDER BY ((CASE WHEN c.state != 0 THEN c.stability END)) IS NULL ASC, (CASE WHEN c.state != 0 THEN c.stability END) DESC, c.id ASC, n.id ASC",
             ),
             // Sort combined with WHERE clause
             (
                 "tag=math sort_by_asc=created_at",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) ORDER BY n.created_at ASC, n.id ASC",
+                "SELECT DISTINCT n.id FROM note n WHERE (EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) ORDER BY n.created_at ASC, n.id ASC",
             ),
             (
                 "c.stability>=2 sort_by_desc=c.due",
                 "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE c.stability >= 2 ORDER BY c.due DESC, n.id ASC",
             ),
-            // Sort with linked_to_note field
-            (
-                "sort_by_asc=linked_to_note",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN note_link nl ON n.id = nl.parent_note_id ORDER BY n.id ASC",
-            ),
             // Sort with linked_to_keyword field
             (
                 "sort_by_asc=linked_to_keyword",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN note_link nl ON n.id = nl.parent_note_id ORDER BY (SELECT min(nl.searched_keyword) FROM note_link nl WHERE nl.parent_note_id = n.id) ASC, n.id ASC",
+                "SELECT DISTINCT n.id FROM note n ORDER BY ((SELECT min(nl.searched_keyword) FROM note_link nl WHERE nl.parent_note_id = n.id)) IS NULL ASC, (SELECT min(nl.searched_keyword) FROM note_link nl WHERE nl.parent_note_id = n.id) ASC, n.id ASC",
             ),
             // Sort with parenthesis
             (
-                "(tag=math and c.stability>=2) sort_by_asc=linked_to_note",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id LEFT JOIN note_link nl ON n.id = nl.parent_note_id WHERE ((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) AND c.stability >= 2) ORDER BY n.id ASC",
+                "(tag=math and c.stability>=2) sort_by_asc=created_at",
+                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE ((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) AND c.stability >= 2) ORDER BY n.created_at ASC, n.id ASC",
             ),
             // The following should be equivalent to the one above.
             (
-                "tag=math and (c.stability>=2 sort_by_asc=linked_to_note)",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id LEFT JOIN note_link nl ON n.id = nl.parent_note_id WHERE ((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card_tag ct JOIN tag t ON ct.tag_id = t.id WHERE ct.card_id = c.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) AND c.stability >= 2) ORDER BY n.id ASC",
+                "tag=math and (c.stability>=2 sort_by_asc=created_at)",
+                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id WHERE ((EXISTS (SELECT 1 FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%')) OR EXISTS (SELECT 1 FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id AND (t.name LIKE 'math' OR t.name LIKE 'math:%'))) AND c.stability >= 2) ORDER BY n.created_at ASC, n.id ASC",
             ),
         ];
 
@@ -4884,15 +5876,15 @@ mod tests {
                 "sort_by_asc=parser_name",
                 "SELECT DISTINCT n.id FROM note n LEFT JOIN parser p ON n.parser_id = p.id ORDER BY p.name ASC, n.id ASC",
             ),
-            // Sort by keyword (subquery min)
+            // Sort by keyword (subquery min, NULLs last)
             (
                 "sort_by_desc=keyword",
-                "SELECT DISTINCT n.id FROM note n ORDER BY (SELECT min(nk.keyword) FROM note_keyword nk WHERE nk.note_id = n.id) DESC, n.id ASC",
+                "SELECT DISTINCT n.id FROM note n ORDER BY ((SELECT min(nk.keyword) FROM note_keyword nk WHERE nk.note_id = n.id)) IS NULL ASC, (SELECT min(nk.keyword) FROM note_keyword nk WHERE nk.note_id = n.id) DESC, n.id ASC",
             ),
-            // Sort by tag (subquery min)
+            // Sort by tag (subquery min across note & card tags, NULLs last)
             (
                 "sort_by_asc=tag",
-                "SELECT DISTINCT n.id FROM note n LEFT JOIN card c ON n.id = c.note_id ORDER BY (SELECT min(t.name) FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id) ASC, n.id ASC",
+                "SELECT DISTINCT n.id FROM note n ORDER BY ((SELECT min(name) FROM (SELECT t.name FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id UNION ALL SELECT t.name FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id))) IS NULL ASC, (SELECT min(name) FROM (SELECT t.name FROM note_tag nt JOIN tag t ON nt.tag_id = t.id WHERE nt.note_id = n.id UNION ALL SELECT t.name FROM card c2 JOIN card_tag ct ON ct.card_id = c2.id JOIN tag t ON ct.tag_id = t.id WHERE c2.note_id = n.id)) ASC, n.id ASC",
             ),
             // Sort by data
             (
@@ -4979,7 +5971,7 @@ n.data REGEXP text(word cat)) ORDER BY rank(\"dog\"* OR \"cat\"*), n.id ASC",
                 "(dog sort_by_desc=c.stability limit=2) or (cat limit=1) limit=10",
                 EvaluatorReturnItemType::CardIds,
                 "SELECT DISTINCT c.id FROM card c LEFT JOIN note n ON n.id = c.note_id WHERE (\
-c.id IN (SELECT DISTINCT c.id FROM card c LEFT JOIN note n ON n.id = c.note_id WHERE n.data REGEXP text(word dog) ORDER BY c.stability DESC, c.id ASC LIMIT 2) OR \
+c.id IN (SELECT DISTINCT c.id FROM card c LEFT JOIN note n ON n.id = c.note_id WHERE n.data REGEXP text(word dog) ORDER BY ((CASE WHEN c.state != 0 THEN c.stability END)) IS NULL ASC, (CASE WHEN c.state != 0 THEN c.stability END) DESC, c.id ASC LIMIT 2) OR \
 c.id IN (SELECT DISTINCT c.id FROM card c LEFT JOIN note n ON n.id = c.note_id WHERE n.data REGEXP text(word cat) ORDER BY c.due ASC, n.created_at ASC, c.id ASC LIMIT 1)) ORDER BY c.due ASC, n.created_at ASC, c.id ASC LIMIT 10",
             ),
             // Limited groups can nest
@@ -5186,7 +6178,7 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
             .parser
             .parse_expression()
             .unwrap();
-        let patterns = extract_cloze_patterns(&tree);
+        let patterns = extract_cloze_conditions(&tree).unwrap();
         assert_eq!(patterns.len(), 1);
         assert!(patterns[0].matches("a proof of X"));
         assert!(patterns[0].matches("a PRÖOF of X"));
@@ -5194,7 +6186,7 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
 
         // Without quotes, it is the start of a word.
         let tree = Parser::new("c.cloze~roof").parse_expression().unwrap();
-        let patterns = extract_cloze_patterns(&tree);
+        let patterns = extract_cloze_conditions(&tree).unwrap();
         assert!(patterns[0].matches("a roofer"));
         assert!(!patterns[0].matches("a proof"));
 
@@ -5202,7 +6194,7 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
             .parser
             .parse_expression()
             .unwrap();
-        let patterns = extract_cloze_patterns(&tree);
+        let patterns = extract_cloze_conditions(&tree).unwrap();
         assert_eq!(patterns.len(), 1);
         assert!(patterns[0].matches("#cl[hidden]"));
         assert!(!patterns[0].matches("not a cloze"));
@@ -5262,6 +6254,7 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
             EvaluatorReturnItemType::CardIds,
             false,
             None,
+            None,
             false,
         )
         .unwrap();
@@ -5280,6 +6273,7 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
             EvaluatorReturnItemType::CardIds,
             false,
             None,
+            None,
             false,
         )
         .unwrap();
@@ -5292,5 +6286,390 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
             !sql1.contains("WHERE 1"),
             "No bare tautology expected in cloze-free disjunct: {sql1}"
         );
+    }
+
+    #[sqlx::test]
+    async fn cloze_searches_notes_negation_exact_limit_and_non_word_values(
+        pool_options: sqlx::sqlite::SqlitePoolOptions,
+        options: sqlx::sqlite::SqliteConnectOptions,
+    ) {
+        let pool = crate::helpers::pool_with_regexp(pool_options, options).await;
+        let exec = async |sql: &str| {
+            sqlx::query(AssertSqlSafe(sql))
+                .execute(&pool)
+                .await
+                .unwrap();
+        };
+        exec("INSERT INTO parser (id, name, usn) VALUES (1, 'markdown', -1)").await;
+        // `a`: 2 clozes separated by >500 bytes so card 2's cloze context doesn't include "Paris"
+        // `b`: 1 cloze ("{{2024}}")
+        // `c`: cardless note (no clozes)
+        let spacer = " ".repeat(600);
+        let note_a = format!("Capital {{{{Paris}}}}{spacer}{{{{Lyon}}}}");
+        let notes = [
+            ("a", note_a.as_str(), vec![(1, 100), (2, 200)]),
+            ("b", "{{2024}}", vec![(3, 50)]),
+            ("c", "Plain note without clozes", vec![]),
+        ];
+        for (letters, data, cards) in notes {
+            let note_id = letters.parse::<NoteId>().unwrap().packed();
+            exec(&format!(
+                "INSERT INTO note (id, data, created_at, updated_at, custom_data, parser_id, usn) VALUES ({note_id}, '{data}', 0, 0, '{{}}', 1, -1)"
+            ))
+            .await;
+            for (card_id, due) in cards {
+                let order = if card_id == 2 { 2 } else { 1 };
+                exec(&format!(
+                    r#"INSERT INTO card (id, note_id, "order", back_type, due, stability, difficulty,
+                       desired_retention, state, custom_data, created_at, updated_at, usn, stability_fast)
+                       VALUES ({card_id}, {note_id}, {order}, 1, {due}, 1, 5, 0.9, 2, '{{}}', strftime('%s', 'now'), strftime('%s', 'now'), -1, 1)"#
+                ))
+                .await;
+            }
+        }
+
+        let cards = async |q: &str| {
+            Evaluator::new(q)
+                .get_card_ids(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("{q}: {e}"))
+        };
+        let note_ids = async |q: &str| {
+            Evaluator::new(q)
+                .get_note_ids(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("{q}: {e}"))
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        // Notes search works for `c.cloze` (both get_note_ids and page_ids).
+        assert_eq!(note_ids("c.cloze~Paris").await, ["a"]);
+        let (total, ids) = Evaluator::new("c.cloze~Paris")
+            .page_ids(&pool, QueryReturnItemType::Notes, 0, 10)
+            .await
+            .unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(ids, ["a".parse::<NoteId>().unwrap().packed()]);
+
+        // Negation on Cards and Notes (exact complement, including cardless notes!).
+        assert_eq!(cards("-c.cloze~Paris").await, [3, 2]);
+        assert_eq!(cards("c.cloze!=Paris").await, [3, 1, 2]);
+        assert_eq!(cards(r#"c.cloze!="{{2024}}""#).await, [1, 2]);
+        assert_eq!(cards("-(c.cloze~Paris or c.cloze~2024)").await, [2]);
+        assert_eq!(note_ids("-c.cloze~Paris").await, ["b", "c"]);
+        assert_eq!(note_ids("-(c.cloze~Paris or c.cloze~2024)").await, ["c"]);
+
+        // Exact match (`=`) vs contains (`~`).
+        assert_eq!(cards(r#"c.cloze="{{2024}}""#).await, [3]);
+        assert_eq!(cards(r#"c.cloze="Par""#).await, Vec::<i64>::new());
+        assert_eq!(cards(r#"c.cloze~"Par""#).await, [1]);
+
+        // Non-word values (`Integer`) work on `c.cloze`.
+        assert_eq!(cards("c.cloze~2024").await, [3]);
+
+        // Limit is applied AFTER cloze filtering, not before.
+        assert_eq!(cards("c.cloze~Lyon limit=1").await, [2]);
+
+        // Global ordering across OR branches + limit.
+        assert_eq!(
+            cards("c.cloze~Paris or c.cloze~2024 sort_by_desc=c.id limit=1").await,
+            [3]
+        );
+
+        // Invalid regex in c.cloze returns LibraryError::Search.
+        let err = Evaluator::new(r#"c.cloze~re:"[""#)
+            .get_card_ids(&pool)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::Error::Library(LibraryError::Search { .. })
+        ));
+
+        // explain() works for c.cloze on both Cards and Notes.
+        assert!(
+            crate::search::explain("c.cloze~Paris", QueryReturnItemType::Notes)
+                .unwrap()
+                .contains("c.cloze")
+        );
+    }
+
+    #[test]
+    fn date_and_text_lexing_and_validation_fixes() {
+        let eval_notes = |q: &str| Evaluator::new(q).evaluate(EvaluatorReturnItemType::NoteIds);
+
+        // Dash-separated numbers and ISO-looking strings on non-date fields are text, not date errors.
+        for ok in [
+            "tag=1-2-3",
+            "tag=10-20-30",
+            "tag=-2026-10-17",
+            "data~10-20-30",
+            "keyword=2026-10-17T14:30:00Z",
+            "keyword=2026-10-17T14:30",
+            "tag=and",
+            "tag=or",
+            "keyword=AND",
+            "tag=OR",
+            "limit=0",
+            "c.rated",
+            "c.rated[!=today]",
+            "link_relation=Dependent",
+        ] {
+            assert!(eval_notes(ok).is_ok(), "expected `{ok}` to succeed");
+        }
+
+        // Invalid combinations & edge cases are rejected cleanly.
+        for bad in [
+            "data~note[gir].created_at",
+            "created_at~2026-10-17T14:30:00Z",
+            "created_at~2026-10-17T14:30",
+            r#"data~re:"[""#,
+            "()",
+            "tag=tag=b",
+            "c.stability=1e500",
+            "limit=9999999999999999999",
+            "-((tag=a limit=5) or tag=b)",
+            "sort_by_asc=linked_to_note",
+            "sort_by_desc=linked_from_note",
+            "sort_by_asc=prerequisite_of",
+            "sort_by_desc=dependent_of",
+            "link_relation=typo",
+            "prerequisite_of=(tag=a depth<=2 depth<=3)",
+            "prerequisite_of=(tag=a via=(tag=b) via=(tag=c))",
+            "prerequisite_of=(tag=a via=())",
+            "prerequisite_of=(tag=a -depth<=2)",
+            "prerequisite_of>a",
+            "linked_to_note>a",
+        ] {
+            assert!(eval_notes(bad).is_err(), "expected error for `{bad}`");
+        }
+
+        // Invalid regex is also rejected by explain() as LibraryError::Search.
+        let explain_err =
+            crate::search::explain(r#"data~re:"[""#, QueryReturnItemType::Notes).unwrap_err();
+        assert!(matches!(
+            explain_err,
+            crate::Error::Library(LibraryError::Search { .. })
+        ));
+
+        // `id~gir` error mentions "a note id".
+        let err = eval_notes("id~gir").unwrap_err().to_string();
+        assert!(err.contains("a note id"), "unexpected error: {err}");
+
+        // `link_relation` is documented in fields() with its values.
+        let lr = crate::search::fields()
+            .into_iter()
+            .find(|f| f.name == "link_relation")
+            .expect("link_relation in fields()");
+        assert_eq!(lr.values, ["prerequisite", "dependent", "related"]);
+
+        // `reads_positions` detects quoted `"position"` and `field_reads_positions` handles extra_sort.
+        assert!(reads_positions(
+            &Parser::new(r#"sort_by_asc="position""#)
+                .parse_expression()
+                .unwrap()
+        ));
+        assert!(field_reads_positions("position"));
+    }
+
+    #[test]
+    fn escaping_and_quoting_round_trips() {
+        use std::borrow::Cow;
+
+        // Escaped backslash before closing quote, escaped quote, and raw strings.
+        let tree = Parser::new(r#"data="a\\b""#).parse_expression().unwrap();
+        assert_eq!(
+            tree,
+            TokenTree::Cons(
+                Op::Equal,
+                vec![
+                    TokenTree::Atom(Atom::Field(Cow::Borrowed("data")), Span::default()),
+                    TokenTree::Atom(Atom::String(Cow::Borrowed(r"a\b")), Span::default()),
+                ]
+            )
+        );
+        let tree = Parser::new(r#"data="a\\\"b""#).parse_expression().unwrap();
+        assert_eq!(
+            tree,
+            TokenTree::Cons(
+                Op::Equal,
+                vec![
+                    TokenTree::Atom(Atom::Field(Cow::Borrowed("data")), Span::default()),
+                    TokenTree::Atom(Atom::String(Cow::Borrowed(r#"a\"b"#)), Span::default()),
+                ]
+            )
+        );
+        let tree = Parser::new(r##"data=#"foo\"#"##)
+            .parse_expression()
+            .unwrap();
+        assert_eq!(
+            tree,
+            TokenTree::Cons(
+                Op::Equal,
+                vec![
+                    TokenTree::Atom(Atom::Field(Cow::Borrowed("data")), Span::default()),
+                    TokenTree::Atom(Atom::String(Cow::Borrowed(r"foo\")), Span::default()),
+                ]
+            )
+        );
+        // Adjacent unquoted word between quoted strings stays Atom::Word, not Atom::String.
+        let tree = Parser::new(r#""a"word"b""#).parse_expression().unwrap();
+        assert_eq!(
+            tree.to_string(),
+            r#"(and (and (~  "a") (~  word)) (~  "b"))"#
+        );
+    }
+
+    #[sqlx::test]
+    async fn multicard_negation_parenthesized_limit_sorting_depth_and_unicode(
+        pool_options: sqlx::sqlite::SqlitePoolOptions,
+        options: sqlx::sqlite::SqliteConnectOptions,
+    ) {
+        let pool = crate::helpers::pool_with_regexp(pool_options, options).await;
+        let exec = async |sql: &str| {
+            sqlx::query(AssertSqlSafe(sql))
+                .execute(&pool)
+                .await
+                .unwrap();
+        };
+        let id = |letters: &str| letters.parse::<NoteId>().unwrap().packed();
+        exec("INSERT INTO parser (id, name, usn) VALUES (1, 'markdown', -1)").await;
+        exec("INSERT INTO tag (id, name, description, auto_delete, created_at, updated_at, usn, reschedule) VALUES (1, 'filtered', '', 0, strftime('%s', 'now'), strftime('%s', 'now'), -1, 1)").await;
+        exec("INSERT INTO tag (id, name, description, auto_delete, created_at, updated_at, usn, reschedule) VALUES (2, 'alpha', '', 0, strftime('%s', 'now'), strftime('%s', 'now'), -1, 1)").await;
+
+        // `a`: 2 cards (1 review with card_tag `filtered`, 2 new with stability=0)
+        // `b`: 1 review card (stability=5, reviewed later than `a`), links to `c`
+        // `c`: cardless note with NFD + Vietnamese + Greek + Cyrillic + number text, links to `d`
+        // `d`: cardless note
+        let nfd_text = "cafe\u{0301} tiếng αθήνα ёж 2024";
+        for (letters, data, created_at) in [
+            ("a", "first note", 100),
+            ("b", "second note", 200),
+            ("c", nfd_text, 300),
+            ("d", "fourth note", 400),
+        ] {
+            sqlx::query(
+                "INSERT INTO note (id, data, created_at, updated_at, custom_data, parser_id, usn) VALUES (?, ?, ?, ?, '{}', 1, -1)",
+            )
+            .bind(id(letters))
+            .bind(data)
+            .bind(created_at)
+            .bind(created_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        // Cards for `a` (id=1 review, id=2 new) and `b` (id=3 review).
+        exec(&format!(
+            r#"INSERT INTO card (id, note_id, "order", back_type, due, stability, difficulty,
+               desired_retention, state, custom_data, created_at, updated_at, usn, stability_fast)
+               VALUES (1, {}, 1, 1, 50, 2.0, 5.0, 0.9, 2, '{{}}', 100, 100, -1, 2.0),
+                      (2, {}, 2, 1, 10, 0.0, 0.0, 0.9, 0, '{{}}', 100, 100, -1, 0.0),
+                      (3, {}, 1, 1, 60, 5.0, 3.0, 0.9, 2, '{{}}', 200, 200, -1, 5.0)"#,
+            id("a"),
+            id("a"),
+            id("b")
+        ))
+        .await;
+        exec("INSERT INTO card_tag (card_id, tag_id) VALUES (1, 1)").await;
+        exec(&format!(
+            "INSERT INTO note_tag (note_id, tag_id) VALUES ({}, 2)",
+            id("b")
+        ))
+        .await;
+        exec("INSERT INTO review_log (card_id, reviewed_at, kind, rating, scheduler_name, previous_state, custom_data, usn) VALUES (1, 1000, 0, 3, 'fsrs', 2, '{}', -1), (3, 2000, 0, 3, 'fsrs', 2, '{}', -1)").await;
+        // Link chain: a -> b -> c -> d
+        for (order, (from, to)) in [("a", "b"), ("b", "c"), ("c", "d")].into_iter().enumerate() {
+            exec(&format!(
+                r#"INSERT INTO note_link (parent_note_id, linked_note_id, "order", searched_keyword, relation) VALUES ({}, {}, {order}, 'k', 0)"#,
+                id(from),
+                id(to)
+            ))
+            .await;
+        }
+
+        let notes = async |q: &str| {
+            Evaluator::new(q)
+                .get_note_ids(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("{q}: {e}"))
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        // Multi-card note `a` has card 1 tagged `filtered` and card 2 untagged: `-tag=filtered` must exclude `a`.
+        assert_eq!(notes("tag=filtered").await, ["a"]);
+        assert_eq!(notes("-tag=filtered").await, ["b", "c", "d"]);
+
+        // Cardless notes `c` and `d` match `-c.state=new` and `-c.due<=today`.
+        assert_eq!(notes("-c.state=new").await, ["b", "c", "d"]);
+        assert_eq!(notes("-c.due<=today").await, ["c", "d"]);
+
+        // Parenthesized limit inside AND.
+        assert_eq!(
+            notes("-tag=alpha and (sort_by_asc=id limit=2)").await,
+            ["a"]
+        );
+
+        // Exact `depth=2` vs `depth<=2`.
+        assert_eq!(notes("prerequisite_of=(id=a depth=2)").await, ["c"]);
+        assert_eq!(notes("prerequisite_of=(id=a depth<=2)").await, ["b", "c"]);
+
+        // Bare `c.rated` and nested `c.rated[>=note[...].created_at]` + missing ref check.
+        assert_eq!(
+            Evaluator::new("c.rated").get_card_ids(&pool).await.unwrap(),
+            [1, 3]
+        );
+        assert_eq!(
+            Evaluator::new("c.rated[>=note[a].created_at]")
+                .get_card_ids(&pool)
+                .await
+                .unwrap(),
+            [1, 3]
+        );
+        assert!(
+            Evaluator::new("c.rated[>=note[zzzzz].created_at]")
+                .get_card_ids(&pool)
+                .await
+                .is_err()
+        );
+
+        // `sort_by_asc=c.stability` and `sort_by_desc=c.stability` put new card 2 last.
+        assert_eq!(
+            Evaluator::new("sort_by_asc=c.stability")
+                .get_card_ids(&pool)
+                .await
+                .unwrap(),
+            [1, 3, 2]
+        );
+        assert_eq!(
+            Evaluator::new("sort_by_desc=c.stability")
+                .get_card_ids(&pool)
+                .await
+                .unwrap(),
+            [3, 1, 2]
+        );
+
+        // `sort_by_desc=c.reviewed` on Notes orders by latest review across all cards of each note.
+        assert_eq!(
+            notes("id=a or id=b sort_by_desc=c.reviewed").await,
+            ["b", "a"]
+        );
+
+        // `sort_by_asc=tag` includes card_tag (`a` has `filtered`, `b` has `alpha`, `c`/`d` untagged last).
+        assert_eq!(notes("sort_by_asc=tag").await, ["b", "a", "c", "d"]);
+
+        // Unicode NFD, Vietnamese, Greek, Cyrillic, and numeric text matching.
+        for q in ["cafe", "tieng", "αθηνα", "еж", "data~2024"] {
+            assert_eq!(notes(q).await, ["c"], "failed query `{q}`");
+            assert!(
+                !text_matches(&text_patterns(q), nfd_text).is_empty(),
+                "text_matches failed for `{q}`"
+            );
+        }
+        assert!(relevance_match(&Parser::new("data~2024").parse_expression().unwrap()).is_some());
     }
 }

@@ -279,7 +279,7 @@ fn match_query_error(error: Error) -> Error {
             Error::Library(LibraryError::Search {
                 message,
                 span,
-                query_field: Some("match_query"),
+                query_field: Some("match_query".to_string()),
             })
         }
         error => error,
@@ -769,7 +769,7 @@ mod tests {
         let error = queue_positions(&pool, request("c.id>0", "bad (("), now)
             .await
             .unwrap_err();
-        assert_eq!(query_field(error), Some("match_query"));
+        assert_eq!(query_field(error).as_deref(), Some("match_query"));
         let error = queue_positions(&pool, request("bad ((", "c.id>0"), now)
             .await
             .unwrap_err();

@@ -85,18 +85,18 @@ impl Iterator for Lexer<'_> {
             Some('!') if self.s.eat_if('=') => just(TokenKind::NotEqual, self.s.cursor()),
             Some(':') => return Some(Err(self.colon_error(cursor_start))),
             Some('~') => just(TokenKind::Tilde, self.s.cursor()),
-            Some(open) if is_quote(open) => match self.parse_string(open, false) {
+            Some(open) if is_quote(open) => match self.parse_string(open, false, cursor_start) {
                 Ok(close_len) => Ok(Token {
-                    kind: TokenKind::String,
+                    kind: TokenKind::QuotedString,
                     span: cursor_start + open.len_utf8()..self.s.cursor() - close_len,
                 }),
                 Err(e) => return Some(Err(e)),
             },
             Some('#') if self.quote_after("") => {
                 let open = self.s.eat()?;
-                match self.parse_string(open, true) {
+                match self.parse_string(open, true, cursor_start) {
                     Ok(close_len) => Ok(Token {
-                        kind: TokenKind::String,
+                        kind: TokenKind::RawString,
                         span: cursor_start + 1 + open.len_utf8()..self.s.cursor() - close_len - 1,
                     }),
                     Err(e) => return Some(Err(e)),
@@ -105,7 +105,7 @@ impl Iterator for Lexer<'_> {
             Some('r') if self.quote_after("e:") => {
                 self.s.eat_if("e:");
                 let open = self.s.eat()?;
-                let close_len = match self.parse_string(open, false) {
+                let close_len = match self.parse_string(open, false, cursor_start) {
                     Ok(close_len) => close_len,
                     Err(e) => return Some(Err(e)),
                 };
@@ -195,6 +195,8 @@ impl Lexer<'_> {
             if matches!(
                 current_token.kind,
                 TokenKind::String
+                    | TokenKind::QuotedString
+                    | TokenKind::RawString
                     | TokenKind::Regex
                     | TokenKind::Integer(_)
                     | TokenKind::Float(_)
@@ -205,7 +207,10 @@ impl Lexer<'_> {
             ) {
                 let add_implied_field = !self.prev_takes_value();
                 if add_implied_field {
-                    if current_token.kind != TokenKind::Regex {
+                    if !matches!(
+                        current_token.kind,
+                        TokenKind::Regex | TokenKind::QuotedString | TokenKind::RawString
+                    ) {
                         current_token.kind = TokenKind::String;
                     }
                     self.buffered.push(Ok(current_token.clone()));
@@ -249,9 +254,10 @@ impl Lexer<'_> {
     fn classify_word(&mut self, start: usize) -> TokenKind {
         let word = self.s.from(start);
         match word {
-            "and" | "AND" => TokenKind::And,
-            "or" | "OR" => TokenKind::Or,
-            // A word for `-`, except as a value, as in `tag=not`.
+            // Logical keywords are only operators when not following a comparison operator, so
+            // `tag=and`, `tag=or`, and `tag=not` search for those tag names.
+            "and" | "AND" if !self.prev_takes_value() => TokenKind::And,
+            "or" | "OR" if !self.prev_takes_value() => TokenKind::Or,
             "not" | "NOT" if !self.prev_takes_value() => TokenKind::Minus,
             "true" => TokenKind::True,
             "false" => TokenKind::False,
@@ -267,6 +273,10 @@ impl Lexer<'_> {
                     kind: TokenKind::Equal,
                     span: end..end,
                 }));
+                TokenKind::Field
+            }
+            // Bare `c.rated` matches cards rated at least once, consistent with `c.rated[today]`.
+            _ if !self.prev_takes_value() && matches!(word, "c.rated" | "card.rated") => {
                 TokenKind::Field
             }
             _ => TokenKind::String,
@@ -332,8 +342,9 @@ impl Lexer<'_> {
             let bracket = self.s.cursor() - 1;
             match self.s.peek() {
                 Some(open) if is_quote(open) => {
+                    let quote_start = self.s.cursor();
                     self.s.eat();
-                    self.parse_string(open, false)?;
+                    self.parse_string(open, false, quote_start)?;
                 }
                 _ => {
                     self.s.eat_while(|c: char| c != ']' && !c.is_whitespace());
@@ -367,16 +378,29 @@ impl Lexer<'_> {
         {
             return Ok(false);
         }
-        self.s.eat_until(|c: char| c == ']' || c.is_whitespace());
-        if !self.s.eat_if(']') {
-            return Err(miette::miette! {
-                labels = vec![LabeledSpan::at(start..self.s.cursor(), "this field")],
-                help = "Write the time with no spaces, as in `c.rated[>=today-7d]`",
-                "Missing `]` after the time",
+        let mut depth = 1_usize;
+        while let Some(c) = self.s.peek() {
+            if c.is_whitespace() {
+                break;
             }
-            .with_source_code(self.s.string().to_string()));
+            self.s.eat();
+            match c {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(true);
+                    }
+                }
+                _ => {}
+            }
         }
-        Ok(true)
+        Err(miette::miette! {
+            labels = vec![LabeledSpan::at(start..self.s.cursor(), "this field")],
+            help = "Write the time with no spaces, as in `c.rated[>=today-7d]`",
+            "Missing `]` after the time",
+        }
+        .with_source_code(self.s.string().to_string()))
     }
 
     /// The error for a `:` at `start`, which is never valid outside quotes.
@@ -398,33 +422,34 @@ impl Lexer<'_> {
             .is_some_and(is_quote)
     }
 
-    /// Consumes the rest of a string opened by `open`, returning the byte length of the closing quote.
+    /// Consumes the rest of a string opened by `open` at `open_start`, returning the byte length
+    /// of the closing quote.
     ///
-    /// A string opened with a straight quote is only closed by a straight quote. A string opened with a curly quote
-    /// (e.g. from a phone keyboard's smart punctuation) is closed by any double quote.
-    fn parse_string(&mut self, open: char, hash_quote: bool) -> Result<usize, Error> {
-        let mut result = String::new();
+    /// A string opened with a straight quote is only closed by a straight quote. A string opened
+    /// with a curly quote (e.g. from a phone keyboard's smart punctuation) is closed by any double
+    /// quote. Raw hash-quoted strings (`#"..."#`) treat backslashes literally.
+    fn parse_string(
+        &mut self,
+        open: char,
+        hash_quote: bool,
+        open_start: usize,
+    ) -> Result<usize, Error> {
         while let Some(c) = self.s.eat() {
             match c {
                 c if c == '"' || (open != '"' && is_quote(c)) => {
                     if !hash_quote || self.s.eat_if('#') {
                         return Ok(c.len_utf8());
                     }
-                    result.push(c);
                 }
-                '\\' => {
-                    if let Some(c) = self.s.eat() {
-                        result.push(c);
-                    }
+                '\\' if !hash_quote => {
+                    let _ = self.s.eat();
                 }
-                _ => {
-                    result.push(c);
-                }
+                _ => {}
             }
         }
         let err = StringTerminationError {
             src: self.s.string().to_string(),
-            err_span: SourceSpan::from(self.s.cursor()..self.s.string().len()),
+            err_span: SourceSpan::from(open_start..self.s.string().len()),
         };
         Err(err.into())
     }
@@ -441,7 +466,8 @@ impl Lexer<'_> {
 
         self.s.eat_while(char::is_ascii_digit);
         let mut is_date = false;
-        if self.s.eat_if('-') {
+        // Dates never start with `-` (so `tag=-2026-10-17` stays a word).
+        if c != '-' && self.s.eat_if('-') {
             self.s.eat_while(char::is_ascii_digit);
             if self.s.eat_if('-') {
                 self.s.eat_while(char::is_ascii_digit);
@@ -471,7 +497,9 @@ impl Lexer<'_> {
             TokenKind::Date
         } else if let Ok(n) = text.parse::<i64>() {
             TokenKind::Integer(n)
-        } else if let Ok(n) = text.parse::<f64>() {
+        } else if let Ok(n) = text.parse::<f64>()
+            && n.is_finite()
+        {
             TokenKind::Float(n)
         } else {
             TokenKind::String
@@ -489,22 +517,6 @@ impl Lexer<'_> {
             return self.buffered.last();
         }
         None
-    }
-
-    pub(crate) fn extract_tag_dependencies(&mut self) -> Result<Vec<String>, miette::Error> {
-        let tokens = self
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .map(|t| (t.kind, &self.s.string()[t.span]))
-            .collect::<Vec<_>>();
-        let mut tag_values = Vec::new();
-        for window in tokens.windows(3) {
-            if let [(TokenKind::Field, "tag"), _, (TokenKind::String, value)] = window {
-                tag_values.push((*value).to_string());
-            }
-        }
-        Ok(tag_values)
     }
 }
 
@@ -566,11 +578,11 @@ mod tests {
                 (TokenKind::Or, "or"),
                 (TokenKind::Field, "tag"),
                 (TokenKind::Tilde, "~"),
-                (TokenKind::String, "math test"),
+                (TokenKind::QuotedString, "math test"),
                 (TokenKind::Or, "or"),
                 (TokenKind::Field, "tag"),
                 (TokenKind::Tilde, "~"),
-                (TokenKind::String, "dog.*[^1] park"),
+                (TokenKind::QuotedString, "dog.*[^1] park"),
             ]
         );
     }
@@ -591,11 +603,11 @@ mod tests {
             vec![
                 (TokenKind::Field, "tag"),
                 (TokenKind::Tilde, "~"),
-                (TokenKind::String, "math \\\"test"),
+                (TokenKind::QuotedString, "math \\\"test"),
                 (TokenKind::And, "and"),
                 (TokenKind::Field, "tag"),
                 (TokenKind::Tilde, "~"),
-                (TokenKind::String, "math \"test"),
+                (TokenKind::RawString, "math \"test"),
                 (TokenKind::And, "and"),
                 (TokenKind::LeftParen, "("),
                 (TokenKind::Field, "c.stability"),
@@ -816,12 +828,12 @@ mod tests {
             vec![
                 (TokenKind::Field, "tag"),
                 (TokenKind::Equal, "="),
-                (TokenKind::String, "real-analysis-1"),
+                (TokenKind::QuotedString, "real-analysis-1"),
                 (TokenKind::And, ""),
                 (TokenKind::Minus, "-"),
                 (TokenKind::Field, "data"),
                 (TokenKind::Tilde, "~"),
-                (TokenKind::String, "Prove"),
+                (TokenKind::QuotedString, "Prove"),
             ]
         );
     }
@@ -867,7 +879,7 @@ mod tests {
             vec![
                 (TokenKind::Field, "tag"),
                 (TokenKind::Equal, "="),
-                (TokenKind::String, "math:measure-theory:homework"),
+                (TokenKind::QuotedString, "math:measure-theory:homework"),
             ]
         );
     }
@@ -888,11 +900,11 @@ mod tests {
             vec![
                 (TokenKind::Field, "tag"),
                 (TokenKind::Equal, "="),
-                (TokenKind::String, "math:homework"),
+                (TokenKind::QuotedString, "math:homework"),
                 (TokenKind::And, ""),
                 (TokenKind::Field, ""),
                 (TokenKind::Tilde, ""),
-                (TokenKind::String, "a \"b\u{201D}"),
+                (TokenKind::RawString, "a \"b\u{201D}"),
                 (TokenKind::And, ""),
                 (TokenKind::Field, ""),
                 (TokenKind::Tilde, ""),
@@ -900,7 +912,7 @@ mod tests {
                 (TokenKind::And, ""),
                 (TokenKind::Field, ""),
                 (TokenKind::Tilde, ""),
-                (TokenKind::String, "\u{201C}c\u{201D}"),
+                (TokenKind::QuotedString, "\u{201C}c\u{201D}"),
             ]
         );
     }
@@ -1086,7 +1098,7 @@ mod tests {
             vec![
                 (TokenKind::Field, ""),
                 (TokenKind::Tilde, ""),
-                (TokenKind::String, "c.suspended"),
+                (TokenKind::QuotedString, "c.suspended"),
             ]
         );
     }
