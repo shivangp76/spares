@@ -130,6 +130,13 @@ impl Parseable for LatexParserNote {
         get_linked_notes(data)
     }
 
+    fn get_linked_notes_with_relations(
+        &self,
+        data: &str,
+    ) -> Result<Vec<crate::parsers::LinkedNoteMatch>, LibraryError> {
+        get_linked_notes_with_relations(data)
+    }
+
     fn get_embedded_keywords(&self, data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
         get_embedded_keywords(data)
     }
@@ -249,6 +256,40 @@ fn get_linked_notes(data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
         linked_notes.push(range);
     }
     Ok(linked_notes)
+}
+
+fn get_linked_notes_with_relations(
+    data: &str,
+) -> Result<Vec<crate::parsers::LinkedNoteMatch>, LibraryError> {
+    let mut parser = LatexDataParser::new(data);
+    let mut links = Vec::new();
+    while let Some((range, rel_range)) = parser.next_linked_note_with_relation() {
+        let relation = match rel_range {
+            None => crate::model::LinkRelation::Prerequisite,
+            Some(at) => {
+                let raw = data[at.clone()].trim();
+                if raw.is_empty() {
+                    crate::model::LinkRelation::Prerequisite
+                } else {
+                    crate::model::LinkRelation::from_name(raw).ok_or_else(|| {
+                        LibraryError::Note(crate::NoteErrorKind::InvalidSettings {
+                            description: format!("`\\li[{raw}]` has an invalid link relation."),
+                            advice: Some(
+                                "Write `\\li[dependent]{...}` for a link to a note that builds on \
+                                 this one, `\\li[related]{...}` for one where neither builds on \
+                                 the other, or `\\li{...}` for a prerequisite."
+                                    .to_string(),
+                            ),
+                            src: data.to_string(),
+                            at: at.into(),
+                        })
+                    })?
+                }
+            }
+        };
+        links.push(crate::parsers::LinkedNoteMatch { range, relation });
+    }
+    Ok(links)
 }
 
 #[allow(clippy::unnecessary_wraps)]

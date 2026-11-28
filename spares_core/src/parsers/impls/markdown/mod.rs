@@ -49,9 +49,11 @@ use serde::Serialize;
 
 use crate::Error;
 use crate::LibraryError;
+use crate::NoteErrorKind;
 use crate::config::get_config_dir;
 use crate::config::read_external_config;
 use crate::helpers::get_or_compile_regex;
+use crate::model::LinkRelation;
 use crate::model::NoteId;
 use crate::parsers::ClozeHiddenReplacement;
 use crate::parsers::ClozeMatch;
@@ -59,6 +61,7 @@ use crate::parsers::ClozeReplacement;
 use crate::parsers::ConstructFileDataType;
 use crate::parsers::ConstructImageOcclusionType;
 use crate::parsers::GenerateNoteFilesRequest;
+use crate::parsers::LinkedNoteMatch;
 use crate::parsers::NoteImportAction;
 use crate::parsers::NoteSettingsKeys;
 use crate::parsers::Parseable;
@@ -113,6 +116,27 @@ impl Parseable for MarkdownParser {
             .filter_map(|c| c.unwrap().get(1).map(|x| x.start()..x.end()))
             .collect::<Vec<_>>();
         Ok(linked_notes_data)
+    }
+
+    fn get_linked_notes_with_relations(
+        &self,
+        data: &str,
+    ) -> Result<Vec<LinkedNoteMatch>, LibraryError> {
+        let linked_notes_regex = get_linked_notes_regex();
+        let mut links = Vec::new();
+        for cap in linked_notes_regex.captures_iter(data) {
+            let cap = cap.unwrap();
+            let Some(kw) = cap.get(1) else {
+                continue;
+            };
+            let suffix = cap.get(2);
+            let relation = parse_markdown_link_relation(data, suffix)?;
+            links.push(LinkedNoteMatch {
+                range: kw.start()..kw.end(),
+                relation,
+            });
+        }
+        Ok(links)
     }
 
     fn get_embedded_keywords(&self, _data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
@@ -944,8 +968,49 @@ fn pandoc_version_output() -> Option<&'static str> {
 }
 
 /// <https://pandoc.org/MANUAL.html?pandocs-markdown#reference-links>
+///
+/// Matches `[keyword][li]`, numbered `[keyword][li1]`, and relation-qualified links such as
+/// `[keyword][li:dependent]`, `[keyword][li:related]`, or `[keyword][li1:dependent]`.
 fn get_linked_notes_regex() -> Arc<fancy_regex::Regex> {
     get_or_compile_regex(r"(?m)\[([^\]]*)\]\[li([^\]]*)?\]").unwrap()
+}
+
+fn parse_markdown_link_relation(
+    data: &str,
+    suffix: Option<fancy_regex::Match<'_>>,
+) -> Result<LinkRelation, LibraryError> {
+    let Some(suffix_match) = suffix else {
+        return Ok(LinkRelation::Prerequisite);
+    };
+    let text = suffix_match.as_str();
+    if text.is_empty() || text.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(LinkRelation::Prerequisite);
+    }
+    if let Some((num, rel_name)) = text.split_once(':')
+        && (num.is_empty() || num.bytes().all(|b| b.is_ascii_digit()))
+        && let Some(rel) = LinkRelation::from_name(rel_name.trim())
+    {
+        return Ok(rel);
+    }
+    Err(LibraryError::Note(NoteErrorKind::InvalidSettings {
+        description: format!("`[li{text}]` has an invalid link relation."),
+        advice: Some(
+            "Write `[keyword][li:dependent]` for a link to a note that builds on this one, \
+             `[keyword][li:related]` for one where neither builds on the other, or \
+             `[keyword][li]` for a prerequisite."
+                .to_string(),
+        ),
+        src: data.to_string(),
+        at: (suffix_match.start()..suffix_match.end()).into(),
+    }))
+}
+
+fn markdown_link_label(n: usize, relation: LinkRelation) -> String {
+    match relation {
+        LinkRelation::Prerequisite => format!("li{n}"),
+        LinkRelation::Dependent => format!("li{n}:dependent"),
+        LinkRelation::Related => format!("li{n}:related"),
+    }
 }
 
 /// The file `link` to `linked_note_id` points at, which the web app opens the note for: the
@@ -1000,12 +1065,16 @@ fn get_linked_notes_string(
     let Some(linked_notes) = linked_notes_opt else {
         return (note_data.to_string(), String::new());
     };
-    // Order all linked notes in `note_data` sequentially
+    // Order all linked notes in `note_data` sequentially, preserving non-prerequisite relations.
     let mut count = 0;
     let linked_notes_regex = get_linked_notes_regex();
     let new_note_data = linked_notes_regex.replace_all(note_data, |caps: &Captures<'_, str>| {
         count += 1;
-        format!("[{}][li{}]", &caps[1], count)
+        let relation = linked_notes
+            .get(count - 1)
+            .map_or(LinkRelation::Prerequisite, |l| l.relation);
+        let label = markdown_link_label(count, relation);
+        format!("[{}][{label}]", &caps[1])
     });
 
     let (items, definitions): (Vec<String>, Vec<String>) = linked_notes
@@ -1016,21 +1085,23 @@ fn get_linked_notes_string(
                 searched_keyword,
                 linked_note_id,
                 matched_keyword,
+                relation,
                 ..
             } = linked_note_request;
             assert_eq!(linked_note_id.is_some(), matched_keyword.is_some());
             let n = i + 1;
+            let label = markdown_link_label(n, *relation);
             match (linked_note_id, matched_keyword) {
                 (None, None) => (
                     format!("{n}. {searched_keyword} -> (no match found)"),
-                    format!("[li{n}]: -"),
+                    format!("[{label}]: -"),
                 ),
                 (Some(linked_note_id), Some(matched_keyword)) => {
                     let path = linked_note_path(parser, linked_note_request, *linked_note_id);
                     let title = format!("{searched_keyword} -> {matched_keyword}");
                     (
                         format!("{n}. [{title}](<{}> \"{title}\")", path.display()),
-                        format!("[li{n}]: {} \"{title}\"", path.display()),
+                        format!("[{label}]: {} \"{title}\"", path.display()),
                     )
                 }
                 (None, Some(_)) | (Some(_), None) => unreachable!(),
@@ -1091,6 +1162,80 @@ pub mod tests {
         let linked_notes_res = parser.get_linked_notes(note_data);
         assert!(linked_notes_res.is_ok());
         assert_eq!(linked_notes_res.unwrap().len(), 3);
+    }
+
+    #[test]
+    fn test_markdown_link_relations() {
+        use crate::model::LinkRelation;
+        let parser: Box<dyn Parseable> = Box::new(MarkdownParser::new());
+        let note_data = "See [A][li], [B][li:dependent], [C][li:related], [D][li2:dependent], and [E][li1:prerequisite].";
+        let links = parser.get_linked_notes_with_relations(note_data).unwrap();
+        let pairs: Vec<(&str, LinkRelation)> = links
+            .into_iter()
+            .map(|m| (&note_data[m.range], m.relation))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("A", LinkRelation::Prerequisite),
+                ("B", LinkRelation::Dependent),
+                ("C", LinkRelation::Related),
+                ("D", LinkRelation::Dependent),
+                ("E", LinkRelation::Prerequisite),
+            ]
+        );
+        assert!(
+            parser
+                .get_linked_notes_with_relations("Bad [X][li:bogus]")
+                .is_err()
+        );
+        // Round-trip through get_linked_notes_string preserves non-prerequisite relations.
+        let rendered_links = vec![
+            LinkedNote {
+                searched_keyword: "A".to_string(),
+                linked_note_id: Some("aaa".parse().unwrap()),
+                matched_keyword: Some("A".to_string()),
+                relation: LinkRelation::Prerequisite,
+                linked_parser_name: None,
+            },
+            LinkedNote {
+                searched_keyword: "B".to_string(),
+                linked_note_id: Some("aab".parse().unwrap()),
+                matched_keyword: Some("B".to_string()),
+                relation: LinkRelation::Dependent,
+                linked_parser_name: None,
+            },
+            LinkedNote {
+                searched_keyword: "C".to_string(),
+                linked_note_id: Some("aac".parse().unwrap()),
+                matched_keyword: Some("C".to_string()),
+                relation: LinkRelation::Related,
+                linked_parser_name: None,
+            },
+        ];
+        let (numbered, defs) = get_linked_notes_string(
+            parser.as_ref(),
+            "[A][li] [B][li:dependent] [C][li:related]",
+            Some(&rendered_links),
+        );
+        assert_eq!(numbered, "[A][li1] [B][li2:dependent] [C][li3:related]");
+        assert!(defs.contains("[li1]: "), "{defs}");
+        assert!(defs.contains("[li2:dependent]: "), "{defs}");
+        assert!(defs.contains("[li3:related]: "), "{defs}");
+        let reparsed: Vec<LinkRelation> = parser
+            .get_linked_notes_with_relations(&numbered)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.relation)
+            .collect();
+        assert_eq!(
+            reparsed,
+            vec![
+                LinkRelation::Prerequisite,
+                LinkRelation::Dependent,
+                LinkRelation::Related
+            ]
+        );
     }
 
     #[test]

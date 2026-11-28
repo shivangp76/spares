@@ -172,6 +172,13 @@ impl Parseable for MarkdownLanguageToolsParser {
         self.markdown.get_linked_notes(data)
     }
 
+    fn get_linked_notes_with_relations(
+        &self,
+        data: &str,
+    ) -> Result<Vec<crate::parsers::LinkedNoteMatch>, LibraryError> {
+        self.markdown.get_linked_notes_with_relations(data)
+    }
+
     fn get_embedded_keywords(&self, data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
         self.markdown.get_embedded_keywords(data)
     }

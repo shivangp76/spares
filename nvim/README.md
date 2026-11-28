@@ -46,11 +46,12 @@ by `dir` as the plugin itself, and calls `setup(opts)` on its own.
 
 ## Link relations
 
-`:SparesLinkRelation dependent` sets the `rel:` of the Typst `#lin[...]` under the
-cursor, so `#lin[X]` becomes `#lin(rel: "dependent")[X]`: a link to a note that
-builds on this one. `related` marks a link where neither builds on the other,
-and `prerequisite` removes `rel:`, back to the default. Map it like the others,
-e.g. `{ "<localleader>sd", "<cmd>SparesLinkRelation dependent<cr>" }`.
+`:SparesLinkRelation dependent` sets the relation of the link under the cursor across all three markup languages:
+- Typst: `#lin[X]` becomes `#lin(rel: "dependent")[X]`
+- Markdown: `[X][li]` becomes `[X][li:dependent]`
+- LaTeX: `\li{X}` becomes `\li[dependent]{X}`
+
+`related` marks a link where neither builds on the other, and `prerequisite` removes the relation qualifier, back to the default. Map it like the others, e.g. `{ "<localleader>sd", "<cmd>SparesLinkRelation dependent<cr>" }`.
 
 ## Keyword completion
 
@@ -60,9 +61,9 @@ and reopen the file to enable it.
 
 | Parser                    | Filetypes            | Opt-in comment                                     | Completes inside                                                                    |
 | ------------------------- | -------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `markdown`                | markdown, pandoc     | `<!--- spares: start --->`                         | `[...][li]`                                                                         |
-| `markdown-language-tools` | markdown, pandoc     | `<!--- spares: start markdown-language-tools --->` | `[...][li]`                                                                         |
-| `latex-note`              | tex, latex, plaintex | `% spares: start`                                  | `\key{...}`, `\li{...}`                                                             |
+| `markdown`                | markdown, pandoc     | `<!--- spares: start --->`                         | `[...][li]`, `[...][li:dependent]`, `[...][li:related]`                             |
+| `markdown-language-tools` | markdown, pandoc     | `<!--- spares: start markdown-language-tools --->` | `[...][li]`, `[...][li:dependent]`, `[...][li:related]`                             |
+| `latex-note`              | tex, latex, plaintex | `% spares: start`                                  | `\key{...}`, `\li{...}`, `\li[dependent]{...}`, `\li[related]{...}`                 |
 | `typst`                   | typst                | `// spares: start`                                 | `#key[...]`, `#lin[...]`, `#lin(rel: "dependent")[...]`, `#lin(rel: "related")[...]` |
 
 As you type inside one of those blocks, matching keywords are shown in a

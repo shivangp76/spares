@@ -2,7 +2,7 @@
 \newenvironment{cl}[1][]{}{} % cloze
 \newenvironment{note}{}{}
 \newcommand{\se}[1]{[#1]} % settings
-\newcommand{\li}[1]{#1} % linked note
+\newcommand{\li}[2][]{#2} % linked note; optional arg is relation (dependent, related)
 % A card's content is framed, and its clozes highlighted with `\hl`, in `\sethlcolor`'s colour:
 % tints of yellow for one to answer, green for one not to, and blue for one revealed. A box, not soul's
 % `\hl`, which fails in math, where a revealed cloze often is.
