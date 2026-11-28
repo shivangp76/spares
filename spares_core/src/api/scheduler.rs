@@ -283,6 +283,10 @@ const PROPOSAL_KEY: &str = "fsrs_parameters_proposal";
 /// that parameters it found no better are not fitted again until as many reviews or days have
 /// passed since.
 const AUTO_OPTIMIZED_KEY: &str = "fsrs_auto_optimized";
+/// `app_state` key of when the suggestion to optimize was last dismissed, as a [`FittedAt`] in
+/// JSON: it isn't suggested again until as many reviews or days have passed since. The host's
+/// state rather than a setting, so it holds for every browser of the host.
+const DISMISSED_KEY: &str = "fsrs_optimize_dismissed";
 
 /// The parameters in the settings, and when they were fitted.
 pub(crate) fn current_parameters() -> Result<SchedulerParameters, Error> {
@@ -385,21 +389,57 @@ pub async fn optimize_status(
     status.days_since = fitted.map(|f| (today - f.date).num_days());
     status.auto_optimize = optimizes_by_itself(&config);
     status.proposal = proposal(db, &config).await?;
-    // Optimizing by itself, it suggests nothing it already found no better
+    // Optimizing by itself, it suggests nothing it already found no better, and nothing is
+    // suggested again soon after it was dismissed
     let since = if status.auto_optimize {
         later(fitted, auto_optimized(db).await?)
     } else {
         fitted
     };
+    let since = later(since, dismissed(db).await?);
     status.suggested = status.proposal.is_none() && optimize_due(since, review_count, today);
     Ok(status)
 }
 
+/// The later of two, by day and then by review count.
 fn later(a: Option<FittedAt>, b: Option<FittedAt>) -> Option<FittedAt> {
     match (a, b) {
-        (Some(a), Some(b)) => Some(if b.date > a.date { b } else { a }),
+        (Some(a), Some(b)) => Some(if (b.date, b.review_count) > (a.date, a.review_count) {
+            b
+        } else {
+            a
+        }),
         (a, b) => a.or(b),
     }
+}
+
+/// Dismisses the suggestion to optimize: [`optimize_status`] doesn't suggest it, and
+/// `auto_optimize` doesn't fit by itself, until as many reviews or days have passed since as
+/// after optimizing. `since` is when it was dismissed, by default now; a later dismissal on record
+/// is kept.
+pub async fn dismiss_optimize_suggestion(
+    db: &SqlitePool,
+    scheduler_name: &str,
+    since: Option<FittedAt>,
+    at: DateTime<Utc>,
+) -> Result<(), Error> {
+    let scheduler = get_scheduler_from_string(scheduler_name)?;
+    let config = read_external_config()?;
+    let since = if let Some(since) = since {
+        since
+    } else {
+        let Some(review_count) = scheduler.optimizable_review_count(db, &config).await? else {
+            return Ok(());
+        };
+        FittedAt {
+            date: study_date(at, config.zone()),
+            review_count,
+        }
+    };
+    let Some(since) = later(Some(since), dismissed(db).await?) else {
+        return Ok(());
+    };
+    set_app_state(db, DISMISSED_KEY, &serde_json::to_string(&since).unwrap()).await
 }
 
 /// Whether `auto_optimize` should fit the parameters now: this host optimizes by itself, nothing
@@ -519,6 +559,12 @@ async fn proposal(
 
 async fn auto_optimized(db: &SqlitePool) -> Result<Option<FittedAt>, Error> {
     Ok(app_state(db, AUTO_OPTIMIZED_KEY)
+        .await?
+        .and_then(|value| serde_json::from_str(&value).ok()))
+}
+
+async fn dismissed(db: &SqlitePool) -> Result<Option<FittedAt>, Error> {
+    Ok(app_state(db, DISMISSED_KEY)
         .await?
         .and_then(|value| serde_json::from_str(&value).ok()))
 }

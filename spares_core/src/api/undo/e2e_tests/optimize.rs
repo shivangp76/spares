@@ -13,6 +13,7 @@ use crate::api::scheduler::apply_optimize_proposal;
 use crate::api::scheduler::auto_optimize;
 use crate::api::scheduler::auto_optimize_due;
 use crate::api::scheduler::discard_optimize_proposal;
+use crate::api::scheduler::dismiss_optimize_suggestion;
 use crate::api::scheduler::optimize_scheduler;
 use crate::api::scheduler::optimize_status;
 use crate::api::scheduler::tests::seed_review_history;
@@ -210,6 +211,74 @@ async fn status_counts_the_reviews_since_the_parameters_were_fitted(pool: Sqlite
         assert_eq!(status.reviews_since, 5);
         assert!(status.suggested, "{status:?}");
     })
+    .await;
+}
+
+/// A dismissed suggestion comes back once as many reviews or days have passed since as after
+/// optimizing, and holds off `auto_optimize` as long. A fit after it goes by its own date.
+#[sqlx::test]
+async fn a_dismissed_suggestion_waits_like_a_fit(pool: SqlitePool) {
+    in_collection(
+        &pool,
+        "",
+        &format!("auto_optimize = true\n{HAND_SET}"),
+        || async {
+            seed_review_history(&pool, 120, Utc::now() - Duration::days(60)).await;
+            assert!(
+                optimize_status(&pool, "fsrs", Utc::now())
+                    .await
+                    .unwrap()
+                    .suggested
+            );
+            dismiss_optimize_suggestion(&pool, "fsrs", None, Utc::now())
+                .await
+                .unwrap();
+            let status = optimize_status(&pool, "fsrs", Utc::now()).await.unwrap();
+            assert!(!status.suggested, "{status:?}");
+            assert_eq!(
+                status.reviews_since, 600,
+                "counted from the fit, not the dismissal"
+            );
+            assert!(!auto_optimize_due(&pool, "fsrs", Utc::now()).await.unwrap());
+
+            // An earlier dismissal, e.g. one a browser kept, doesn't replace it
+            let earlier = crate::config::FittedAt {
+                date: (Utc::now() - Duration::days(40)).date_naive(),
+                review_count: 0,
+            };
+            dismiss_optimize_suggestion(&pool, "fsrs", Some(earlier), Utc::now())
+                .await
+                .unwrap();
+            assert!(
+                !optimize_status(&pool, "fsrs", Utc::now())
+                    .await
+                    .unwrap()
+                    .suggested
+            );
+
+            // A month later, with reviews since
+            seed_review_history(&pool, 1, Utc::now() - Duration::days(1)).await;
+            let later = Utc::now() + Duration::days(31);
+            assert!(
+                optimize_status(&pool, "fsrs", later)
+                    .await
+                    .unwrap()
+                    .suggested
+            );
+            assert!(auto_optimize_due(&pool, "fsrs", later).await.unwrap());
+
+            // Optimizing after it goes by its own date
+            optimize_scheduler(&pool, "fsrs", OptimizeRequest { apply: true }, later)
+                .await
+                .unwrap();
+            assert!(
+                !optimize_status(&pool, "fsrs", later)
+                    .await
+                    .unwrap()
+                    .suggested
+            );
+        },
+    )
     .await;
 }
 

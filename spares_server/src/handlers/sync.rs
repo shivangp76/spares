@@ -57,7 +57,7 @@ pub(crate) const MEDIA_BODY_LIMIT: usize = 128 * 1024 * 1024;
 type HandlerError = (StatusCode, Json<Value>);
 
 /// Where sync keeps database snapshots while sending them.
-fn temp_dir() -> Result<PathBuf, HandlerError> {
+pub(crate) fn temp_dir() -> Result<PathBuf, HandlerError> {
     let dir = get_cache_dir().join("sync");
     std::fs::create_dir_all(&dir).map_err(|e| {
         error_to_response(Error::Io {
