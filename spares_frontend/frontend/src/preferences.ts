@@ -1,9 +1,78 @@
 import { useMemo, useSyncExternalStore } from "react";
 
-const CHANGE_EVENT = "spares-preferences-change";
+export const CHANGE_EVENT = "spares-preferences-change";
 
-/** A setting kept in this browser, falling back to `defaultValue` when unset or without storage. */
-function booleanPreference(key: string, defaultValue: () => boolean) {
+/** A preference that every browser shares, kept in the collection's settings under `[web]` (see
+    `spares_core::config::SparesExternalConfig::web`) as well as in this browser. This browser's
+    copy is what the app reads, so the first paint has it; `webPreferences.ts` writes changes up
+    and the settings' values down. Values are moved as the `localStorage` strings. */
+export interface RoamingPreference {
+  /** The `localStorage` key */
+  key: string;
+  /** Where it is in `[web]` */
+  path(): string[];
+  /** The `localStorage` string for a value from the settings, or `undefined` for one this app
+      doesn't offer (a hand edit, say), which then takes this browser's default */
+  fromWeb(value: unknown): string | undefined;
+  /** The settings' value for a `localStorage` string */
+  toWeb(stored: string): unknown;
+}
+
+/** Every roaming preference, by `localStorage` key. */
+export const roamingPreferences = new Map<string, RoamingPreference>();
+
+let roamingChanged: (preference: RoamingPreference, stored: string) => void = () => {};
+
+/** Called with each roaming preference this browser changes (by `webPreferences.ts`). */
+export function onRoamingChange(
+  handler: (preference: RoamingPreference, stored: string) => void,
+): void {
+  roamingChanged = handler;
+}
+
+/** Whether this browser has a mouse or a touchscreen, for preferences kept apart for each, such as
+    Vim keys, which a phone's keyboard can't use. */
+export function pointerKind(): "fine" | "coarse" {
+  return window.matchMedia("(pointer: coarse)").matches ? "coarse" : "fine";
+}
+
+/** Where a preference roams: `path` in `[web]`, with `perPointer` the pointer kind after it. */
+interface Roams {
+  path: string[];
+  perPointer?: boolean;
+}
+
+function roamingPath(roams: Roams): () => string[] {
+  return () => (roams.perPointer ? [...roams.path, pointerKind()] : roams.path);
+}
+
+function register(preference: RoamingPreference): RoamingPreference {
+  roamingPreferences.set(preference.key, preference);
+  return preference;
+}
+
+/** Writes `stored` to `localStorage` for `key`, telling `webPreferences.ts` if it roams. */
+function store(key: string, stored: string): void {
+  try {
+    localStorage.setItem(key, stored);
+  } catch {
+    // Without storage the preference can't be changed, so the default stays
+  }
+  const roaming = roamingPreferences.get(key);
+  if (roaming) roamingChanged(roaming, stored);
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+/** A setting kept in this browser, falling back to `defaultValue` when unset or without storage.
+    With `roams`, every browser shares it. */
+function booleanPreference(key: string, defaultValue: () => boolean, roams?: Roams) {
+  if (roams)
+    register({
+      key,
+      path: roamingPath(roams),
+      fromWeb: (value) => (typeof value === "boolean" ? String(value) : undefined),
+      toWeb: (stored) => stored === "true",
+    });
   function get(): boolean {
     try {
       const stored = localStorage.getItem(key);
@@ -15,12 +84,7 @@ function booleanPreference(key: string, defaultValue: () => boolean) {
   }
 
   function set(value: boolean): void {
-    try {
-      localStorage.setItem(key, String(value));
-    } catch {
-      // Without storage the preference can't be changed, so the default stays
-    }
-    window.dispatchEvent(new Event(CHANGE_EVENT));
+    store(key, String(value));
   }
 
   function use(): boolean {
@@ -30,8 +94,28 @@ function booleanPreference(key: string, defaultValue: () => boolean) {
   return { get, set, use };
 }
 
-/** A setting kept in this browser that is one of `values`, falling back to `defaultValue`. */
-function choicePreference<T extends string>(key: string, values: readonly T[], defaultValue: T) {
+/** A setting kept in this browser that is one of `values`, falling back to `defaultValue`. With
+    `roams`, every browser shares it, and with `roams.numeric` it is a number in the settings. */
+function choicePreference<T extends string>(
+  key: string,
+  values: readonly T[],
+  defaultValue: T,
+  roams?: Roams & { numeric?: boolean },
+) {
+  if (roams)
+    register({
+      key,
+      path: roamingPath(roams),
+      fromWeb: (value) => {
+        const text = roams.numeric
+          ? typeof value === "number"
+            ? String(value)
+            : undefined
+          : value;
+        return values.find((v) => v === text);
+      },
+      toWeb: (stored) => (roams.numeric ? Number(stored) : stored),
+    });
   function get(): T {
     try {
       const stored = localStorage.getItem(key);
@@ -42,12 +126,7 @@ function choicePreference<T extends string>(key: string, values: readonly T[], d
   }
 
   function set(value: T): void {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      // Without storage the preference can't be changed, so the default stays
-    }
-    window.dispatchEvent(new Event(CHANGE_EVENT));
+    store(key, value);
   }
 
   function use(): T {
@@ -58,12 +137,24 @@ function choicePreference<T extends string>(key: string, values: readonly T[], d
 }
 
 /** A setting kept in this browser that is some of `values`, kept in their order, falling back to
-    `defaultValue` when unset or unreadable. Values no longer known are dropped. */
+    `defaultValue` when unset or unreadable. Values no longer known are dropped. With `roams`,
+    every browser shares it. */
 export function listPreference<T extends string>(
   key: string,
   values: readonly T[],
   defaultValue: readonly T[],
+  roams?: Roams,
 ) {
+  if (roams)
+    register({
+      key,
+      path: roamingPath(roams),
+      fromWeb: (value) =>
+        Array.isArray(value) && value.every((v) => typeof v === "string")
+          ? JSON.stringify(values.filter((v) => value.includes(v)))
+          : undefined,
+      toWeb: (stored) => parse(stored),
+    });
   function stored(): string | null {
     try {
       return localStorage.getItem(key);
@@ -88,12 +179,7 @@ export function listPreference<T extends string>(
   }
 
   function set(value: readonly T[]): void {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch {
-      // Without storage the preference can't be changed, so the default stays
-    }
-    window.dispatchEvent(new Event(CHANGE_EVENT));
+    store(key, JSON.stringify(value));
   }
 
   function use(): T[] {
@@ -111,13 +197,17 @@ function subscribe(onChange: () => void): () => void {
 }
 
 /** Whether the review page shows the running recall and rate timers. Shown unless turned off. */
-const showReviewTimer = booleanPreference("spares_show_review_timer", () => true);
+const showReviewTimer = booleanPreference("spares_show_review_timer", () => true, {
+  path: ["show_review_timer"],
+});
 export const setShowReviewTimer = showReviewTimer.set;
 export const useShowReviewTimer = showReviewTimer.use;
 
 /** Whether the review page reads cards' text aloud (see `spares_core/src/parsers/tts.rs`). Audio
     clips are played either way. On unless turned off. */
-const readAloud = booleanPreference("spares_read_aloud", () => true);
+const readAloud = booleanPreference("spares_read_aloud", () => true, {
+  path: ["read_aloud"],
+});
 export const setReadAloud = readAloud.set;
 export const useReadAloud = readAloud.use;
 
@@ -136,11 +226,12 @@ export const setLocalGraphOpen = localGraphOpen.set;
 export const useLocalGraphOpen = localGraphOpen.use;
 
 /** Whether note editors use Vim keybindings. Off by default on touchscreens, where a phone
-    keyboard can't leave Vim's normal mode to type. */
-const vimKeybindings = booleanPreference(
-  "spares_vim_keybindings",
-  () => !window.matchMedia("(pointer: coarse)").matches,
-);
+    keyboard can't leave Vim's normal mode to type, and shared apart by browsers with a mouse and
+    those with a touchscreen, so turning it on at a laptop leaves a phone's alone. */
+const vimKeybindings = booleanPreference("spares_vim_keybindings", () => pointerKind() === "fine", {
+  path: ["editor", "vim_keybindings"],
+  perPointer: true,
+});
 export const setVimKeybindings = vimKeybindings.set;
 export const useVimKeybindings = vimKeybindings.use;
 
@@ -163,6 +254,10 @@ const editorFontSize = choicePreference<EditorFontSize>(
   "spares_editor_font_size",
   EDITOR_FONT_SIZES,
   "13",
+  {
+    path: ["editor", "font_size"],
+    numeric: true,
+  },
 );
 export const setEditorFontSize = editorFontSize.set;
 export const useEditorFontSize = editorFontSize.use;
@@ -174,24 +269,32 @@ export const EDITOR_FONT_LABELS: Record<EditorFont, string> = {
   interface: "Same as Interface",
 };
 /** Which font the note editors use, as notes of prose can be easier to read in the interface's. */
-const editorFont = choicePreference<EditorFont>("spares_editor_font", EDITOR_FONTS, "monospace");
+const editorFont = choicePreference<EditorFont>("spares_editor_font", EDITOR_FONTS, "monospace", {
+  path: ["editor", "font"],
+});
 export const setEditorFont = editorFont.set;
 export const useEditorFont = editorFont.use;
 
 /** Whether the note editor shows line numbers beside the note's text. Never on phones, which need
     the width for the text. */
-const editorLineNumbers = booleanPreference("spares_editor_line_numbers", () => true);
+const editorLineNumbers = booleanPreference("spares_editor_line_numbers", () => true, {
+  path: ["editor", "line_numbers"],
+});
 export const setEditorLineNumbers = editorLineNumbers.set;
 export const useEditorLineNumbers = editorLineNumbers.use;
 
 /** Whether the browser marks misspelled words in the note's text. Off unless turned on, as notes of
     code or Typst markup would be full of marks. */
-const editorSpellcheck = booleanPreference("spares_editor_spellcheck", () => false);
+const editorSpellcheck = booleanPreference("spares_editor_spellcheck", () => false, {
+  path: ["editor", "spellcheck"],
+});
 export const setEditorSpellcheck = editorSpellcheck.set;
 export const useEditorSpellcheck = editorSpellcheck.use;
 
 /** Whether the note editors type the closing bracket or quote along with the opening one. */
-const closeBrackets = booleanPreference("spares_editor_close_brackets", () => true);
+const closeBrackets = booleanPreference("spares_editor_close_brackets", () => true, {
+  path: ["editor", "close_brackets"],
+});
 export const setCloseBrackets = closeBrackets.set;
 export const useCloseBrackets = closeBrackets.use;
 
@@ -280,16 +383,12 @@ export const CARD_COLUMNS = [
 ] as const;
 export type CardColumn = (typeof CARD_COLUMNS)[number];
 /** Which columns the cards page's table shows. */
-const cardColumns = listPreference<CardColumn>("spares_cards_columns", CARD_COLUMNS, [
-  "id",
-  "note",
-  "text",
-  "order",
-  "state",
-  "due",
-  "retention",
-  "special",
-]);
+const cardColumns = listPreference<CardColumn>(
+  "spares_cards_columns",
+  CARD_COLUMNS,
+  ["id", "note", "text", "order", "state", "due", "retention", "special"],
+  { path: ["cards_columns"] },
+);
 export const setCardColumns = cardColumns.set;
 export const useCardColumns = cardColumns.use;
 
@@ -306,15 +405,47 @@ export const NOTE_COLUMNS = [
 ] as const;
 export type NoteColumn = (typeof NOTE_COLUMNS)[number];
 /** Which columns the notes page's table shows. */
-const noteColumns = listPreference<NoteColumn>("spares_notes_columns", NOTE_COLUMNS, [
-  "id",
-  "data",
-  "tags",
-  "keywords",
-  "cards",
-]);
+const noteColumns = listPreference<NoteColumn>(
+  "spares_notes_columns",
+  NOTE_COLUMNS,
+  ["id", "data", "tags", "keywords", "cards"],
+  {
+    path: ["notes_columns"],
+  },
+);
 export const setNoteColumns = noteColumns.set;
 export const useNoteColumns = noteColumns.use;
+
+const GRAPH_SETTINGS_KEY = "spares_graph_settings";
+register({
+  key: GRAPH_SETTINGS_KEY,
+  path: () => ["graph"],
+  // `GraphPage.tsx` keeps the values it knows, of the types it knows
+  fromWeb: (value) =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? JSON.stringify(value)
+      : undefined,
+  toWeb: (stored) => {
+    try {
+      return JSON.parse(stored) as unknown;
+    } catch {
+      return null;
+    }
+  },
+});
+
+/** How the graph page draws the graph, as JSON, or `null` for the defaults. */
+export function readGraphSettings(): string | null {
+  try {
+    return localStorage.getItem(GRAPH_SETTINGS_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function storeGraphSettings(json: string): void {
+  store(GRAPH_SETTINGS_KEY, json);
+}
 
 const COLUMN_WIDTHS_KEY = "spares_column_widths";
 

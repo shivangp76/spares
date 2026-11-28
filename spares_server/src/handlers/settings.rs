@@ -46,8 +46,9 @@ pub(crate) async fn get_settings_handler(
     Ok(Json(view))
 }
 
-/// Replaces the settings. With a `base` that is no longer the settings, answers 409 with the
-/// current text, changing nothing.
+/// Replaces the settings. With a `base` that is no longer the settings, keeps the changes made
+/// since, and answers 409 with the current text, changing nothing, only if a key changed on both
+/// sides differently.
 pub(crate) async fn replace_settings_handler(
     Coll(data): Coll,
     Json(request): Json<ReplaceSettingsRequest>,
@@ -60,8 +61,8 @@ pub(crate) async fn replace_settings_handler(
         Err(ReplaceError::ChangedSince(current)) => Err((
             StatusCode::CONFLICT,
             Json(json!({
-                "message": "The settings changed since you opened them (on another device, \
-                            say). Your changes were not saved.",
+                "message": "Settings you changed were also changed since you opened them \
+                            (on another device, say). Your changes were not saved.",
                 "current": current,
             })),
         )),
@@ -77,5 +78,17 @@ pub(crate) async fn update_settings_handler(
         .await
         .map_err(error_to_response)?;
     render_if_needed(&data, &response);
+    Ok(Json(response))
+}
+
+/// Sets or removes the web app's preferences, unlogged (see
+/// `spares_core::settings::update_web_settings`). They render nothing.
+pub(crate) async fn update_web_settings_handler(
+    Coll(data): Coll,
+    Json(request): Json<UpdateSettingsRequest>,
+) -> Result<impl IntoResponse, HandlerError> {
+    let response = spares_core::settings::update_web_settings(&data.db, request)
+        .await
+        .map_err(error_to_response)?;
     Ok(Json(response))
 }

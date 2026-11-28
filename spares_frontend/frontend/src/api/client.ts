@@ -775,6 +775,17 @@ export async function updateSettings(values: SettingValue[]): Promise<SettingsCh
   );
 }
 
+/** Sets (or with `null` removes) the web app's preferences, keys of the settings' `[web]` table,
+    without an undo event (see `webPreferences.ts`). */
+export async function updateWebSettings(
+  values: { key: string[]; value: unknown }[],
+): Promise<void> {
+  await apiSend("Save preferences", "/api/settings/web", {
+    method: "PATCH",
+    body: JSON.stringify({ values }),
+  });
+}
+
 /** Undoes `eventId` and the rest of its group, or the latest event that isn't an undo if `null`. */
 export async function undoEvent(eventId: number | null): Promise<UndoEventResponse | null> {
   return apiFetch("Undo", "/api/undo", {
