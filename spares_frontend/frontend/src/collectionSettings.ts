@@ -129,7 +129,7 @@ const REVIEW_ORDERS = [
   { value: "difficulty_descending", label: "Hardest first" },
   { value: "difficulty_ascending", label: "Easiest first" },
   { value: "random", label: "Random" },
-  { value: "note_created", label: "Order the notes were created" },
+  { value: "position", label: "Order the notes are learned in" },
 ];
 
 const NEW_ORDERS = [
