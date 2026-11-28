@@ -16,10 +16,12 @@ fn doc(text: &str) -> DocumentMut {
     text.parse().unwrap()
 }
 
-/// Runs `test` in a collection of its own, whose `config.toml` starts as `config` (or is missing).
+/// Runs `test` in a collection of its own, whose `config.toml` starts as `config` (or is missing)
+/// and whose settings start as `settings` (or are missing).
 async fn in_collection<F: std::future::Future<Output = ()>>(
     pool: &SqlitePool,
     config: Option<&str>,
+    settings: Option<&str>,
     test: impl FnOnce(Arc<Collection>) -> F,
 ) {
     let root = tempfile::tempdir().unwrap();
@@ -28,35 +30,39 @@ async fn in_collection<F: std::future::Future<Output = ()>>(
     if let Some(config) = config {
         std::fs::write(paths.config_file(), config).unwrap();
     }
+    if let Some(settings) = settings {
+        write_text(&mut pool.acquire().await.unwrap(), settings)
+            .await
+            .unwrap();
+    }
     let collection = Arc::new(Collection::new("settings", pool.clone(), paths));
     collection.scope(test(Arc::clone(&collection))).await;
     drop(root);
 }
 
+/// This machine's settings
 const FILE: &str = indoc! {r#"
-    # My settings
-    new_cards_daily_limit = 15 # a few a day
     audio_player = "mpv"
 
     [sync]
     url = "http://server:8080"
     replica = 0
+"#};
+
+/// The collection's settings
+const SETTINGS: &str = indoc! {r#"
+    # My settings
+    new_cards_daily_limit = 15 # a few a day
 
     [queue]
     review_order = "retrievability"
 "#};
 
 #[test]
-fn a_config_file_splits_into_this_machines_keys_and_the_collections() {
-    let collection = collection_part(FILE).unwrap().to_string();
-    assert!(
-        collection.contains("new_cards_daily_limit = 15 # a few a day"),
-        "{collection}"
-    );
-    assert!(collection.contains("[queue]"), "{collection}");
-    assert!(!collection.contains("sync"), "{collection}");
-    assert!(!collection.contains("audio_player"), "{collection}");
-    let local = local_part(FILE).unwrap().to_string();
+fn the_local_part_of_a_text_is_this_machines_keys() {
+    let text = "new_cards_daily_limit = 15\naudio_player = \"mpv\"\n[sync]\nreplica = 0\n[queue]\nreview_order = \"due\"\n";
+    let local = local_part(text).unwrap().to_string();
+    assert!(!local.contains("new_cards_daily_limit"), "{local}");
     assert!(local.contains("[sync]"), "{local}");
     assert!(local.contains("audio_player"), "{local}");
     assert!(!local.contains("queue"), "{local}");
@@ -145,73 +151,45 @@ fn changed_keys_ignore_formatting() {
 }
 
 #[sqlx::test]
-async fn opening_moves_the_collections_settings_out_of_config_toml(pool: SqlitePool) {
-    in_collection(&pool, Some(FILE), |collection| async move {
-        let pool = collection.db.clone();
-        // Before: config.toml alone
-        assert_eq!(read_external_config().unwrap().new_cards_daily_limit, 15);
-        load(&pool).await.unwrap();
-        let file = std::fs::read_to_string(collection.paths.config_file()).unwrap();
-        assert!(file.starts_with(MOVED_HEADER), "{file}");
-        assert!(
-            file.contains("[sync]") && file.contains("audio_player"),
-            "{file}"
-        );
-        assert!(!file.contains("new_cards_daily_limit"), "{file}");
-        let backup = std::fs::read_to_string(backup_path(&collection.paths.config_file())).unwrap();
-        assert_eq!(backup, FILE);
-        let mut conn = pool.acquire().await.unwrap();
-        let text = read_text(&mut conn).await.unwrap().unwrap();
-        assert!(text.contains("# a few a day"), "comments move too: {text}");
-        let config = read_external_config().unwrap();
-        assert_eq!(config.new_cards_daily_limit, 15);
-        assert_eq!(config.audio_player, "mpv");
-        assert_eq!(config.sync.replica, Some(0));
+async fn a_collection_setting_in_config_toml_is_an_error(pool: SqlitePool) {
+    in_collection(
+        &pool,
+        Some(&format!("new_cards_daily_limit = 5\n{FILE}")),
+        Some(SETTINGS),
+        |collection| async move {
+            let file = format!("new_cards_daily_limit = 5\n{FILE}");
+            let pool = collection.db.clone();
+            let error = load(&pool).await.unwrap_err().to_string();
+            assert!(
+                error.contains("`new_cards_daily_limit`") && error.contains("spares config edit"),
+                "{error}"
+            );
+            // Left as it is
+            assert_eq!(
+                std::fs::read_to_string(collection.paths.config_file()).unwrap(),
+                file
+            );
+            let mut conn = pool.acquire().await.unwrap();
+            assert_eq!(
+                read_text(&mut conn).await.unwrap().as_deref(),
+                Some(SETTINGS)
+            );
 
-        // A second open changes nothing
-        load(&pool).await.unwrap();
-        assert_eq!(
-            std::fs::read_to_string(collection.paths.config_file()).unwrap(),
-            file
-        );
-
-        // A collection key written into config.toml by hand applies at once, and moves in on the
-        // next open
-        std::fs::write(
-            collection.paths.config_file(),
-            format!("new_cards_daily_limit = 5\n{file}"),
-        )
-        .unwrap();
-        assert_eq!(read_external_config().unwrap().new_cards_daily_limit, 5);
-        load(&pool).await.unwrap();
-        assert_eq!(read_external_config().unwrap().new_cards_daily_limit, 5);
-        let text = read_text(&mut conn).await.unwrap().unwrap();
-        assert!(text.contains("new_cards_daily_limit = 5"), "{text}");
-        assert!(text.contains("[queue]"), "{text}");
-        let file = std::fs::read_to_string(collection.paths.config_file()).unwrap();
-        assert!(!file.contains("new_cards_daily_limit"), "{file}");
-    })
-    .await;
-}
-
-#[sqlx::test]
-async fn an_invalid_config_toml_is_left_where_it_is(pool: SqlitePool) {
-    let invalid = "new_cards_daily_limit = \"many\"\n";
-    in_collection(&pool, Some(invalid), |collection| async move {
-        let pool = collection.db.clone();
-        load(&pool).await.unwrap();
-        assert_eq!(
-            std::fs::read_to_string(collection.paths.config_file()).unwrap(),
-            invalid
-        );
-        assert!(read_external_config().is_err());
-    })
+            // Written there once the collection is open, it fails the next read
+            std::fs::write(collection.paths.config_file(), FILE).unwrap();
+            load(&pool).await.unwrap();
+            assert_eq!(read_external_config().unwrap().new_cards_daily_limit, 15);
+            std::fs::write(collection.paths.config_file(), &file).unwrap();
+            let error = read_external_config().unwrap_err().to_string();
+            assert!(error.contains("`new_cards_daily_limit`"), "{error}");
+        },
+    )
     .await;
 }
 
 #[sqlx::test]
 async fn without_any_settings_the_defaults_apply_and_nothing_is_written(pool: SqlitePool) {
-    in_collection(&pool, None, |collection| async move {
+    in_collection(&pool, None, None, |collection| async move {
         let pool = collection.db.clone();
         load(&pool).await.unwrap();
         let config = read_external_config().unwrap();
@@ -227,87 +205,92 @@ async fn without_any_settings_the_defaults_apply_and_nothing_is_written(pool: Sq
 
 #[sqlx::test]
 async fn a_change_is_checked_logged_and_undone(pool: SqlitePool) {
-    Box::pin(in_collection(&pool, Some(FILE), |collection| async move {
-        let pool = collection.db.clone();
-        // This machine's settings stay in config.toml
-        let error = set_values(
-            &pool,
-            &[(vec!["sync".into(), "replica".into()], Some("3".into()))],
-        )
-        .await
-        .unwrap_err();
-        assert!(error.to_string().contains("this machine's"), "{error}");
-        // An invalid value changes nothing
-        let error = set_values(
-            &pool,
-            &[(vec!["new_cards_daily_limit".into()], Some("-1".into()))],
-        )
-        .await
-        .unwrap_err();
-        assert!(error.to_string().contains("the settings line 2"), "{error}");
-        assert_eq!(read_external_config().unwrap().new_cards_daily_limit, 15);
+    Box::pin(in_collection(
+        &pool,
+        Some(FILE),
+        Some(SETTINGS),
+        |collection| async move {
+            let pool = collection.db.clone();
+            // This machine's settings stay in config.toml
+            let error = set_values(
+                &pool,
+                &[(vec!["sync".into(), "replica".into()], Some("3".into()))],
+            )
+            .await
+            .unwrap_err();
+            assert!(error.to_string().contains("this machine's"), "{error}");
+            // An invalid value changes nothing
+            let error = set_values(
+                &pool,
+                &[(vec!["new_cards_daily_limit".into()], Some("-1".into()))],
+            )
+            .await
+            .unwrap_err();
+            assert!(error.to_string().contains("the settings line 2"), "{error}");
+            assert_eq!(read_external_config().unwrap().new_cards_daily_limit, 15);
 
-        let change = set_values(
-            &pool,
-            &[
-                (vec!["new_cards_daily_limit".into()], Some("25".into())),
-                (
-                    vec!["leech".into(), "lapses_threshold".into()],
-                    Some("4".into()),
-                ),
-            ],
-        )
-        .await
-        .unwrap();
-        assert!(change.event_id.is_some());
-        let config = read_external_config().unwrap();
-        assert_eq!(config.new_cards_daily_limit, 25);
-        assert_eq!(config.leech.lapses_threshold, 4);
-        assert!(change.after.contains("# a few a day"), "{}", change.after);
+            let change = set_values(
+                &pool,
+                &[
+                    (vec!["new_cards_daily_limit".into()], Some("25".into())),
+                    (
+                        vec!["leech".into(), "lapses_threshold".into()],
+                        Some("4".into()),
+                    ),
+                ],
+            )
+            .await
+            .unwrap();
+            assert!(change.event_id.is_some());
+            let config = read_external_config().unwrap();
+            assert_eq!(config.new_cards_daily_limit, 25);
+            assert_eq!(config.leech.lapses_threshold, 4);
+            assert!(change.after.contains("# a few a day"), "{}", change.after);
 
-        // A change that changes nothing isn't logged
-        let same = set_values(
-            &pool,
-            &[(vec!["new_cards_daily_limit".into()], Some("25".into()))],
-        )
-        .await
-        .unwrap();
-        assert!(!same.changed() && same.event_id.is_none());
+            // A change that changes nothing isn't logged
+            let same = set_values(
+                &pool,
+                &[(vec!["new_cards_daily_limit".into()], Some("25".into()))],
+            )
+            .await
+            .unwrap();
+            assert!(!same.changed() && same.event_id.is_none());
 
-        let undone = undo_event(
-            &pool,
-            UndoEventRequest {
-                event_id: None,
-                undo_group: false,
-            },
-        )
-        .await
-        .unwrap()
-        .expect("undone");
-        let description = &undone.undone_events[0].description;
-        assert!(description.contains("settings"), "{description}");
-        let config = read_external_config().unwrap();
-        assert_eq!(config.new_cards_daily_limit, 15);
-        assert_eq!(config.leech.lapses_threshold, 8);
+            let undone = undo_event(
+                &pool,
+                UndoEventRequest {
+                    event_id: None,
+                    undo_group: false,
+                },
+            )
+            .await
+            .unwrap()
+            .expect("undone");
+            let description = &undone.undone_events[0].description;
+            assert!(description.contains("settings"), "{description}");
+            let config = read_external_config().unwrap();
+            assert_eq!(config.new_cards_daily_limit, 15);
+            assert_eq!(config.leech.lapses_threshold, 8);
 
-        redo_event(
-            &pool,
-            RedoEventRequest {
-                event_id: None,
-                redo_group: false,
-            },
-        )
-        .await
-        .unwrap()
-        .expect("redone");
-        assert_eq!(read_external_config().unwrap().new_cards_daily_limit, 25);
-    }))
+            redo_event(
+                &pool,
+                RedoEventRequest {
+                    event_id: None,
+                    redo_group: false,
+                },
+            )
+            .await
+            .unwrap()
+            .expect("redone");
+            assert_eq!(read_external_config().unwrap().new_cards_daily_limit, 25);
+        },
+    ))
     .await;
 }
 
 #[sqlx::test]
 async fn a_change_is_not_undone_over_a_later_one(pool: SqlitePool) {
-    in_collection(&pool, Some(FILE), |collection| async move {
+    in_collection(&pool, Some(FILE), Some(SETTINGS), |collection| async move {
         let pool = collection.db.clone();
         let first = set_values(
             &pool,

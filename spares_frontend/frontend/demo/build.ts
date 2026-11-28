@@ -79,7 +79,10 @@ const NOW = Math.floor(Date.now() / 1000);
 const env: Record<string, string> = {};
 for (const [key, value] of Object.entries(process.env))
   if (!key.startsWith("SPARES_") && value !== undefined) env[key] = value;
-Object.assign(env, { SPARES_ROOT: ROOT, RUST_LOG: process.env.RUST_LOG ?? "warn" });
+Object.assign(env, {
+  SPARES_ROOT: ROOT,
+  RUST_LOG: process.env.RUST_LOG ?? "warn",
+});
 
 /** A pseudo-random number generator with a fixed seed, so builds on the same day agree */
 function random(seed: number): () => number {
@@ -136,22 +139,18 @@ const CONFIG = join(COLLECTION, "config/config.toml");
 const dateIn = (days: number) => new Date((NOW + days * DAY) * 1000).toISOString().slice(0, 10);
 
 /**
- * The host's config.toml: Typst cards compiled by browsers only, as on a server, and the
- * collection's settings that differ from the defaults, which the host moves into the collection
- * when it opens it (see spares_core::settings): lighter Sundays, new cards held back until the
- * notes they link to are learned, a preset for languages, and two goals: one on track, and one
- * with a milestone missed.
+ * The host's config.toml: Typst cards compiled by browsers only, as on a server. And the
+ * collection's settings that differ from the defaults, written into its database as by hand
+ * (see spares_core::settings): lighter Sundays, new cards held back until the notes they link to
+ * are learned, a preset for languages, and two goals: one on track, and one with a milestone
+ * missed.
  */
 function writeConfig(): void {
   mkdirSync(dirname(CONFIG), { recursive: true });
-  writeFileSync(
-    CONFIG,
-    `render_browser_parsers = false
-
-[sync]
-replica = ${HOST_REPLICA}
-
-[easy_days.days_to_workload_percentage]
+  writeFileSync(CONFIG, `render_browser_parsers = false\n\n[sync]\nreplica = ${HOST_REPLICA}\n`);
+  const db = new Database(join(COLLECTION, "collection.sqlite"));
+  db.query("INSERT INTO collection_settings (id, text, updated_at, usn) VALUES (1, ?, ?, -1)").run(
+    `[easy_days.days_to_workload_percentage]
 Sun = 0.5
 
 [queue]
@@ -178,13 +177,18 @@ milestones = [{ date = ${dateIn(-2)}, new_left = 0 }]
 graphs = 'keyword=BFS or keyword=Dijkstra or keyword="Bellman-Ford" or keyword="Topological sort" or keyword="Union-find"'
 data-structures = 'keyword="Hash table" or keyword=Heap or keyword=Trie or keyword="Stacks and queues" or keyword="Hash table resizing"'
 `,
+    NOW,
   );
+  db.close();
 }
 
 let server: ReturnType<typeof spawn> | null = null;
 
 async function startServer(): Promise<void> {
-  server = spawn(SERVER_BIN, [], { env, stdio: ["ignore", "inherit", "inherit"] });
+  server = spawn(SERVER_BIN, [], {
+    env,
+    stdio: ["ignore", "inherit", "inherit"],
+  });
   for (let i = 0; ; i++) {
     try {
       if ((await fetch(`${ORIGIN}/api/healthcheck`)).ok) return;
@@ -322,7 +326,9 @@ async function createOcclusion(occlusion: DemoOcclusion): Promise<number> {
   form.append("parser_id", String(parsers.markdown));
   form.append(
     "image",
-    new File([readFileSync(join(HERE, occlusion.image))], name, { type: "image/png" }),
+    new File([readFileSync(join(HERE, occlusion.image))], name, {
+      type: "image/png",
+    }),
   );
   form.append("clozes", clozes);
   const { snippet } = await upload<{ snippet: string }>("/api/image-occlusions", form);
@@ -608,7 +614,9 @@ function backdate(
        VALUES (?, ?, ?, ?, ?, 'fsrs', ?, ?, ?, ?, ?, '{}', -1, NULL)`,
     );
     const first = (
-      db.query("SELECT COALESCE(MAX(id), 0) AS id FROM review_log").get() as { id: number }
+      db.query("SELECT COALESCE(MAX(id), 0) AS id FROM review_log").get() as {
+        id: number;
+      }
     ).id;
     let id = first - (first % ID_STEP) + HOST_REPLICA + ID_STEP;
     for (const r of reviews) {
@@ -653,7 +661,9 @@ interface BundleEntry {
 async function writeBundle(): Promise<void> {
   const config = await api<unknown>("GET", "/api/sync/config");
   const listed = (
-    await api<{ files: RenderedFile[] }>("POST", "/api/sync/files/changed", { buckets: {} })
+    await api<{ files: RenderedFile[] }>("POST", "/api/sync/files/changed", {
+      buckets: {},
+    })
   ).files;
   // The web app shows a Markdown note or card with its HTML file, and only falls back to the PDF
   // without one, so the PDFs that have one are left out: they are most of the size
@@ -691,7 +701,10 @@ async function writeBundle(): Promise<void> {
   const bundledFiles = files
     .map((file) => file.path)
     .sort()
-    .map((path) => ({ path, ...pack(join(filesDir, path), Bun.file(path).type) }));
+    .map((path) => ({
+      path,
+      ...pack(join(filesDir, path), Bun.file(path).type),
+    }));
   // Each asset's stored copy, named by its hash in the collection's directory. Typst reads them
   // as bytes, whatever their type.
   const stored = join(COLLECTION, "render_assets");
@@ -725,7 +738,9 @@ const CRAM_TAG = "linear-algebra-quiz";
 
 /** Ids of notes tagged `tag`, or one of its child tags */
 function notesTagged(tag: string): Set<number> {
-  const db = new Database(join(COLLECTION, "collection.sqlite"), { readonly: true });
+  const db = new Database(join(COLLECTION, "collection.sqlite"), {
+    readonly: true,
+  });
   const rows = db
     .query(
       "SELECT nt.note_id AS id FROM note_tag nt JOIN tag t ON t.id = nt.tag_id WHERE t.name = ?1 OR t.name LIKE ?1 || ':%'",
@@ -737,7 +752,9 @@ function notesTagged(tag: string): Set<number> {
 
 /** Ids of the cards of `noteId`, soonest due first */
 function cardsOf(noteId: number): number[] {
-  const db = new Database(join(COLLECTION, "collection.sqlite"), { readonly: true });
+  const db = new Database(join(COLLECTION, "collection.sqlite"), {
+    readonly: true,
+  });
   const rows = db
     .query('SELECT id FROM card WHERE note_id = ? ORDER BY due, "order"')
     .all(noteId) as { id: number }[];

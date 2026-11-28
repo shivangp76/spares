@@ -27,10 +27,12 @@ use crate::schema::review::OptimizeRequest;
 use crate::schema::undo::RedoEventRequest;
 use crate::schema::undo::UndoEventRequest;
 
-/// Runs `test` in a collection of its own, whose `config.toml` starts as `config`.
+/// Runs `test` in a collection of its own, whose `config.toml` is `config` and whose settings
+/// start as `settings`.
 async fn in_collection<F: Future<Output = ()>>(
     pool: &SqlitePool,
     config: &str,
+    settings: &str,
     test: impl FnOnce() -> F,
 ) {
     let root = tempfile::tempdir().unwrap();
@@ -39,8 +41,24 @@ async fn in_collection<F: Future<Output = ()>>(
     std::fs::write(paths.config_file(), config).unwrap();
     let collection = Arc::new(Collection::new("optimize", pool.clone(), paths));
     collection.set_replica(Some(crate::config::Replica::ROOT));
-    collection.scope(test()).await;
+    collection
+        .scope(async {
+            set_settings(pool, settings).await;
+            Box::pin(test()).await;
+        })
+        .await;
     drop(root);
+}
+
+/// Sets the collection's settings to `text`, as by hand, without logging the change.
+async fn set_settings(pool: &SqlitePool, text: &str) {
+    let text = text.parse().unwrap();
+    crate::settings::edit(pool, false, |doc| {
+        *doc = text;
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 /// Each card's due date and stability.
@@ -58,7 +76,7 @@ const HAND_SET: &str = "# My settings\nload_balance = true\nfsrs_parameters = [0
 
 #[sqlx::test]
 async fn undoing_an_optimize_restores_the_parameters_and_the_cards(pool: SqlitePool) {
-    in_collection(&pool, HAND_SET, || async {
+    in_collection(&pool, "", HAND_SET, || async {
         seed_review_history(&pool, 40, Utc::now() - Duration::days(60)).await;
         let hand_set = read_external_config().unwrap().fsrs_parameters;
         let before = schedules(&pool).await;
@@ -136,15 +154,14 @@ async fn undoing_an_optimize_restores_the_parameters_and_the_cards(pool: SqliteP
 
 #[sqlx::test]
 async fn an_optimize_is_not_undone_over_parameters_changed_since(pool: SqlitePool) {
-    in_collection(&pool, "", || async {
+    in_collection(&pool, "", "", || async {
         seed_review_history(&pool, 40, Utc::now() - Duration::days(60)).await;
         let response =
             optimize_scheduler(&pool, "fsrs", OptimizeRequest { apply: true }, Utc::now())
                 .await
                 .unwrap();
         // Set by hand afterwards
-        let path = crate::collection::paths().config_file();
-        std::fs::write(&path, HAND_SET).unwrap();
+        set_settings(&pool, HAND_SET).await;
         let error = undo_event(
             &pool,
             UndoEventRequest {
@@ -156,8 +173,8 @@ async fn an_optimize_is_not_undone_over_parameters_changed_since(pool: SqlitePoo
         .unwrap_err();
         assert!(error.to_string().contains("changed since"), "{error}");
         assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            HAND_SET,
+            crate::settings::cached().as_deref(),
+            Some(HAND_SET),
             "left alone"
         );
     })
@@ -166,7 +183,7 @@ async fn an_optimize_is_not_undone_over_parameters_changed_since(pool: SqlitePoo
 
 #[sqlx::test]
 async fn status_counts_the_reviews_since_the_parameters_were_fitted(pool: SqlitePool) {
-    in_collection(&pool, HAND_SET, || async {
+    in_collection(&pool, "", HAND_SET, || async {
         seed_review_history(&pool, 120, Utc::now() - Duration::days(60)).await;
         let status = optimize_status(&pool, "fsrs", Utc::now()).await.unwrap();
         assert!(status.optimizable);
@@ -200,6 +217,7 @@ async fn status_counts_the_reviews_since_the_parameters_were_fitted(pool: Sqlite
 async fn auto_optimize_proposes_parameters_and_changes_nothing_until_applied(pool: SqlitePool) {
     in_collection(
         &pool,
+        "",
         &format!("auto_optimize = true\n{HAND_SET}"),
         || async {
             seed_review_history(&pool, 120, Utc::now() - Duration::days(60)).await;
@@ -272,9 +290,9 @@ async fn auto_optimize_proposes_parameters_and_changes_nothing_until_applied(poo
 
 #[sqlx::test]
 async fn a_host_with_an_upstream_never_optimizes_by_itself(pool: SqlitePool) {
-    let config =
-        format!("auto_optimize = true\n{HAND_SET}\n[sync]\nurl = \"https://example.com\"\n");
-    in_collection(&pool, &config, || async {
+    let settings = format!("auto_optimize = true\n{HAND_SET}");
+    let config = "[sync]\nurl = \"https://example.com\"\n";
+    in_collection(&pool, config, &settings, || async {
         seed_review_history(&pool, 120, Utc::now() - Duration::days(60)).await;
         assert!(!auto_optimize_due(&pool, "fsrs", Utc::now()).await.unwrap());
         let status = optimize_status(&pool, "fsrs", Utc::now()).await.unwrap();
@@ -288,6 +306,7 @@ async fn a_host_with_an_upstream_never_optimizes_by_itself(pool: SqlitePool) {
 async fn a_proposal_scored_against_parameters_since_replaced_is_dropped(pool: SqlitePool) {
     in_collection(
         &pool,
+        "",
         &format!("auto_optimize = true\n{HAND_SET}"),
         || async {
             seed_review_history(&pool, 120, Utc::now() - Duration::days(60)).await;
@@ -295,11 +314,7 @@ async fn a_proposal_scored_against_parameters_since_replaced_is_dropped(pool: Sq
                 .await
                 .unwrap()
                 .unwrap();
-            std::fs::write(
-                crate::collection::paths().config_file(),
-                "auto_optimize = true\n",
-            )
-            .unwrap();
+            set_settings(&pool, "auto_optimize = true\n").await;
             let status = optimize_status(&pool, "fsrs", Utc::now()).await.unwrap();
             assert!(status.proposal.is_none());
             assert!(

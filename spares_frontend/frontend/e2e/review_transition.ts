@@ -39,12 +39,13 @@ writeFileSync(
   `bind = "127.0.0.1:${port}"\nfrontend_dir = ${JSON.stringify(dist)}\n`,
 );
 const userDir = join(root, "users", user);
-mkdirSync(join(userDir, "config"), { recursive: true });
-writeFileSync(join(userDir, "config/config.toml"), "new_cards_daily_limit = 100\n");
 const files = join(root, "cache/users", user, "files");
 mkdirSync(files, { recursive: true });
 const db = new Database(join(userDir, "collection.sqlite"));
 db.exec("BEGIN; INSERT INTO parser (id,name) VALUES (1,'markdown')");
+db.exec(
+  "INSERT INTO collection_settings (id,text,updated_at,usn) VALUES (1,'new_cards_daily_limit = 100\n',0,-1)",
+);
 for (let i = 0; i < 40; i++) {
   const name = "a" + String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26));
   const id = parseNoteId(name)!;
