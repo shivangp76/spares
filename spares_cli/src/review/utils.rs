@@ -516,10 +516,18 @@ pub(crate) async fn browse_keyword_notes(
         return Ok(());
     }
 
+    // Another host's raw files are on its machine, so its notes are given by the URLs of their
+    // rendered files on it instead
+    let local = crate::local::is_local_host(base_url);
     let mut paths: Vec<PathBuf> = Vec::new();
     for (note_response, parser_name) in &notes {
-        let note_raw_path = crate::utils::compute_note_raw_path(parser_name, note_response.id)?;
-        paths.push(note_raw_path);
+        let path = if local {
+            crate::utils::compute_note_raw_path(parser_name, note_response.id)?
+        } else {
+            let rendered = crate::utils::compute_note_rendered_path(parser_name, note_response.id)?;
+            PathBuf::from(crate::local::host_file_url(base_url, &rendered))
+        };
+        paths.push(path);
     }
 
     println!("Notes matching keyword '{}':", keyword);

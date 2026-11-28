@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::Child;
 use std::time::Duration;
 use std::time::Instant;
@@ -271,7 +272,7 @@ async fn fetch_review_card(
         .json::<Option<GetReviewCardResponse>>()
         .await
         .map_err(|e| format!("{}", e))?
-        .map(GetReviewCardResponse::resolve_paths);
+        .map(|card| resolve_paths(card, base_url));
 
     match review_card_response {
         Some(review_card) => {
@@ -440,7 +441,43 @@ async fn get_review_card_by_id(
     }
     let response: Option<GetReviewCardResponse> =
         response.json().await.map_err(|e| format!("{}", e))?;
-    Ok(response.map(GetReviewCardResponse::resolve_paths))
+    Ok(response.map(|card| resolve_paths(card, base_url)))
+}
+
+/// The card's paths for this machine. With the host on this machine, they are in its collection.
+/// With another host, its rendered files are given by their URLs on it, as it serves its files
+/// directory at `/files`, and its raw files are left as it gave them, since they are on its
+/// machine (see [`raw_files_here`]).
+fn resolve_paths(card: GetReviewCardResponse, base_url: &str) -> GetReviewCardResponse {
+    if crate::local::is_local_host(base_url) {
+        return card.resolve_paths();
+    }
+    let url = |path: PathBuf| PathBuf::from(crate::local::host_file_url(base_url, &path));
+    let back_url = |path: CardBackRenderedPath| match path {
+        CardBackRenderedPath::CardBack(path) => CardBackRenderedPath::CardBack(url(path)),
+        CardBackRenderedPath::Note(path) => CardBackRenderedPath::Note(url(path)),
+    };
+    GetReviewCardResponse {
+        card_front_rendered_path: url(card.card_front_rendered_path),
+        card_back_rendered_path: back_url(card.card_back_rendered_path),
+        card_front_web_path: card.card_front_web_path.map(url),
+        card_back_web_path: card.card_back_web_path.map(back_url),
+        ..card
+    }
+}
+
+/// Whether the raw files of the host at `base_url`'s notes are on this machine, so that they can
+/// be opened and synced from here. Says why not when they aren't.
+fn raw_files_here(base_url: &str) -> bool {
+    let here = crate::local::is_local_host(base_url);
+    if !here {
+        println!(
+            "{base_url} is not the host on this machine, so its cards open from the URLs of their \
+             rendered files, and its notes' raw files, on its own machine, can't be opened or \
+             synced from here."
+        );
+    }
+    here
 }
 
 pub(crate) async fn sync_note(
@@ -720,13 +757,21 @@ pub(crate) async fn review_cards(
     let set_card_due_date_duration = config.set_card_due_date_duration;
     let set_card_due_date_duration_str = format_duration(set_card_due_date_duration);
 
-    let all_options = build_review_actions(
+    let mut all_options = build_review_actions(
         scheduler_name,
         set_card_due_date_duration_str,
         base_url,
         client,
     )
     .await?;
+    if !raw_files_here(base_url) {
+        all_options.retain(|action| {
+            !matches!(
+                action,
+                ReviewAction::OpenNote | ReviewAction::OpenLinkedNotes | ReviewAction::SyncNote
+            )
+        });
+    }
 
     // Spawn background task to fetch day statistics
     let mut stats_rx = spawn_stats_fetch(scheduler_name, base_url, client);
