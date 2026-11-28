@@ -752,9 +752,31 @@ pub(crate) async fn review_cards(
     }
 
     let (mut review_card_response, mut card_front_rendered_child) = review_card_opt.unwrap();
-    let config = read_external_config().map_err(|e| format!("{}", e))?;
-    let flagged_tag_name = config.flagged_tag_name;
-    let set_card_due_date_duration = config.set_card_due_date_duration;
+    let local_config = if spares_core::collection::current().is_some() {
+        read_external_config().unwrap_or_default()
+    } else {
+        spares_core::config::SparesExternalConfig::default()
+    };
+    let remote_settings: Option<spares_core::settings::SettingsView> =
+        match client.get(format!("{base_url}/api/settings")).send().await {
+            Ok(resp) if resp.status() == StatusCode::OK => resp.json().await.ok(),
+            _ => None,
+        };
+    let flagged_tag_name = remote_settings
+        .as_ref()
+        .and_then(|s| s.values.get("flagged_tag_name").and_then(Value::as_str))
+        .map_or(local_config.flagged_tag_name, str::to_string);
+    let set_card_due_date_duration = remote_settings
+        .as_ref()
+        .and_then(|s| {
+            s.values
+                .get("set_card_due_date_duration")
+                .and_then(Value::as_i64)
+        })
+        .map_or(
+            local_config.set_card_due_date_duration,
+            chrono::Duration::seconds,
+        );
     let set_card_due_date_duration_str = format_duration(set_card_due_date_duration);
 
     let mut all_options = build_review_actions(
@@ -778,7 +800,16 @@ pub(crate) async fn review_cards(
 
     let session_start = Instant::now();
     // The timebox under way, if there are timeboxes: when it started and the cards rated in it
-    let timebox = config.queue.timebox.and_then(|t| t.to_std().ok());
+    let timebox = remote_settings
+        .as_ref()
+        .and_then(|s| {
+            s.values
+                .get("queue")
+                .and_then(|q| q.get("timebox"))
+                .and_then(Value::as_u64)
+                .map(Duration::from_secs)
+        })
+        .or_else(|| local_config.queue.timebox.and_then(|t| t.to_std().ok()));
     let mut timebox_start = Instant::now();
     let mut timebox_cards = 0;
     let mut session_recall_duration = Duration::default();
@@ -805,15 +836,16 @@ pub(crate) async fn review_cards(
     let mut previous_card_id: Option<CardId> = None;
     // Clips are paths on the host's machine, so with another host they are downloaded from it
     let clip_host = (!crate::local::is_local_host(base_url)).then(|| {
-        audio::ClipHost::new(
-            base_url,
-            client.clone(),
-            spares_core::config::get_cache_dir().join("audio-clips"),
-        )
+        let cache_dir = if spares_core::collection::current().is_some() {
+            spares_core::config::get_cache_dir()
+        } else {
+            std::env::temp_dir().join("spares-cli-cache")
+        };
+        audio::ClipHost::new(base_url, client.clone(), cache_dir.join("audio-clips"))
     });
     let mut audio_player = AudioPlayer::new(
-        &config.audio_player,
-        config.tts_command.as_deref(),
+        &local_config.audio_player,
+        local_config.tts_command.as_deref(),
         clip_host,
     );
     // The card and side whose audio clips were played last, so each is autoplayed once when shown

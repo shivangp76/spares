@@ -345,7 +345,10 @@ pub(crate) async fn handle(
             yes,
         }) => {
             // With a notes repository, files are written to spares' copy, never over your edits.
-            if !spares_core::notes_vcs::enabled() && !yes {
+            let local_vcs_enabled = crate::local::is_local_host(base_url)
+                && spares_core::collection::current().is_some()
+                && spares_core::notes_vcs::enabled();
+            if !local_vcs_enabled && !yes {
                 let prompt = "Note that this will overwrite any unsaved changes you have. Please sync your notes before proceeding. Are you sure you want to continue?";
                 if !confirm_or_fail(prompt, "pass --yes to go ahead")? {
                     return Ok(());

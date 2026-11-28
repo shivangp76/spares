@@ -100,7 +100,7 @@ pub(super) async fn init(
         "Uploading",
         "Setting up the server",
         "Setting up this machine",
-        "Restarting the local server",
+        "Logging in to the server",
         "Uploading the database",
         "Checking",
     ];
@@ -196,7 +196,7 @@ pub(super) async fn init(
     let interval = set_up_config(&user, &host)?;
 
     progress.step("Logging in to the server", "");
-    let base_url = spares_core::config::host_client().base_url;
+    let base_url = crate::local::local_host(&host_root).map_err(|e| miette!("{e}"))?;
     let client = crate::local_client()?;
     wait_for_local_host(&base_url, &client).await?;
     let status: Value = client
@@ -278,8 +278,13 @@ pub(super) async fn init(
     }
 
     progress.end_step();
+    let tailscale_note = if domain.is_none() {
+        ", with Tailscale on,"
+    } else {
+        ""
+    };
     println!(
-        "\n{}\nOn your phone, with Tailscale on, open {url}, log in as {account} and add it to the home
+        "\n{}\nOn your phone{tailscale_note} open {url}, log in as {account} and add it to the home
 screen.
 
   spares sync cloud       sync both ways and copy files (sync.interval_minutes = {interval}

@@ -162,15 +162,38 @@ pub(crate) async fn login(
 /// Frees this host's number at the upstream and stops syncing with it. The copy here becomes the
 /// root of its own chain.
 pub(crate) async fn logout(base_url: &str, client: &Client) -> Result<(), String> {
-    let config = spares_core::config::read_external_config().map_err(|e| e.to_string())?;
-    let (Some(url), Some(replica)) = (config.sync.url, config.sync.replica) else {
-        return Err("This collection has no upstream.".to_string());
+    let url = if crate::local::is_local_host(base_url)
+        && spares_core::collection::current().is_some()
+    {
+        let config = spares_core::config::read_external_config().map_err(|e| e.to_string())?;
+        let (Some(url), Some(replica)) = (config.sync.url, config.sync.replica) else {
+            return Err("This collection has no upstream.".to_string());
+        };
+        let remote = HttpRemote::new(&url, RemoteAuth::token(config.sync.token))
+            .map_err(|e| e.to_string())?;
+        if let Err(e) = remote.unenroll(replica).await {
+            eprintln!("Couldn't free replica {replica} at {url} ({e}); remove it there.");
+        }
+        url
+    } else {
+        let status = answer(
+            client
+                .get(format!("{base_url}/api/sync/status"))
+                .send()
+                .await,
+            "this host",
+        )
+        .await?;
+        let Some(url) = status["sync_url"].as_str().map(str::to_string) else {
+            return Err("This collection has no upstream.".to_string());
+        };
+        if let Some(replica) = status["replica"].as_u64() {
+            eprintln!(
+                "Cannot unenroll replica {replica} at {url} from a remote CLI; remove it on {url} if it is still listed."
+            );
+        }
+        url
     };
-    let remote =
-        HttpRemote::new(&url, RemoteAuth::token(config.sync.token)).map_err(|e| e.to_string())?;
-    if let Err(e) = remote.unenroll(replica).await {
-        eprintln!("Couldn't free replica {replica} at {url} ({e}); remove it there.");
-    }
     answer(
         client
             .delete(format!("{base_url}/api/sync/upstream"))

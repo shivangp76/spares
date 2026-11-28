@@ -505,7 +505,7 @@ pub fn collection_replica() -> Result<Replica, Error> {
         (None, None) => Ok(Replica::ROOT),
         (None, Some(url)) => Err(invalid(format!(
             "this collection syncs with {url} but has no `[sync] replica` in its config.toml. \
-             Log in to {url} with `spares login`, which enrolls this host's copy."
+             Log in to {url} with `spares sync login`, which enrolls this host's copy."
         ))),
     }
 }

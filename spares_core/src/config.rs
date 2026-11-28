@@ -1377,7 +1377,7 @@ pub struct SparesExternalConfig {
 ///
 /// A goal does two things:
 ///
-/// - `spares goal status` (and the web app's statistics) report on it: for the goal and each of
+/// - `spares goal` (and the web app's statistics) report on it: for the goal and each of
 ///   its [`Self::parts`], how many cards are new, learning and learned, how many new cards a day
 ///   learn the rest by [`Self::learned_by`], when the pace of the last two weeks would, the cards
 ///   learned and reviewed week by week, how many cards would be below the
@@ -1398,7 +1398,7 @@ pub struct Goal {
     /// `c.cloze`.
     pub query: String,
     /// The day by which every new card should be learned, like [`Self::date`], so the weeks
-    /// after it are for reviewing. Defaults to [`Self::date`]. The pace `spares goal status` asks
+    /// after it are for reviewing. Defaults to [`Self::date`]. The pace `spares goal` asks
     /// for is worked out to it.
     #[serde(default, deserialize_with = "toml_date::deserialize_option")]
     pub learned_by: Option<NaiveDate>,
@@ -1425,7 +1425,7 @@ pub struct Goal {
     /// `milestones = [{ date = 2027-01-07, new_left = 452 }]` (above any `[goals.<name>.parts]`
     /// table). Empty by default.
     ///
-    /// `spares goal status` works out the pace each milestone needs, from today and the cards new
+    /// `spares goal` works out the pace each milestone needs, from today and the cards new
     /// now, and whether the pace of the last two weeks reaches it, for the goal and for each part.
     /// A part's target is its share of the goal's target, in proportion to the new cards it has.
     /// Once a milestone's day has come, the report keeps it, with the new cards there were on the

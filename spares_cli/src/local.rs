@@ -37,16 +37,20 @@ pub(crate) fn local_host(root: &Path) -> Result<String, String> {
         ));
     }
     let config = HostConfig::read(root).map_err(|e| e.to_string())?;
-    Ok(format!(
-        "http://{}",
-        config.bind.replace("0.0.0.0", "127.0.0.1")
-    ))
+    let bind = config
+        .bind
+        .replace("0.0.0.0", "127.0.0.1")
+        .replace("[::]", "[::1]");
+    Ok(format!("http://{bind}"))
 }
 
 /// Whether `base_url` is the host on this machine, whose collection's files are this machine's.
 /// Not when there is no host here.
 pub(crate) fn is_local_host(base_url: &str) -> bool {
-    let loopback = |url: &str| url.replacen("://localhost", "://127.0.0.1", 1);
+    let loopback = |url: &str| {
+        url.replacen("://localhost", "://127.0.0.1", 1)
+            .replacen("://[::]", "://[::1]", 1)
+    };
     local_host(&spares_server::host::default_root())
         .is_ok_and(|local| loopback(&local) == loopback(base_url))
 }

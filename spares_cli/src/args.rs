@@ -47,14 +47,19 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Commands {
+    /// Manage note parsers and templates
     #[command(arg_required_else_help = true)]
     Parser(ParserArgs),
+    /// Manage tags and filtered tags
     #[command(arg_required_else_help = true)]
     Tag(TagArgs),
+    /// Create, edit, search, export, and generate notes
     #[command(arg_required_else_help = true)]
     Note(NoteArgs),
+    /// Review, search, reschedule, and inspect cards
     #[command(arg_required_else_help = true)]
     Card(CardArgs),
+    /// Inspect links between notes
     #[command(arg_required_else_help = true)]
     Link(LinkArgs),
     /// Import notes data from file
@@ -67,22 +72,23 @@ pub(crate) enum Commands {
     Sync(SyncArgs),
     /// Import a collection from another program once, with its review history
     ///
-    /// For Anki: adds the fields spares reads (`KEYWORDS`, `SparesId`, `SparesParserName`) to its
+    /// For Anki: adds the fields spares reads (`Keywords`, `SparesId`, `SparesParserName`) to its
     /// `Basic` note type through `AnkiConnect`, so Anki must be open, then creates a spares note
     /// from each of its notes in the database at `ANKI_DB_PATH`, replays their reviews, and writes
     /// each note's spares id into its `SparesId` field. Run it once: afterwards, changes on either
     /// side are synced through the notes repository's `anki` branch (`spares vcs refresh anki`),
     /// and running it again would create the notes again.
     Migrate(MigrateArgs),
+    /// Search and inspect note keywords
     #[command(arg_required_else_help = true)]
     Keyword(KeywordArgs),
+    /// Undo, redo, and inspect collection events
     #[command(arg_required_else_help = true)]
     Event(EventArgs),
     /// Save searches by name, which `spares note search --saved` and `spares card search --saved`
     /// run, and the web app lists on its notes and cards pages
     ///
-    /// They are kept by the server, so the web app sees the ones saved here when it uses the same
-    /// server. They are not synced.
+    /// Saved searches are stored in the collection and sync across devices.
     #[command(arg_required_else_help = true)]
     SavedSearch(SavedSearchArgs),
     /// Show and change the collection's settings, as the web app's Settings page does
@@ -201,7 +207,7 @@ pub(crate) enum TagCommands {
         description: String,
         #[arg(short, long)]
         query: Option<String>,
-        #[arg(short, long, default_value_t = DEFAULT_TAG_AUTO_DELETE)]
+        #[arg(short, long, default_value_t = DEFAULT_TAG_AUTO_DELETE, action = clap::ArgAction::Set)]
         auto_delete: bool,
         /// For a filtered tag, whether rating its cards while studying it reschedules them. Pass
         /// `--reschedule false` to cram without changing when cards are next due: the ratings
@@ -235,7 +241,11 @@ pub(crate) enum TagCommands {
         #[arg(long)]
         reschedule: Option<bool>,
         /// Rebuild the tag's dynamic membership instead of patching it
-        #[arg(long, default_value_t = false)]
+        #[arg(
+            long,
+            default_value_t = false,
+            conflicts_with_all = ["name", "description", "query", "auto_delete", "reschedule"]
+        )]
         rebuild: bool,
     },
     /// Delete a tag
@@ -486,6 +496,7 @@ pub(crate) enum CardCommands {
     Search(SearchArgs),
     /// Study cards
     Review(ReviewArgs),
+    /// Show the review queue for today
     Queue(QueueArgs),
     /// Advance cards (review material ahead of time)
     Advance(AdvanceArgs),
@@ -525,8 +536,8 @@ pub(crate) enum CardCommands {
     /// would leave the load spread across days unbalanced.
     ///
     /// It changes every card, so it asks for confirmation. It prints the event that logs the cards
-    /// it changed: `spares event undo <id>` restores them (a plain `spares event undo` skips it),
-    /// but not the settings that called for it.
+    /// it changed: `spares event undo --event-id <id>` restores them (a plain `spares event undo`
+    /// skips it), but not the settings that called for it.
     Reschedule(RescheduleArgs),
     /// Fit the scheduler's parameters to your review history and compare them with the current
     /// ones. Use `--apply` to save them and reschedule every card.
@@ -540,9 +551,9 @@ pub(crate) enum CardCommands {
     ///
     /// With `--apply`, the parameters are saved to the setting `fsrs_parameters` only if they
     /// predict your reviews better than the current ones, and every card is rescheduled. Like
-    /// `spares card reschedule`, it asks for confirmation, and undoing the event it prints restores
-    /// the cards but not the parameters it saved. Optimizing
-    /// again every month or so keeps the parameters in step with your history.
+    /// `spares card reschedule`, it asks for confirmation; undoing the printed events restores
+    /// the cards and parameters it changed. Optimizing again every month or so keeps the
+    /// parameters in step with your history.
     Optimize(OptimizeArgs),
     /// Recommend learning and relearning steps from how quickly cards are forgotten in them
     ///
@@ -646,9 +657,9 @@ pub(crate) struct GenerateArgs {
     pub(crate) query: Option<String>,
     #[arg(short, long)]
     pub(crate) overridden_output_raw_dir: Option<PathBuf>,
-    #[arg(long, default_value_t = true)]
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     pub(crate) include_linked_notes: bool,
-    #[arg(short, long, default_value_t = true)]
+    #[arg(short, long, default_value_t = true, action = clap::ArgAction::Set)]
     pub(crate) include_cards: bool,
     #[arg(short, long, default_value_t = false)]
     pub(crate) render: bool,
@@ -656,7 +667,7 @@ pub(crate) struct GenerateArgs {
     pub(crate) force_render: bool,
     /// Skip the confirmation prompt asked when there is no notes repository, as the files are
     /// written over the ones you edit
-    #[arg(long)]
+    #[arg(short, long)]
     pub(crate) yes: bool,
 }
 
@@ -943,7 +954,7 @@ pub(crate) struct SearchArgs {
     #[arg(long, conflicts_with_all = ["query", "examples"])]
     pub(crate) fields: bool,
     /// List example queries, each with what it finds
-    #[arg(long, conflicts_with = "query")]
+    #[arg(long, conflicts_with_all = ["query", "explain"])]
     pub(crate) examples: bool,
     /// Print how the query was parsed and the SQL it runs, instead of searching
     #[arg(long, conflicts_with = "fields")]
