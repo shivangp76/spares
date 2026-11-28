@@ -148,7 +148,8 @@ const LAST_REVIEW: &str =
 fn review_keys(config: &SparesExternalConfig, order: ReviewOrder, now: DateTime<Utc>) -> Vec<Key> {
     let now_ts = now.timestamp();
     match order {
-        ReviewOrder::Due => vec![asc("c.due"), asc("n.created_at")],
+        // Notes not positioned yet, as in tests that build SQL by hand, come by when created.
+        ReviewOrder::Due => vec![asc("c.due"), asc(position_sql("n")), asc("n.created_at")],
         // The cards least likely to be recalled first
         ReviewOrder::Retrievability => vec![asc(card_retrievability_sql(
             config,
@@ -160,7 +161,12 @@ fn review_keys(config: &SparesExternalConfig, order: ReviewOrder, now: DateTime<
         ReviewOrder::DifficultyDescending => vec![desc("c.difficulty")],
         ReviewOrder::DifficultyAscending => vec![asc("c.difficulty")],
         ReviewOrder::Random => vec![asc(daily_hash("c.id", now, config.zone()))],
-        ReviewOrder::NoteCreated => vec![asc("n.created_at"), asc("n.id"), asc("c.due")],
+        ReviewOrder::Position => vec![
+            asc(position_sql("n")),
+            asc("n.created_at"),
+            asc("n.id"),
+            asc("c.due"),
+        ],
     }
 }
 
@@ -934,7 +940,7 @@ pub(crate) mod tests {
             vec![b, c, a]
         );
         assert_eq!(order(ReviewOrder::DifficultyAscending).await, vec![a, c, b]);
-        assert_eq!(order(ReviewOrder::NoteCreated).await, vec![a, b, c]);
+        assert_eq!(order(ReviewOrder::Position).await, vec![a, b, c]);
         let mut random = order(ReviewOrder::Random).await;
         assert_eq!(random, order(ReviewOrder::Random).await, "the same all day");
         random.sort_unstable();
@@ -1787,21 +1793,57 @@ mod sibling_tests {
         let notes = notes_of(&pool, &[1, 1, 1, 1], now).await;
         let [a, b, c, d] = [notes[0][0], notes[1][0], notes[2][0], notes[3][0]];
         link_cards(&pool, a, c).await;
+        let config = SparesExternalConfig::default();
+        assert_eq!(all_in_queue_order(&pool, &config, now).await, [c, a, b, d]);
+    }
+
+    /// `"position"` puts the reviews of a note's newer prerequisites before it, and `"due"` puts
+    /// them first among the cards due at the same time.
+    #[sqlx::test]
+    async fn review_orders_put_newer_prerequisites_first(pool: SqlitePool) {
+        let now = Utc::now();
+        // A, B, C, oldest first: A builds on C
+        let notes = notes_of(&pool, &[1, 1, 1], now).await;
+        let [a, b, c] = [notes[0][0], notes[1][0], notes[2][0]];
+        link_cards(&pool, a, c).await;
+        let due = now - Duration::days(1);
+        for card in [a, b, c] {
+            set_card(&pool, card, REVIEW, due, 10.0, 5.0).await;
+        }
         let mut config = SparesExternalConfig::default();
-        config.queue.new_after_linked_notes = true;
-        ensure_note_positions_in(&pool, &config.queue)
-            .await
-            .unwrap();
+        assert_eq!(all_in_queue_order(&pool, &config, now).await, [c, a, b]);
+        // `"position"` goes by notes before due dates
+        set_card(&pool, c, REVIEW, now, 10.0, 5.0).await;
+        config.queue.review_order = ReviewOrder::Position;
+        assert_eq!(all_in_queue_order(&pool, &config, now).await, [c, a, b]);
+        config.queue.review_order = ReviewOrder::Due;
+        assert_eq!(all_in_queue_order(&pool, &config, now).await, [a, b, c]);
+    }
+
+    /// `"note_created"`, the old name of `"position"`, is still read.
+    #[test]
+    fn the_note_created_order_is_read_as_position() {
+        let config: SparesExternalConfig =
+            toml_edit::de::from_str("[queue]\nreview_order = \"note_created\"\n").unwrap();
+        assert_eq!(config.queue.review_order, ReviewOrder::Position);
+    }
+
+    /// Every card, in the order of [`queue_order_by`], with the notes' positions current.
+    async fn all_in_queue_order(
+        pool: &SqlitePool,
+        config: &SparesExternalConfig,
+        now: DateTime<Utc>,
+    ) -> Vec<CardId> {
+        ensure_note_positions_in(pool, &config.queue).await.unwrap();
         let query = format!(
             "SELECT c.id FROM {} c JOIN note n ON c.note_id = n.id ORDER BY {}",
             crate::api::preset::cards_with_preset(&config.queue.presets),
-            queue_order_by(&config, now, &QueueCaps::default(), &[])
+            queue_order_by(config, now, &QueueCaps::default(), &[])
         );
-        let order = sqlx::query_scalar::<_, CardId>(AssertSqlSafe(query))
-            .fetch_all(&pool)
+        sqlx::query_scalar::<_, CardId>(AssertSqlSafe(query))
+            .fetch_all(pool)
             .await
-            .unwrap();
-        assert_eq!(order, [c, a, b, d]);
+            .unwrap()
     }
 }
 

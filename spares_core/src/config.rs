@@ -327,10 +327,11 @@ impl Default for EasyDaysConfig {
 ///
 /// The order is used by [`Self::new_after_linked_notes`] and
 /// [`Self::reviews_after_linked_notes`] (a note waits only for notes before it),
-/// [`NewCardOrder::Created`], `"unless_blocking"` sibling burying,
-/// goals' projections, and `sort_by_asc=position` searches. [`NewCardOrder::NewestFirst`] and
-/// [`ReviewOrder::NoteCreated`] still go by when notes were created. Links are matched on each
-/// machine, so the order is too, like the links that hold cards back.
+/// [`NewCardOrder::Created`], [`ReviewOrder::Position`], the cards [`ReviewOrder::Due`] finds due
+/// at the same time, `"unless_blocking"` sibling burying, goals' projections, and
+/// `sort_by_asc=position` searches. Only [`NewCardOrder::NewestFirst`] goes by when notes were
+/// created, since what was just written is what it is for. Links are matched on each machine, so
+/// the order is too, like the links that hold cards back.
 #[serde_with::serde_as]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
@@ -810,8 +811,8 @@ impl QueuePreset {
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewOrder {
-    /// `"due"`: the card that has been due the longest first, then cards of older notes first.
-    /// Older notes come first since newer notes may build on them.
+    /// `"due"`: the card that has been due the longest first, then cards of earlier notes, in the
+    /// order notes are learned in (see [`QueueConfig`]), since later notes may build on them.
     #[default]
     Due,
     /// `"retrievability"`: the card you are least likely to remember first, as the scheduler that
@@ -832,9 +833,12 @@ pub enum ReviewOrder {
     /// `"random"`: a random order. It is the same all day, so a session picked up again later in
     /// the day continues where it left off, and changes the next day.
     Random,
-    /// `"note_created"`: cards of older notes first, regardless of when they are due. Useful when
-    /// notes build on earlier ones, like the notes of a course.
-    NoteCreated,
+    /// `"position"`: cards of earlier notes first, in the order notes are learned in (see
+    /// [`QueueConfig`]), regardless of when they are due: by when notes were created, with a
+    /// note's prerequisites before it. Useful when notes build on earlier ones, like the notes of
+    /// a course. `"note_created"`, its old name, is read as this too.
+    #[serde(alias = "note_created")]
+    Position,
 }
 
 /// The order of new cards. See [`QueueConfig::new_order`].
