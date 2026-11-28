@@ -39,15 +39,13 @@ writeFileSync(
   `bind = "127.0.0.1:${port}"\nfrontend_dir = ${JSON.stringify(dist)}\n`,
 );
 const userDir = join(root, "users", user);
-mkdirSync(join(userDir, "config"), { recursive: true });
-writeFileSync(
-  join(userDir, "config/config.toml"),
-  "new_cards_daily_limit = 100\n",
-);
 const files = join(root, "cache/users", user, "files");
 mkdirSync(files, { recursive: true });
 const db = new Database(join(userDir, "collection.sqlite"));
 db.exec("BEGIN; INSERT INTO parser (id,name) VALUES (1,'markdown')");
+db.exec(
+  "INSERT INTO collection_settings (id,text,updated_at,usn) VALUES (1,'new_cards_daily_limit = 100\n',0,-1)",
+);
 for (let i = 0; i < 40; i++) {
   const name =
     "a" + String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26));
@@ -80,7 +78,8 @@ try {
   }
   const engines = { chromium, firefox, webkit };
   const engine = process.argv[2] ?? "chromium";
-  if (!Object.hasOwn(engines, engine)) throw new Error(`Unknown browser: ${engine}`);
+  if (!Object.hasOwn(engines, engine))
+    throw new Error(`Unknown browser: ${engine}`);
   browser = await engines[engine as keyof typeof engines].launch();
   const context = await browser.newContext({ serviceWorkers: "block" });
   const login = await context.request.post(origin + "/api/auth/login", {
@@ -94,7 +93,8 @@ try {
       headers: { "X-CSRF-Token": csrf_token },
       data: { filter: { Query: "c.id=40" }, include_front_html: true },
     });
-    if (!response.ok()) throw new Error(`Selection failed (${response.status()})`);
+    if (!response.ok())
+      throw new Error(`Selection failed (${response.status()})`);
     return response.json();
   }
   const small = await select();
@@ -164,7 +164,8 @@ try {
       const front = (visibleOnly = false) =>
         [...document.querySelectorAll("iframe")]
           .filter(
-            (f) => !visibleOnly || f.checkVisibility({ visibilityProperty: true }),
+            (f) =>
+              !visibleOnly || f.checkVisibility({ visibilityProperty: true }),
           )
           .map((f) => f.contentDocument?.body?.textContent?.trim())
           .find((text) => text?.startsWith("front-"));
@@ -213,7 +214,7 @@ try {
   await good.click();
   await page.keyboard.press("u");
   await good.waitFor();
-  if (await shownSide.innerText() !== back)
+  if ((await shownSide.innerText()) !== back)
     throw new Error("Undo during loading restored the wrong card");
 } finally {
   await browser?.close();

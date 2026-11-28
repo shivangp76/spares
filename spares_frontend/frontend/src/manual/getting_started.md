@@ -219,7 +219,7 @@ spares config edit                               # in $VISUAL or $EDITOR
 
 A device that keeps a copy changes them offline too, and the change syncs. When two devices change the same setting before syncing, the later change wins; changes to different settings are combined. Every change can be undone (`spares event undo`, or Undo on the page).
 
-What belongs to one machine stays in its collection's `config.toml` (`config/config.toml` in the collection's directory): the `[sync]` table, `audio_player`, `tts_command` and `render_browser_parsers`. Older versions of spares kept every setting there: the first time a host opens the collection, it moves the collection's settings into it and keeps the old file as `config.toml.collection-settings.bak`. A collection setting written into `config.toml` later is moved the same way the next time.
+What belongs to one machine stays in its collection's `config.toml` (`config/config.toml` in the collection's directory): the `[sync]` table, `audio_player`, `tts_command` and `render_browser_parsers`. A collection setting written into `config.toml` is an error that names it: set it on the Settings page or with `spares config edit` instead.
 
 ### Where files are written
 

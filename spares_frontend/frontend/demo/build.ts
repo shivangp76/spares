@@ -70,16 +70,24 @@ const { values: args } = parseArgs({
     root: { type: "string" },
   },
 });
-if (!args.out) throw new Error("usage: bun demo/build.ts --out <web app build> [--root <dir>]");
+if (!args.out)
+  throw new Error(
+    "usage: bun demo/build.ts --out <web app build> [--root <dir>]",
+  );
 const OUT = resolve(args.out, "demo");
-const ROOT = args.root ? resolve(args.root) : mkdtempSync(join(tmpdir(), "spares-demo-"));
+const ROOT = args.root
+  ? resolve(args.root)
+  : mkdtempSync(join(tmpdir(), "spares-demo-"));
 const NOW = Math.floor(Date.now() / 1000);
 
 // Settings of the user's own spares, such as its host's root, which this host must not touch
 const env: Record<string, string> = {};
 for (const [key, value] of Object.entries(process.env))
   if (!key.startsWith("SPARES_") && value !== undefined) env[key] = value;
-Object.assign(env, { SPARES_ROOT: ROOT, RUST_LOG: process.env.RUST_LOG ?? "warn" });
+Object.assign(env, {
+  SPARES_ROOT: ROOT,
+  RUST_LOG: process.env.RUST_LOG ?? "warn",
+});
 
 /** A pseudo-random number generator with a fixed seed, so builds on the same day agree */
 function random(seed: number): () => number {
@@ -97,7 +105,9 @@ const rand = random(20261126);
 function run(bin: string, argv: string[], input?: string): string {
   const result = spawnSync(bin, argv, { env, input, encoding: "utf8" });
   if (result.status !== 0)
-    throw new Error(`${bin} ${argv.join(" ")} failed:\n${result.stderr}${result.stdout}`);
+    throw new Error(
+      `${bin} ${argv.join(" ")} failed:\n${result.stderr}${result.stdout}`,
+    );
   return result.stdout;
 }
 
@@ -108,7 +118,18 @@ if (existsSync(join(ROOT, "host.toml")))
 mkdirSync(ROOT, { recursive: true });
 const TOKEN = run(
   SERVER_BIN,
-  ["host", "init", "--user", USER, "--user-id", USER, "--bind", `127.0.0.1:${PORT}`, "--password-stdin", "--print-token"],
+  [
+    "host",
+    "init",
+    "--user",
+    USER,
+    "--user-id",
+    USER,
+    "--bind",
+    `127.0.0.1:${PORT}`,
+    "--password-stdin",
+    "--print-token",
+  ],
   "demo-password\n",
 ).trim();
 // Renders get far longer than a server's (60 seconds, 120 of CPU): on a CI runner, LuaTeX's first
@@ -122,25 +143,27 @@ const COLLECTION = join(ROOT, "users", USER);
 const CONFIG = join(COLLECTION, "config/config.toml");
 
 /** The date `days` from now, as config.toml writes dates */
-const dateIn = (days: number) => new Date((NOW + days * DAY) * 1000).toISOString().slice(0, 10);
+const dateIn = (days: number) =>
+  new Date((NOW + days * DAY) * 1000).toISOString().slice(0, 10);
 
 /**
- * The host's config.toml: Typst cards compiled by browsers only, as on a server, and the
- * collection's settings that differ from the defaults, which the host moves into the collection
- * when it opens it (see spares_core::settings): lighter Sundays, new cards held back until the
- * notes they link to are learned, a preset for languages, and two goals: one on track, and one
- * with a milestone missed.
+ * The host's config.toml: Typst cards compiled by browsers only, as on a server. And the
+ * collection's settings that differ from the defaults, written into its database as by hand
+ * (see spares_core::settings): lighter Sundays, new cards held back until the notes they link to
+ * are learned, a preset for languages, and two goals: one on track, and one with a milestone
+ * missed.
  */
 function writeConfig(): void {
   mkdirSync(dirname(CONFIG), { recursive: true });
   writeFileSync(
     CONFIG,
-    `render_browser_parsers = false
-
-[sync]
-replica = ${HOST_REPLICA}
-
-[easy_days.days_to_workload_percentage]
+    `render_browser_parsers = false\n\n[sync]\nreplica = ${HOST_REPLICA}\n`,
+  );
+  const db = new Database(join(COLLECTION, "collection.sqlite"));
+  db.query(
+    "INSERT INTO collection_settings (id, text, updated_at, usn) VALUES (1, ?, ?, -1)",
+  ).run(
+    `[easy_days.days_to_workload_percentage]
 Sun = 0.5
 
 [queue]
@@ -167,13 +190,18 @@ milestones = [{ date = ${dateIn(-2)}, new_left = 0 }]
 graphs = 'keyword=BFS or keyword=Dijkstra or keyword="Bellman-Ford" or keyword="Topological sort" or keyword="Union-find"'
 data-structures = 'keyword="Hash table" or keyword=Heap or keyword=Trie or keyword="Stacks and queues" or keyword="Hash table resizing"'
 `,
+    NOW,
   );
+  db.close();
 }
 
 let server: ReturnType<typeof spawn> | null = null;
 
 async function startServer(): Promise<void> {
-  server = spawn(SERVER_BIN, [], { env, stdio: ["ignore", "inherit", "inherit"] });
+  server = spawn(SERVER_BIN, [], {
+    env,
+    stdio: ["ignore", "inherit", "inherit"],
+  });
   for (let i = 0; ; i++) {
     try {
       if ((await fetch(`${ORIGIN}/api/healthcheck`)).ok) return;
@@ -195,7 +223,11 @@ async function stopServer(): Promise<void> {
 
 process.on("exit", () => server?.kill("SIGKILL"));
 
-async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function api<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const res = await fetch(`${ORIGIN}${path}`, {
     method,
     headers: {
@@ -206,7 +238,8 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
+  if (!res.ok)
+    throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
   const text = await res.text();
   return (text ? JSON.parse(text) : null) as T;
 }
@@ -239,48 +272,76 @@ async function upload<T>(path: string, form: FormData): Promise<T> {
     headers: { Authorization: `Bearer ${TOKEN}` },
     body: form,
   });
-  if (!res.ok) throw new Error(`POST ${path}: ${res.status} ${await res.text()}`);
+  if (!res.ok)
+    throw new Error(`POST ${path}: ${res.status} ${await res.text()}`);
   return (await res.json()) as T;
 }
 
 /** A file in this directory, uploaded as `kind` ("image" or "audio"), as its snippet */
-async function uploadMedia(kind: "image" | "audio", name: string): Promise<string> {
+async function uploadMedia(
+  kind: "image" | "audio",
+  name: string,
+): Promise<string> {
   const form = new FormData();
   form.append("parser_id", String(parsers.markdown));
   form.append(kind, new File([readFileSync(join(HERE, name))], name));
-  return (await upload<{ snippet: string }>(kind === "image" ? "/api/images" : "/api/audio", form)).snippet;
+  return (
+    await upload<{ snippet: string }>(
+      kind === "image" ? "/api/images" : "/api/audio",
+      form,
+    )
+  ).snippet;
 }
 
 /** `data` with notes.ts's placeholders (`@image(…)`, `@audio(…)`, `@card(…)`) filled in */
 async function fillIn(data: string): Promise<string> {
-  for (const [placeholder, kind, name] of data.matchAll(/@(image|audio)\(([^)]+)\)/g))
-    data = data.replace(placeholder, await uploadMedia(kind as "image" | "audio", name));
-  return data.replace(/@card\(([^/)]+)\/(\d+)\)/g, (_, keyword: string, order: string) => {
-    const id = noteByKeyword.get(keyword);
-    if (id === undefined) throw new Error(`@card(${keyword}/${order}): no note has the first keyword ${keyword}`);
-    return `${formatNoteId(id)}/${order}`;
-  });
+  for (const [placeholder, kind, name] of data.matchAll(
+    /@(image|audio)\(([^)]+)\)/g,
+  ))
+    data = data.replace(
+      placeholder,
+      await uploadMedia(kind as "image" | "audio", name),
+    );
+  return data.replace(
+    /@card\(([^/)]+)\/(\d+)\)/g,
+    (_, keyword: string, order: string) => {
+      const id = noteByKeyword.get(keyword);
+      if (id === undefined)
+        throw new Error(
+          `@card(${keyword}/${order}): no note has the first keyword ${keyword}`,
+        );
+      return `${formatNoteId(id)}/${order}`;
+    },
+  );
 }
 
 /** Creates `note` through the API, and returns its id */
 async function create(note: DemoNote): Promise<number> {
   const data = await fillIn(note.data);
-  const { notes } = await api<{ notes: { id: number; card_count: number }[] }>("POST", "/api/notes", {
-    parser_id: parsers[note.parser],
-    requests: [
-      {
-        data,
-        keywords: note.keywords ?? [],
-        tags: note.tags,
-        is_suspended: note.suspended ?? false,
-        custom_data: note.customData ?? {},
-      },
-    ],
-  }).catch((e: Error) => {
-    throw new Error(`The demo note "${data.split("\n")[0]}" was refused: ${e.message}`);
+  const { notes } = await api<{ notes: { id: number; card_count: number }[] }>(
+    "POST",
+    "/api/notes",
+    {
+      parser_id: parsers[note.parser],
+      requests: [
+        {
+          data,
+          keywords: note.keywords ?? [],
+          tags: note.tags,
+          is_suspended: note.suspended ?? false,
+          custom_data: note.customData ?? {},
+        },
+      ],
+    },
+  ).catch((e: Error) => {
+    throw new Error(
+      `The demo note "${data.split("\n")[0]}" was refused: ${e.message}`,
+    );
   });
   if (notes[0].card_count === 0)
-    throw new Error(`A demo note made no cards, so its syntax is wrong:\n${data}`);
+    throw new Error(
+      `A demo note made no cards, so its syntax is wrong:\n${data}`,
+    );
   if (note.keywords?.[0]) noteByKeyword.set(note.keywords[0], notes[0].id);
   return notes[0].id;
 }
@@ -303,9 +364,17 @@ async function createOcclusion(occlusion: DemoOcclusion): Promise<number> {
   const name = `${occlusion.keywords[0].toLowerCase().replace(/\W+/g, "-")}.png`;
   const form = new FormData();
   form.append("parser_id", String(parsers.markdown));
-  form.append("image", new File([readFileSync(join(HERE, occlusion.image))], name, { type: "image/png" }));
+  form.append(
+    "image",
+    new File([readFileSync(join(HERE, occlusion.image))], name, {
+      type: "image/png",
+    }),
+  );
   form.append("clozes", clozes);
-  const { snippet } = await upload<{ snippet: string }>("/api/image-occlusions", form);
+  const { snippet } = await upload<{ snippet: string }>(
+    "/api/image-occlusions",
+    form,
+  );
   return create({
     parser: "markdown",
     data: occlusion.data.replace("@occlusion", snippet),
@@ -316,8 +385,15 @@ async function createOcclusion(occlusion: DemoOcclusion): Promise<number> {
 }
 
 async function createNotes(): Promise<CreatedNote[]> {
-  for (const name of ["markdown", "typst", "latex-note", "markdown-language-tools"] as ParserName[])
-    parsers[name] = (await api<{ id: number }>("POST", "/api/parsers", { name })).id;
+  for (const name of [
+    "markdown",
+    "typst",
+    "latex-note",
+    "markdown-language-tools",
+  ] as ParserName[])
+    parsers[name] = (
+      await api<{ id: number }>("POST", "/api/parsers", { name })
+    ).id;
   const created: CreatedNote[] = [];
   // Oldest first, so that ids follow creation, as they would have. The sort is stable, so notes
   // created on the same day keep their order in notes.ts.
@@ -328,7 +404,12 @@ async function createNotes(): Promise<CreatedNote[]> {
   for (const item of ordered) {
     if ("occlusion" in item) {
       const { occlusion } = item;
-      created.push({ id: await createOcclusion(occlusion), ago: occlusion.ago, ease: occlusion.ease, suspended: false });
+      created.push({
+        id: await createOcclusion(occlusion),
+        ago: occlusion.ago,
+        ease: occlusion.ease,
+        suspended: false,
+      });
       continue;
     }
     const { note } = item;
@@ -392,7 +473,10 @@ function onDayOn(at: number): number {
 
 /** 8 AM or 7 PM UTC, and up to two and a half hours after, on the day of `t` */
 const atTimeOfDay = (t: number) =>
-  t - (t % DAY) + (rand() < 0.6 ? 8 : 19) * 3600 + Math.floor(rand() * 2.5 * 3600);
+  t -
+  (t % DAY) +
+  (rand() < 0.6 ? 8 : 19) * 3600 +
+  Math.floor(rand() * 2.5 * 3600);
 /** 8 PM UTC, `ago` days ago */
 const eveningOf = (ago: number) => {
   const t = NOW - ago * DAY;
@@ -402,7 +486,13 @@ const eveningOf = (ago: number) => {
 /** Seconds to recall a card rated `rating`: failing takes longest, and easy cards are quick */
 function recallSeconds(rating: number, ease: number): number {
   const [low, high] =
-    rating === RATING.again ? [8, 25] : rating === RATING.hard ? [6, 16] : rating === RATING.good ? [2, 10] : [1, 4];
+    rating === RATING.again
+      ? [8, 25]
+      : rating === RATING.hard
+        ? [6, 16]
+        : rating === RATING.good
+          ? [2, 10]
+          : [1, 4];
   return Math.round(low + rand() * (high - low) * (1.4 - ease * 0.6));
 }
 
@@ -410,9 +500,19 @@ function recallSeconds(rating: number, ease: number): number {
  * Reviews of a card first seen `start` (a time), before `until`, by someone who knows it as well
  * as `ease` says. Below `LEECH_EASE`, it lapses about every other review.
  */
-function reviewsOf(cardId: number, start: number, ease: number, until = NOW): Review[] {
+function reviewsOf(
+  cardId: number,
+  start: number,
+  ease: number,
+  until = NOW,
+): Review[] {
   const reviews: Review[] = [];
-  const review = (at: number, rating: number, previousState: number, scheduled: number) =>
+  const review = (
+    at: number,
+    rating: number,
+    previousState: number,
+    scheduled: number,
+  ) =>
     reviews.push({
       cardId,
       at,
@@ -437,7 +537,13 @@ function reviewsOf(cardId: number, start: number, ease: number, until = NOW): Re
   state = STATE.review;
   const lapse = ease < LEECH_EASE ? 0.5 : (1 - ease) * 0.4;
   for (;;) {
-    at = onDayOn(atTimeOfDay(at + interval * DAY + Math.floor((rand() - 0.3) * interval * 0.25) * DAY));
+    at = onDayOn(
+      atTimeOfDay(
+        at +
+          interval * DAY +
+          Math.floor((rand() - 0.3) * interval * 0.25) * DAY,
+      ),
+    );
     if (at >= until) break;
     const roll = rand();
     let rating: number;
@@ -457,7 +563,11 @@ function reviewsOf(cardId: number, start: number, ease: number, until = NOW): Re
       1,
       Math.round(
         interval *
-          (rating === RATING.hard ? 1.2 : rating === RATING.good ? 1.6 + ease * 1.4 : 3 + ease * 1.5),
+          (rating === RATING.hard
+            ? 1.2
+            : rating === RATING.good
+              ? 1.6 + ease * 1.4
+              : 3 + ease * 1.5),
       ),
     );
     review(at, rating, state, interval * DAY);
@@ -467,7 +577,12 @@ function reviewsOf(cardId: number, start: number, ease: number, until = NOW): Re
 
 /** The lapses in `reviews`: Again on a card that had graduated */
 const lapsesOf = (reviews: Review[]) =>
-  reviews.filter((r) => r.kind === KIND.review && r.rating === RATING.again && r.previousState === STATE.review).length;
+  reviews.filter(
+    (r) =>
+      r.kind === KIND.review &&
+      r.rating === RATING.again &&
+      r.previousState === STATE.review,
+  ).length;
 
 interface Backdated {
   reviews: number;
@@ -481,17 +596,26 @@ interface Backdated {
  * forget and the reviews after it for notes `forgotten`, and crams of the cards of `cramTag`'s
  * query on the evening `CRAM_AGO` days ago.
  */
-function backdate(created: CreatedNote[], cramTag: { id: number; noteIds: Set<number> }): Backdated {
+function backdate(
+  created: CreatedNote[],
+  cramTag: { id: number; noteIds: Set<number> },
+): Backdated {
   const db = new Database(join(COLLECTION, "collection.sqlite"));
   const reviews: Review[] = [];
   const leeches: number[] = [];
   db.transaction(() => {
     for (const note of created) {
       const createdAt = NOW - note.ago * DAY - Math.floor(rand() * 4 * 3600);
-      db.query("UPDATE note SET created_at = ?1, updated_at = ?1 WHERE id = ?2").run(createdAt, note.id);
-      db.query("UPDATE card SET created_at = ?1, updated_at = ?1 WHERE note_id = ?2").run(createdAt, note.id);
+      db.query(
+        "UPDATE note SET created_at = ?1, updated_at = ?1 WHERE id = ?2",
+      ).run(createdAt, note.id);
+      db.query(
+        "UPDATE card SET created_at = ?1, updated_at = ?1 WHERE note_id = ?2",
+      ).run(createdAt, note.id);
       if (note.suspended || note.ago === 0) continue;
-      const cards = db.query("SELECT id FROM card WHERE note_id = ? ORDER BY \"order\"").all(note.id) as { id: number }[];
+      const cards = db
+        .query('SELECT id FROM card WHERE note_id = ? ORDER BY "order"')
+        .all(note.id) as { id: number }[];
       let leech = false;
       for (const [i, card] of cards.entries()) {
         // Siblings start a few days apart, as their notes' cards were unburied
@@ -513,7 +637,11 @@ function backdate(created: CreatedNote[], cramTag: { id: number; noteIds: Set<nu
             recall: null,
             rate: null,
           };
-          ofCard = [...before, forget, ...reviewsOf(card.id, forgotAt + DAY, note.ease)];
+          ofCard = [
+            ...before,
+            forget,
+            ...reviewsOf(card.id, forgotAt + DAY, note.ease),
+          ];
         }
         if (lapsesOf(ofCard) >= LEECH_LAPSES) leech = true;
         reviews.push(...ofCard);
@@ -522,14 +650,23 @@ function backdate(created: CreatedNote[], cramTag: { id: number; noteIds: Set<nu
     }
     // The cram: once through every card already learned by then, a second time for those failed
     const cramStart = eveningOf(CRAM_AGO);
-    const learnedBy = new Set(reviews.filter((r) => r.kind === KIND.review && r.at < cramStart).map((r) => r.cardId));
+    const learnedBy = new Set(
+      reviews
+        .filter((r) => r.kind === KIND.review && r.at < cramStart)
+        .map((r) => r.cardId),
+    );
     let at = cramStart;
     for (const note of created) {
       if (!cramTag.noteIds.has(note.id)) continue;
-      const cards = db.query("SELECT id FROM card WHERE note_id = ? ORDER BY \"order\"").all(note.id) as { id: number }[];
+      const cards = db
+        .query('SELECT id FROM card WHERE note_id = ? ORDER BY "order"')
+        .all(note.id) as { id: number }[];
       for (const card of cards) {
         if (!learnedBy.has(card.id)) continue;
-        const ratings = rand() < 0.2 ? [RATING.again, RATING.good] : [rand() < 0.15 ? RATING.easy : RATING.good];
+        const ratings =
+          rand() < 0.2
+            ? [RATING.again, RATING.good]
+            : [rand() < 0.15 ? RATING.easy : RATING.good];
         for (const rating of ratings) {
           at += 20 + Math.floor(rand() * 40);
           reviews.push({
@@ -552,14 +689,31 @@ function backdate(created: CreatedNote[], cramTag: { id: number; noteIds: Set<nu
          recall_duration, rate_duration, previous_state, tag_id, custom_data, usn, previous_interval)
        VALUES (?, ?, ?, ?, ?, 'fsrs', ?, ?, ?, ?, ?, '{}', -1, NULL)`,
     );
-    const first = ((db.query("SELECT COALESCE(MAX(id), 0) AS id FROM review_log").get() as { id: number }).id);
+    const first = (
+      db.query("SELECT COALESCE(MAX(id), 0) AS id FROM review_log").get() as {
+        id: number;
+      }
+    ).id;
     let id = first - (first % ID_STEP) + HOST_REPLICA + ID_STEP;
     for (const r of reviews) {
-      insert.run(id, r.cardId, r.at, r.kind, r.rating, r.scheduled, r.recall, r.rate, r.previousState, r.tagId ?? null);
+      insert.run(
+        id,
+        r.cardId,
+        r.at,
+        r.kind,
+        r.rating,
+        r.scheduled,
+        r.recall,
+        r.rate,
+        r.previousState,
+        r.tagId ?? null,
+      );
       id += ID_STEP;
     }
     // Statistics recompute these from the reviews
-    db.exec("DELETE FROM study_day_cache; DELETE FROM study_day_dirty; DELETE FROM study_day;");
+    db.exec(
+      "DELETE FROM study_day_cache; DELETE FROM study_day_dirty; DELETE FROM study_day;",
+    );
   })();
   db.close();
   const crams = reviews.filter((r) => r.kind === KIND.cram).length;
@@ -584,11 +738,25 @@ interface BundleEntry {
 
 async function writeBundle(): Promise<void> {
   const config = await api<unknown>("GET", "/api/sync/config");
-  const listed = (await api<{ files: RenderedFile[] }>("POST", "/api/sync/files/changed", { buckets: {} })).files;
+  const listed = (
+    await api<{ files: RenderedFile[] }>("POST", "/api/sync/files/changed", {
+      buckets: {},
+    })
+  ).files;
   // The web app shows a Markdown note or card with its HTML file, and only falls back to the PDF
   // without one, so the PDFs that have one are left out: they are most of the size
-  const html = new Set(listed.filter((file) => file.path.endsWith(".html") && file.size > 0).map((file) => file.path));
-  const files = listed.filter((file) => !(file.path.endsWith(".pdf") && html.has(file.path.replace(/\.pdf$/, ".html"))));
+  const html = new Set(
+    listed
+      .filter((file) => file.path.endsWith(".html") && file.size > 0)
+      .map((file) => file.path),
+  );
+  const files = listed.filter(
+    (file) =>
+      !(
+        file.path.endsWith(".pdf") &&
+        html.has(file.path.replace(/\.pdf$/, ".html"))
+      ),
+  );
   await stopServer();
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT, { recursive: true });
@@ -596,7 +764,9 @@ async function writeBundle(): Promise<void> {
   const db = new Database(join(COLLECTION, "collection.sqlite"));
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   db.query("VACUUM INTO ?").run(join(OUT, "collection.sqlite"));
-  const assets = db.query("SELECT path, hash FROM render_asset ORDER BY path").all() as { path: string; hash: string }[];
+  const assets = db
+    .query("SELECT path, hash FROM render_asset ORDER BY path")
+    .all() as { path: string; hash: string }[];
   db.close();
   writeFileSync(join(OUT, "config.json"), JSON.stringify(config));
 
@@ -614,7 +784,10 @@ async function writeBundle(): Promise<void> {
   const bundledFiles = files
     .map((file) => file.path)
     .sort()
-    .map((path) => ({ path, ...pack(join(filesDir, path), Bun.file(path).type) }));
+    .map((path) => ({
+      path,
+      ...pack(join(filesDir, path), Bun.file(path).type),
+    }));
   // Each asset's stored copy, named by its hash in the collection's directory. Typst reads them
   // as bytes, whatever their type.
   const stored = join(COLLECTION, "render_assets");
@@ -624,10 +797,15 @@ async function writeBundle(): Promise<void> {
   }));
   writeFileSync(join(OUT, "bundle.bin"), Buffer.concat(parts));
   const occlusionsDir = join(COLLECTION, "media/image_occlusions");
-  const imageOcclusions = existsSync(occlusionsDir) ? readdirSync(occlusionsDir) : [];
+  const imageOcclusions = existsSync(occlusionsDir)
+    ? readdirSync(occlusionsDir)
+    : [];
   mkdirSync(join(OUT, "image-occlusions"), { recursive: true });
   for (const name of imageOcclusions)
-    copyFileSync(join(occlusionsDir, name), join(OUT, "image-occlusions", name));
+    copyFileSync(
+      join(occlusionsDir, name),
+      join(OUT, "image-occlusions", name),
+    );
 
   writeFileSync(
     join(OUT, "manifest.json"),
@@ -648,9 +826,13 @@ const CRAM_TAG = "linear-algebra-quiz";
 
 /** Ids of notes tagged `tag`, or one of its child tags */
 function notesTagged(tag: string): Set<number> {
-  const db = new Database(join(COLLECTION, "collection.sqlite"), { readonly: true });
+  const db = new Database(join(COLLECTION, "collection.sqlite"), {
+    readonly: true,
+  });
   const rows = db
-    .query("SELECT nt.note_id AS id FROM note_tag nt JOIN tag t ON t.id = nt.tag_id WHERE t.name = ?1 OR t.name LIKE ?1 || ':%'")
+    .query(
+      "SELECT nt.note_id AS id FROM note_tag nt JOIN tag t ON t.id = nt.tag_id WHERE t.name = ?1 OR t.name LIKE ?1 || ':%'",
+    )
     .all(tag) as { id: number }[];
   db.close();
   return new Set(rows.map((row) => row.id));
@@ -658,8 +840,12 @@ function notesTagged(tag: string): Set<number> {
 
 /** Ids of the cards of `noteId`, soonest due first */
 function cardsOf(noteId: number): number[] {
-  const db = new Database(join(COLLECTION, "collection.sqlite"), { readonly: true });
-  const rows = db.query("SELECT id FROM card WHERE note_id = ? ORDER BY due, \"order\"").all(noteId) as { id: number }[];
+  const db = new Database(join(COLLECTION, "collection.sqlite"), {
+    readonly: true,
+  });
+  const rows = db
+    .query('SELECT id FROM card WHERE note_id = ? ORDER BY due, "order"')
+    .all(noteId) as { id: number }[];
   db.close();
   return rows.map((row) => row.id);
 }
@@ -670,8 +856,16 @@ function cardsOf(noteId: number): number[] {
  * split and merge notes (LATER_NOTES).
  */
 async function today(created: CreatedNote[], leeches: number[]): Promise<void> {
-  if (leeches.length === 0) throw new Error("No note became a leech: lower an `ease` in notes.ts");
-  cli(["note", "edit", "--ids", ...leeches.map(formatNoteId), "--tags-to-add", "leech"]);
+  if (leeches.length === 0)
+    throw new Error("No note became a leech: lower an `ease` in notes.ts");
+  cli([
+    "note",
+    "edit",
+    "--ids",
+    ...leeches.map(formatNoteId),
+    "--tags-to-add",
+    "leech",
+  ]);
   // Looking at the queue unburies yesterday's cards and records that today's unburying is done
   // (`last_unburied`), as opening the Review page would. Without it, the first look in the browser
   // would unbury the card buried below.
@@ -682,14 +876,33 @@ async function today(created: CreatedNote[], leeches: number[]): Promise<void> {
     cli(["card", "edit", "--ids", String(card), "--tags-to-add", "buried"]);
     cli(["card", "edit", "--ids", String(card), "--special-state", "buried"]);
   }
-  cli(["card", "postpone", "3", "-q", 'tag="languages:spanish" c.due<=today+3d']);
+  cli([
+    "card",
+    "postpone",
+    "3",
+    "-q",
+    'tag="languages:spanish" c.due<=today+3d',
+  ]);
   // Reviewed ahead, so that a card of the plant cell is due, for the README's screenshot of an
   // image occlusion (screenshots.ts)
   cli(["card", "advance", "1", "-q", 'keyword="Plant cell"']);
-  cli(["card", "break", "--from", dateIn(24), "--days", "5", "--spread", "4", "--yes"]);
+  cli([
+    "card",
+    "break",
+    "--from",
+    dateIn(24),
+    "--days",
+    "5",
+    "--spread",
+    "4",
+    "--yes",
+  ]);
   for (const note of LATER_NOTES) {
     await create(note);
-    const merged = note.deletes?.map((keyword) => formatNoteId(noteByKeyword.get(keyword)!)) ?? [];
+    const merged =
+      note.deletes?.map((keyword) =>
+        formatNoteId(noteByKeyword.get(keyword)!),
+      ) ?? [];
     if (merged.length) cli(["note", "delete", "--ids", ...merged]);
   }
 }
@@ -697,12 +910,29 @@ async function today(created: CreatedNote[], leeches: number[]): Promise<void> {
 writeConfig();
 await startServer();
 const created = await createNotes();
-for (const search of SAVED_SEARCHES) await api("PUT", "/api/saved-searches", search);
-cli(["tag", "add", "-n", CRAM_TAG, "-q", 'tag="math:linear-algebra"', "--reschedule", "false",
-  "-d", "Crammed the night before the quiz, without changing when cards are due"]);
-const cramTagId = (await api<{ id: number }>("GET", `/api/tags/name/${CRAM_TAG}`)).id;
+for (const search of SAVED_SEARCHES)
+  await api("PUT", "/api/saved-searches", search);
+cli([
+  "tag",
+  "add",
+  "-n",
+  CRAM_TAG,
+  "-q",
+  'tag="math:linear-algebra"',
+  "--reschedule",
+  "false",
+  "-d",
+  "Crammed the night before the quiz, without changing when cards are due",
+]);
+const cramTagId = (
+  await api<{ id: number }>("GET", `/api/tags/name/${CRAM_TAG}`)
+).id;
 await stopServer();
-const { reviews: reviewCount, crams, leeches } = backdate(created, {
+const {
+  reviews: reviewCount,
+  crams,
+  leeches,
+} = backdate(created, {
   id: cramTagId,
   noteIds: notesTagged("math:linear-algebra"),
 });
@@ -713,7 +943,9 @@ await today(created, leeches);
 cli(["note", "generate", "--render", "--yes"]);
 await writeBundle();
 finishDemoBuild(args.out);
-const size = Number(spawnSync("du", ["-sk", OUT], { encoding: "utf8" }).stdout.split("\t")[0]);
+const size = Number(
+  spawnSync("du", ["-sk", OUT], { encoding: "utf8" }).stdout.split("\t")[0],
+);
 console.log(
   `Demo collection: ${created.length + LATER_NOTES.length - LATER_NOTES.flatMap((note) => note.deletes ?? []).length} notes, ` +
     `${reviewCount} reviews and ${crams} crams, ` +

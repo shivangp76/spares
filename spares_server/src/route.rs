@@ -1092,7 +1092,7 @@ mod tests {
         std::fs::create_dir_all(config_file.parent().unwrap()).unwrap();
         std::fs::write(
             &config_file,
-            "new_cards_daily_limit = 12\n\n[sync]\nreplica = 1\ntoken = \"spt_secret\"\n",
+            "[sync]\nreplica = 1\ntoken = \"spt_secret\"\n",
         )
         .unwrap();
         let router = create_router(Arc::new(AppState { host }), None);
@@ -1108,6 +1108,9 @@ mod tests {
                 .header(AUTHORIZATION, &token)
         };
 
+        let first = serde_json::json!({ "text": "new_cards_daily_limit = 12\n" });
+        let (status, _, body) = send(&router, request("PUT"), Some(first)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
         let (status, _, view) = send(&router, request("GET"), None).await;
         assert_eq!(status, StatusCode::OK, "{view}");
         assert_eq!(view["text"], "new_cards_daily_limit = 12\n");
@@ -1149,10 +1152,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["settings"]["values"]["load_balance"], false);
         let file = std::fs::read_to_string(&config_file).unwrap();
-        assert!(
-            !file.contains("new_cards_daily_limit"),
-            "moved out of the file: {file}"
-        );
+        assert!(!file.contains("load_balance"), "{file}");
         assert!(file.contains("spt_secret"), "{file}");
     }
 

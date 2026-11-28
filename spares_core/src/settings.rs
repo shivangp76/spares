@@ -17,15 +17,11 @@
 //! [`crate::config::read_external_config`] reads the collection's text with this machine's
 //! `config.toml` over it ([`overlay`]).
 //!
-//! # From `config.toml` into the collection
+//! # Only this machine's settings in `config.toml`
 //!
-//! A collection's settings were all in `config.toml` before. [`load`], when a host, the CLI or
-//! a device's copy opens the collection, moves the collection's keys it finds there into the
-//! database, over what is there, keeps the old file as `config.toml.collection-settings.bak`, and leaves only this
-//! machine's keys in `config.toml`. So the first open after an update moves them all, and a
-//! collection key written into `config.toml` by hand later (or by an older spares) is moved in the
-//! same way the next time. Until then it applies over the collection's value, so what the file
-//! says is never silently ignored. Every change through [`edit`] moves them in first.
+//! A collection key in `config.toml` is an error, when the collection opens ([`load`]) and when
+//! the settings are read, which names the key and says to set it in the collection instead. It is
+//! neither applied over the collection's value nor silently ignored.
 //!
 //! # Changes, undo and sync
 //!
@@ -69,12 +65,6 @@ pub const LOCAL_KEYS: [&str; 4] = [
     "render_browser_parsers",
 ];
 
-#[cfg(not(target_family = "wasm"))]
-/// The comment [`load`] puts at the top of a `config.toml` whose collection settings it moved.
-const MOVED_HEADER: &str = "# This machine's settings. The collection's settings (limits, steps, FSRS, the queue, goals, \
-     ...)\n# are kept in the collection: change them on the web app's Settings page or with \
-     `spares config edit`.\n";
-
 pub fn is_local_key(key: &str) -> bool {
     LOCAL_KEYS.contains(&key)
 }
@@ -107,20 +97,29 @@ fn filtered(text: &str, keep: impl Fn(&str) -> bool) -> Result<DocumentMut, Erro
     Ok(doc)
 }
 
-/// The collection's keys of a `config.toml` text (see [`LOCAL_KEYS`]).
-pub fn collection_part(text: &str) -> Result<DocumentMut, Error> {
-    filtered(text, |key| !is_local_key(key))
-}
-
 /// This machine's keys of a `config.toml` text (see [`LOCAL_KEYS`]).
 pub fn local_part(text: &str) -> Result<DocumentMut, Error> {
     filtered(text, is_local_key)
 }
 
-/// Whether a document sets anything.
-#[cfg(not(target_family = "wasm"))]
-fn has_keys(doc: &DocumentMut) -> bool {
-    doc.iter().next().is_some()
+/// Fails if `config.toml`'s text `file` sets one of the collection's settings, which are kept in
+/// the collection (see the [module docs](self)).
+fn reject_collection_keys(file: &str) -> Result<(), Error> {
+    let doc = parse_document(file, "config.toml")?;
+    match doc
+        .iter()
+        .map(|(key, _)| key)
+        .find(|key| !is_local_key(key))
+    {
+        None => Ok(()),
+        Some(key) => Err(invalid(format!(
+            "`{key}` in {} is one of the collection's settings, which are kept in the collection: \
+             set it on the web app's Settings page or with `spares config edit`, and remove it \
+             from config.toml, which holds only this machine's settings ({})",
+            crate::config::get_external_config_file().display(),
+            LOCAL_KEYS.join(", "),
+        ))),
+    }
 }
 
 /// The item at `path` of a document, through tables and inline tables.
@@ -432,7 +431,10 @@ pub fn effective_text(file: Option<&str>) -> Result<String, Error> {
     };
     match collection {
         None => Ok(file.to_string()),
-        Some(collection) => overlay(&collection, &parse_document(file, "config.toml")?),
+        Some(collection) => {
+            reject_collection_keys(file)?;
+            overlay(&collection, &parse_document(file, "config.toml")?)
+        }
     }
 }
 
@@ -514,8 +516,7 @@ fn read_config_file() -> Result<Option<String>, Error> {
         })
 }
 
-/// Reads `collection`'s settings into its cache without moving anything out of `config.toml` or
-/// migrating its database, as the CLI does with the collection its host may be serving. A database
+/// Reads `collection`'s settings into its cache without migrating its database, as the CLI does with the collection its host may be serving. A database
 /// without them (one not migrated yet) leaves `config.toml` read alone.
 #[cfg(not(target_family = "wasm"))]
 pub async fn load_read_only(collection: &crate::collection::Collection) {
@@ -531,93 +532,23 @@ pub async fn load_read_only(collection: &crate::collection::Collection) {
     }
 }
 
-/// Loads the collection's settings into the cache, after first moving the collection's keys
-/// found in `config.toml` into the database (see the [module docs](self)). A host, the CLI and a
-/// device's copy do this when they open a collection.
+/// Loads the collection's settings into the cache, failing if `config.toml` has any of them (see
+/// the [module docs](self)). A host, the CLI and a device's copy do this when they open a
+/// collection.
 pub async fn load(db: &SqlitePool) -> Result<(), Error> {
-    let mut tx = db.begin().await.map_err(sqlx_error)?;
-    let text = read_text(&mut tx).await?;
     #[cfg(not(target_family = "wasm"))]
-    let text = match move_in_from_file(text.as_deref())? {
-        Some(moved) => {
-            write_text(&mut tx, &moved.text).await?;
-            tx.commit().await.map_err(sqlx_error)?;
-            moved.finish()?;
-            set_cached(Some(&moved.text));
-            return Ok(());
-        }
-        None => text,
-    };
-    tx.commit().await.map_err(sqlx_error)?;
-    // A copy that never had settings and has no collection keys in its config.toml: the
-    // defaults, written nowhere until they change
+    let in_a_test = outside_a_collection_in_a_test();
+    #[cfg(target_family = "wasm")]
+    let in_a_test = false;
+    // Tests in no collection share one directory's config.toml, which others write meanwhile
+    if !in_a_test && let Some(file) = read_config_file()? {
+        reject_collection_keys(&file)?;
+    }
+    let mut conn = db.acquire().await.map_err(sqlx_error)?;
+    let text = read_text(&mut conn).await?;
+    // A copy that never had settings: the defaults, written nowhere until they change
     set_cached(Some(text.as_deref().unwrap_or_default()));
     Ok(())
-}
-
-/// The collection's keys of `config.toml` moved into `current` (the row's text), with what is left
-/// of the file to write once the database has them.
-#[cfg(not(target_family = "wasm"))]
-struct MovedIn {
-    text: String,
-    file: std::path::PathBuf,
-    old: String,
-    left: String,
-}
-
-#[cfg(not(target_family = "wasm"))]
-impl MovedIn {
-    /// Keeps the old file as `config.toml.collection-settings.bak`, and leaves this machine's keys in `config.toml`.
-    fn finish(&self) -> Result<(), Error> {
-        let io = |e| Error::Io {
-            description: format!("Failed to write {}", self.file.display()),
-            source: e,
-        };
-        std::fs::write(backup_path(&self.file), &self.old).map_err(io)?;
-        let staging = self.file.with_extension("toml.moving");
-        std::fs::write(&staging, &self.left)
-            .and_then(|()| std::fs::rename(&staging, &self.file))
-            .map_err(io)
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn backup_path(file: &std::path::Path) -> std::path::PathBuf {
-    file.with_extension("toml.collection-settings.bak")
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn move_in_from_file(current: Option<&str>) -> Result<Option<MovedIn>, Error> {
-    // Tests in no collection share one directory's config.toml, which others read meanwhile
-    if outside_a_collection_in_a_test() {
-        return Ok(None);
-    }
-    let Some(old) = read_config_file()? else {
-        return Ok(None);
-    };
-    let collection = collection_part(&old)?;
-    if !has_keys(&collection) {
-        return Ok(None);
-    }
-    let text = overlay(current.unwrap_or_default(), &collection)?;
-    // Left where it is if it isn't valid, so reading it says what is wrong, as before
-    if crate::config::parse_external_config(&overlay(&text, &local_part(&old)?)?).is_err() {
-        log::warn!(
-            "Left the collection's settings in config.toml, which isn't valid: correct it, and \
-             they move into the collection the next time it opens"
-        );
-        return Ok(None);
-    }
-    let mut left = local_part(&old)?.to_string();
-    if !left.starts_with(MOVED_HEADER) {
-        left = format!("{MOVED_HEADER}\n{}", left.trim_start());
-    }
-    Ok(Some(MovedIn {
-        text,
-        file: crate::config::get_external_config_file(),
-        old,
-        left,
-    }))
 }
 
 /// A change to the collection's settings.
@@ -635,8 +566,7 @@ impl SettingsChange {
     }
 }
 
-/// Changes the collection's settings with `change`, which edits them as a TOML document, after
-/// moving in what `config.toml` has of them. Fails, changing nothing, if the result isn't valid
+/// Changes the collection's settings with `change`, which edits them as a TOML document. Fails, changing nothing, if the result isn't valid
 /// ([`validate`]). With `log`, the change is an [`EventType::UpdateSettings`] event, so it can be
 /// undone.
 pub async fn edit(
@@ -794,8 +724,7 @@ pub struct SettingsView {
     pub local_keys: Vec<String>,
 }
 
-/// The current [`SettingsView`], after moving in what `config.toml` has of the collection's
-/// settings.
+/// The current [`SettingsView`].
 pub async fn view(db: &SqlitePool) -> Result<SettingsView, Error> {
     load(db).await?;
     let text = cached().as_deref().unwrap_or_default().to_string();
