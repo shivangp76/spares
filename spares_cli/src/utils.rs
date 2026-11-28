@@ -1,6 +1,8 @@
 use std::io::IsTerminal;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use miette::Error;
 use miette::miette;
@@ -61,7 +63,57 @@ pub(crate) fn parse_custom_data(s: &str) -> Result<Map<String, Value>, Error> {
     }
 }
 
+/// Compares the server's `X-Spares-Version` header against this CLI's version and returns a
+/// warning message if their major or minor versions differ (or pre-release versions under 0.x
+/// differ). Patch differences within the same `major.minor` are considered compatible.
+fn version_mismatch_warning(server_version: &str, cli_version: &str) -> Option<String> {
+    let parse_major_minor = |v: &str| -> Option<(u64, u64)> {
+        let core = v.split(['-', '+']).next()?;
+        let mut parts = core.split('.');
+        let major = parts.next()?.parse::<u64>().ok()?;
+        let minor = parts.next()?.parse::<u64>().ok()?;
+        Some((major, minor))
+    };
+    let s = parse_major_minor(server_version);
+    let c = parse_major_minor(cli_version);
+    let incompatible = match (s, c) {
+        (Some((0, _)), Some((0, _))) => server_version != cli_version,
+        (Some((sm, sn)), Some((cm, cn))) => sm != cm || sn != cn,
+        _ => server_version != cli_version,
+    };
+    if !incompatible {
+        return None;
+    }
+    let hint = match (s, c) {
+        (Some(s), Some(c)) if s > c => "consider updating the spares CLI",
+        (Some(s), Some(c)) if s < c => "consider updating spares_server",
+        _ => "consider updating spares so both sides match",
+    };
+    Some(format!(
+        "Warning: server is spares {server_version}, CLI is {cli_version} ({hint})."
+    ))
+}
+
+/// Warns once per CLI invocation if the server's `X-Spares-Version` header does not match this
+/// CLI's major.minor version.
+pub(crate) fn check_server_version(response: &reqwest::Response) {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    let Some(server_version) = response
+        .headers()
+        .get(spares_server::route::VERSION_HEADER)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return;
+    };
+    if let Some(warning) = version_mismatch_warning(server_version, env!("CARGO_PKG_VERSION"))
+        && !WARNED.swap(true, Ordering::Relaxed)
+    {
+        eprintln!("{warning}");
+    }
+}
+
 pub(crate) async fn ensure_ok(response: reqwest::Response) -> Result<reqwest::Response, Error> {
+    check_server_version(&response);
     let status = response.status();
     if status != StatusCode::OK {
         let response_json: Value = response.json().await.map_err(|e| miette!("{}", e))?;
@@ -87,6 +139,7 @@ pub(crate) async fn undo_event(
         .send()
         .await
         .map_err(|e| format!("{}", e))?;
+    check_server_version(&response);
     if response.status() != StatusCode::OK {
         let response_json: Value = response.json().await.map_err(|e| format!("{}", e))?;
         let message = response_json.get("message");
@@ -121,6 +174,7 @@ pub(crate) async fn redo_event(
         .send()
         .await
         .map_err(|e| format!("{}", e))?;
+    check_server_version(&response);
     if response.status() != StatusCode::OK {
         let response_json: Value = response.json().await.map_err(|e| format!("{}", e))?;
         let message = response_json.get("message");
@@ -382,5 +436,28 @@ mod tests {
             Some("laptop".to_string())
         );
         assert_eq!(parse_short_hostname("  \n"), None);
+    }
+
+    #[test]
+    fn version_mismatch_warning_checks_major_and_minor() {
+        assert_eq!(version_mismatch_warning("1.0.0", "1.0.0"), None);
+        assert_eq!(version_mismatch_warning("1.0.2", "1.0.0"), None);
+        assert_eq!(version_mismatch_warning("1.0.0", "1.0.5"), None);
+        let newer_server = version_mismatch_warning("1.1.0", "1.0.0").unwrap();
+        assert!(
+            newer_server.contains("updating the spares CLI"),
+            "{newer_server}"
+        );
+        let older_server = version_mismatch_warning("1.0.0", "1.2.0").unwrap();
+        assert!(
+            older_server.contains("updating spares_server"),
+            "{older_server}"
+        );
+        let major_diff = version_mismatch_warning("2.0.0", "1.0.0").unwrap();
+        assert!(
+            major_diff.contains("updating the spares CLI"),
+            "{major_diff}"
+        );
+        assert!(version_mismatch_warning("0.0.1-alpha.1", "0.0.1-alpha.2").is_some());
     }
 }

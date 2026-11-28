@@ -2108,6 +2108,11 @@ fn with_specific_easy_dates(doc: &mut DocumentMut, dates: &[NaiveDate]) -> Resul
 ///
 /// The collection's settings (see [`crate::settings`]) with this machine's `config.toml` over
 /// them. Neither need exist: what neither sets has its default.
+///
+/// Unknown keys in `config.toml` are always rejected. Unknown keys in synced `collection_settings`
+/// (e.g. written by a newer minor version of spares) are ignored with a warning when reading so an
+/// older host or device keeps working, while `spares_core::settings::validate` still rejects them
+/// on edits.
 pub fn read_external_config() -> Result<SparesExternalConfig, Error> {
     let config_file_path = get_external_config_file();
     let file = if is_file(&config_file_path) {
@@ -2118,12 +2123,104 @@ pub fn read_external_config() -> Result<SparesExternalConfig, Error> {
     } else {
         None
     };
-    let name = if crate::settings::cached().is_some() {
-        "the settings (the collection's, with config.toml over them)"
-    } else {
-        "config.toml"
+    let Some(collection) = crate::settings::cached() else {
+        return parse_named(file.as_deref().unwrap_or_default(), "config.toml");
     };
-    parse_named(&crate::settings::effective_text(file.as_deref())?, name)
+    let name = "the settings (the collection's, with config.toml over them)";
+    let effective = crate::settings::effective_text(file.as_deref())?;
+    match parse_named(&effective, name) {
+        Ok(config) => Ok(config),
+        Err(first_err) => {
+            // Validate this machine's `config.toml` strictly on its own so typos there are never
+            // masked by forward-compatible handling of synced `collection_settings`.
+            if let Some(file) = file.as_deref() {
+                parse_named(file, "config.toml")?;
+            }
+            let Some(stripped) = strip_unknown_collection_keys(&collection) else {
+                return Err(first_err);
+            };
+            let effective = match file.as_deref() {
+                Some(file) => {
+                    let local = crate::settings::parse_document(file, "config.toml")?;
+                    crate::settings::overlay(&stripped, &local)?
+                }
+                None => stripped,
+            };
+            parse_named(&effective, name)
+        }
+    }
+}
+
+/// Removes keys in synced `collection_settings` TOML that this version of `SparesExternalConfig`
+/// does not recognize, returning `Some(cleaned)` if at least one unknown key was removed.
+fn strip_unknown_collection_keys(collection_text: &str) -> Option<String> {
+    const MAX_STRIPPED_KEYS: usize = 64;
+    let mut current = collection_text.to_string();
+    let mut stripped_any = false;
+    for _ in 0..MAX_STRIPPED_KEYS {
+        let Err(err) = toml_edit::de::from_str::<SparesExternalConfig>(&current) else {
+            return stripped_any.then_some(current);
+        };
+        let unknown = extract_unknown_field(err.message())?;
+        let mut doc = current.parse::<DocumentMut>().ok()?;
+        let removed_path = remove_unknown_key(&mut doc, unknown, err.span().as_ref())?;
+        log::warn!(
+            "Ignoring unknown collection setting `{removed_path}` (written by a newer version of \
+             spares)"
+        );
+        current = doc.to_string();
+        stripped_any = true;
+    }
+    None
+}
+
+fn extract_unknown_field(message: &str) -> Option<&str> {
+    let rest = message.strip_prefix("unknown field `")?;
+    let end = rest.find('`')?;
+    Some(&rest[..end])
+}
+
+/// Removes the key `target` in `doc` whose span matches `err_span` (falling back to the first
+/// matching key if spans are unavailable), returning its dotted path.
+fn remove_unknown_key(
+    doc: &mut DocumentMut,
+    target: &str,
+    err_span: Option<&std::ops::Range<usize>>,
+) -> Option<String> {
+    fn find_path(
+        table: &dyn toml_edit::TableLike,
+        target: &str,
+        err_span: Option<&std::ops::Range<usize>>,
+        prefix: &mut Vec<String>,
+        best: &mut Option<(usize, Vec<String>)>,
+    ) {
+        for (key, item) in table.iter() {
+            let name = key.to_string();
+            prefix.push(name.clone());
+            if name == target {
+                let distance = match (err_span, table.key(&name).and_then(toml_edit::Key::span)) {
+                    (Some(es), Some(ks)) => es.start.abs_diff(ks.start),
+                    (Some(es), None) => item
+                        .span()
+                        .map_or(usize::MAX / 2, |is| es.start.abs_diff(is.start)),
+                    (None, _) => 0,
+                };
+                if best.as_ref().is_none_or(|(d, _)| distance < *d) {
+                    *best = Some((distance, prefix.clone()));
+                }
+            }
+            if let Some(child) = item.as_table_like() {
+                find_path(child, target, err_span, prefix, best);
+            }
+            prefix.pop();
+        }
+    }
+
+    let mut best = None;
+    find_path(doc.as_table(), target, err_span, &mut Vec::new(), &mut best);
+    let (_, path) = best?;
+    crate::settings::set_item(doc, &path, None);
+    Some(path.join("."))
 }
 
 /// Parse and validate collection settings without opening or modifying the collection.
@@ -2587,5 +2684,30 @@ mod tests {
             1.0
         );
         assert!((config.easy_days.normalized_share(Weekday::Mon) - 1.0 / 7.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn strip_unknown_collection_keys_drops_future_settings_and_keeps_known_ones() {
+        let toml = indoc::indoc! {r#"
+            new_cards_daily_limit = 15
+            future_top_level = true
+
+            [queue]
+            review_order = "retrievability"
+            future_queue_option = 42
+
+            [future_section]
+            a = 1
+            b = "two"
+        "#};
+        // Strict parsing still rejects it (for user edits / config.toml)
+        assert!(parse_external_config(toml).is_err());
+        // Forward-compatible stripping drops only the unknown keys/sections
+        let cleaned = strip_unknown_collection_keys(toml).unwrap();
+        let config = parse_external_config(&cleaned).unwrap();
+        assert_eq!(config.new_cards_daily_limit, 15);
+        assert_eq!(config.queue.review_order, ReviewOrder::Retrievability);
+        // Real type/validation errors are not masked
+        assert!(strip_unknown_collection_keys("new_cards_daily_limit = \"oops\"\n").is_none());
     }
 }

@@ -749,15 +749,25 @@ async fn serve_collection_file(
     Ok(response)
 }
 
-/// `Cache-Control: no-store` for an API response that doesn't say otherwise. Without it, Firefox
-/// keeps responses such as `GET /api/sync/meta` and answers later requests with them, so a
-/// browser's copy would sync against the server as it was.
+/// Header carrying the running server's package version so clients (such as the CLI) can warn
+/// when talking to an incompatible host without an extra round-trip.
+#[cfg(not(target_family = "wasm"))]
+pub const VERSION_HEADER: &str = "x-spares-version";
+
+/// `Cache-Control: no-store` for an API response that doesn't say otherwise, plus
+/// [`VERSION_HEADER`]. Without `no-store`, Firefox keeps responses such as `GET /api/sync/meta`
+/// and answers later requests with them, so a browser's copy would sync against the server as it
+/// was.
 #[cfg(not(target_family = "wasm"))]
 async fn not_stored(mut response: axum::response::Response) -> axum::response::Response {
     response
         .headers_mut()
         .entry(axum::http::header::CACHE_CONTROL)
         .or_insert(axum::http::HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        axum::http::header::HeaderName::from_static(VERSION_HEADER),
+        axum::http::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+    );
     response
 }
 
