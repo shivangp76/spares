@@ -57,7 +57,9 @@ pub(super) async fn init(
         domain,
         no_latex,
     } = options;
-    let me = std::env::var("USER").map_err(|_| miette!("USER is not set."))?;
+    let me = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .map_err(|_| miette!("USER is not set."))?;
     let home = std::env::var("HOME").map_err(|_| miette!("HOME is not set."))?;
     let user = user.unwrap_or_else(|| me.clone());
     let repo = repo_dir()?;
@@ -70,15 +72,14 @@ pub(super) async fn init(
         ));
     }
     let (host_root, account_id, account) = crate::local::account().await?;
-    for command in ["ssh", "scp", "rsync"] {
+    for command in ["ssh", "rsync"] {
         if !command_exists(command) {
             return Err(miette!("{command} is needed."));
         }
     }
-    if domain.is_none()
-        && !command_exists("tailscale")
-        && !Path::new("/Applications/Tailscale.app").is_dir()
-    {
+    let has_macos_tailscale_app =
+        cfg!(target_os = "macos") && Path::new("/Applications/Tailscale.app").is_dir();
+    if domain.is_none() && !command_exists("tailscale") && !has_macos_tailscale_app {
         warn(
             "Tailscale is not installed here. Install it (https://tailscale.com/download) and log \
              in, as this machine reaches the server over it.",

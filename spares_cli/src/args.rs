@@ -113,8 +113,8 @@ pub(crate) enum Commands {
     /// spares is built here, from the checkout of the spares repository this runs in (or else the
     /// one this binary was built from), as it is, and uploaded: the server needs neither the
     /// memory and disk to build it nor access to GitHub (which IPv6-only servers lack). Building
-    /// needs zig and cargo-zigbuild (`brew install zig && cargo install --locked cargo-zigbuild`)
-    /// and bun.
+    /// needs zig, cargo-zigbuild (`cargo install --locked cargo-zigbuild`), LLVM (clang and
+    /// llvm-ar) and bun.
     #[command(arg_required_else_help = true)]
     Deploy(DeployArgs),
     /// Keep notes in a git (or jj) repository synced with spares by push and fetch

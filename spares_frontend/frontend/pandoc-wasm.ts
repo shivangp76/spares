@@ -63,9 +63,19 @@ export async function pandocWasm(): Promise<{ version: string; path: string }> {
   let wasm: Buffer;
   try {
     writeFileSync(join(dir, asset.name), Buffer.from(await zip.arrayBuffer()));
-    wasm = execFileSync("unzip", ["-p", join(dir, asset.name), "*pandoc.wasm"], {
-      maxBuffer: 512 * 1024 * 1024,
-    });
+    try {
+      wasm = execFileSync("unzip", ["-p", join(dir, asset.name), "*pandoc.wasm"], {
+        maxBuffer: 512 * 1024 * 1024,
+      });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new Error(
+          "`unzip` is needed to unpack pandoc.wasm (on Debian/Ubuntu: `sudo apt install unzip`).",
+          { cause: err },
+        );
+      }
+      throw err;
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

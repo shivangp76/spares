@@ -70,7 +70,9 @@ fn build_wasm(out: Option<PathBuf>) -> Result<()> {
         "--profile",
         "wasm",
     ]);
-    // SQLite's C needs a clang that targets wasm. Apple's doesn't, so on macOS use Homebrew's LLVM.
+    // SQLite's C needs a clang that targets wasm, plus llvm-ar. Apple's doesn't, so on macOS use
+    // Homebrew's LLVM; on Linux, wire up clang and llvm-ar from PATH when the caller didn't set
+    // them explicitly.
     if cfg!(target_os = "macos") && env::var_os("CC_wasm32_unknown_unknown").is_none() {
         let Some(llvm) = MACOS_LLVM_DIRS
             .iter()
@@ -82,6 +84,19 @@ fn build_wasm(out: Option<PathBuf>) -> Result<()> {
         cargo
             .env("CC_wasm32_unknown_unknown", llvm.join("clang"))
             .env("AR_wasm32_unknown_unknown", llvm.join("llvm-ar"));
+    } else if cfg!(target_os = "linux") {
+        if env::var_os("CC_wasm32_unknown_unknown").is_none() {
+            let Some(clang) = find_on_path("clang") else {
+                bail!("Building spares_wasm needs clang (e.g. `sudo apt install clang llvm`)");
+            };
+            cargo.env("CC_wasm32_unknown_unknown", clang);
+        }
+        if env::var_os("AR_wasm32_unknown_unknown").is_none() {
+            let Some(llvm_ar) = find_on_path("llvm-ar") else {
+                bail!("Building spares_wasm needs llvm-ar (e.g. `sudo apt install llvm`)");
+            };
+            cargo.env("AR_wasm32_unknown_unknown", llvm_ar);
+        }
     }
     // Ignoring failure: without rustup, the target is installed some other way, or cargo says
     // it's missing
@@ -106,4 +121,11 @@ fn build_wasm(out: Option<PathBuf>) -> Result<()> {
     let size = std::fs::metadata(out.join("spares_wasm_bg.wasm"))?.len();
     println!("{}: {size} bytes", out.display());
     Ok(())
+}
+
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
 }

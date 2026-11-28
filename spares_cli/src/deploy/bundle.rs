@@ -123,16 +123,14 @@ impl Bundle {
         connect: impl FnOnce() -> Result<Server, Error> + Send,
     ) -> Result<Self, Error> {
         progress.step("Building", &format!("spares for {server}"));
-        for command in ["zig", "cargo-zigbuild", "bun", "rustup"] {
+        for command in ["zig", "cargo-zigbuild", "bun", "rustup", "unzip"] {
             if !command_exists(command) {
-                return Err(miette!(
-                    "{command} is needed to build spares for the server. Install zig and \
-                     cargo-zigbuild with: brew install zig && cargo install --locked cargo-zigbuild"
-                ));
+                return Err(miette!("{}", missing_tool_hint(command)));
             }
         }
         // The frontend's build compiles spares_wasm too, whose SQLite needs a clang that targets
-        // wasm. Apple's doesn't, so `cargo xtask build-wasm` uses Homebrew's LLVM.
+        // wasm plus llvm-ar. Apple's clang doesn't, so macOS uses Homebrew's LLVM; Linux uses
+        // clang and llvm-ar on PATH.
         if cfg!(target_os = "macos")
             && std::env::var_os("CC_wasm32_unknown_unknown").is_none()
             && ![
@@ -145,6 +143,21 @@ impl Bundle {
             return Err(miette!(
                 "Homebrew's LLVM is needed to build spares for the server: brew install llvm"
             ));
+        }
+        if cfg!(target_os = "linux") {
+            if std::env::var_os("CC_wasm32_unknown_unknown").is_none() && !command_exists("clang") {
+                return Err(miette!(
+                    "clang is needed to build spares for the server (e.g. `sudo apt install \
+                     clang llvm`)."
+                ));
+            }
+            if std::env::var_os("AR_wasm32_unknown_unknown").is_none() && !command_exists("llvm-ar")
+            {
+                return Err(miette!(
+                    "llvm-ar is needed to build spares for the server (e.g. `sudo apt install \
+                     llvm`)."
+                ));
+            }
         }
         let frontend = repo.join("spares_frontend/frontend");
         let last = Target::last(server);
@@ -202,6 +215,40 @@ impl Bundle {
             fs::copy(pandoc, dir.join("pandoc.deb")).into_diagnostic()?;
         }
         Ok(bundle)
+    }
+}
+
+/// A platform-appropriate install hint for a missing build tool.
+fn missing_tool_hint(command: &str) -> String {
+    match command {
+        "zig" | "cargo-zigbuild" => {
+            if cfg!(target_os = "macos") {
+                format!(
+                    "{command} is needed to build spares for the server. Install zig and \
+                     cargo-zigbuild with: brew install zig && cargo install --locked cargo-zigbuild"
+                )
+            } else {
+                format!(
+                    "{command} is needed to build spares for the server. Install zig \
+                     (https://ziglang.org/download/ or your package manager) and run: cargo \
+                     install --locked cargo-zigbuild"
+                )
+            }
+        }
+        "bun" => "bun is needed to build the web app (https://bun.sh).".to_string(),
+        "rustup" => {
+            "rustup is needed to add the server's Rust target (https://rustup.rs).".to_string()
+        }
+        "unzip" => {
+            if cfg!(target_os = "linux") {
+                "unzip is needed to unpack pandoc.wasm when building the web app (e.g. `sudo apt \
+                 install unzip`)."
+                    .to_string()
+            } else {
+                "unzip is needed to unpack pandoc.wasm when building the web app.".to_string()
+            }
+        }
+        other => format!("{other} is needed to build spares for the server."),
     }
 }
 
