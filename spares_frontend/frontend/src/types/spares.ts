@@ -1077,6 +1077,17 @@ export interface ImportSharedResponse {
   skipped_files: string[];
 }
 
+export interface ImportApkgResponse {
+  note_count: number;
+  card_count: number;
+  review_count: number;
+  media_count: number;
+  skipped_notes: number;
+  parsers_added: string[];
+  event_ids: number[];
+  warnings: string[];
+}
+
 /** One week of a {@link GoalPartStatus}. */
 export interface GoalWeek {
   /** The week's first day, `YYYY-MM-DD` */

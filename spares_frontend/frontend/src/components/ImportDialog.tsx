@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   getKnownParserNames,
+  importApkg,
   importFiles,
   importShared,
   importTable,
 } from "../api/client";
 import { runOnServer } from "../local/copy";
 import type {
+  ImportApkgResponse,
   ImportTableRequest,
   ImportRequestOptions,
   ImportResponse,
@@ -28,8 +30,24 @@ const SOURCES: { source: Source; label: string }[] = [
  * - `shared`: notes someone shared, added as new notes (`spares_core::api::note::share_bundle`)
  * - `collection`: files of this collection's notes, which may update and delete notes by id and
  *   hold live notes, as `spares import` imports them (`spares_core::api::note::import`)
+ * - `apkg`: Anki package (`.apkg`), importing Basic, Reversed, Typed and Cloze notes, media and
+ *   optionally review history
  */
-type Mode = "shared" | "collection";
+type Mode = "shared" | "collection" | "apkg";
+
+/** What importing an Anki package did, in a sentence or a few. */
+function apkgSummary(imported: ImportApkgResponse, name: string): string {
+  const parts = [
+    `Imported ${imported.note_count} note(s), ${imported.card_count} card(s), ${imported.review_count} review(s), and ${imported.media_count} media file(s) from ${name}.`,
+  ];
+  if (imported.parsers_added.length > 0)
+    parts.push(`Added the parser(s) ${tagList(imported.parsers_added)}.`);
+  if (imported.skipped_notes > 0)
+    parts.push(`Skipped ${imported.skipped_notes} note(s).`);
+  if (imported.warnings.length > 0)
+    parts.push(imported.warnings.slice(0, 3).join(" "));
+  return parts.join(" ");
+}
 
 /** What importing shared notes did, in a sentence or a few. */
 function sharedSummary(imported: ImportSharedResponse, name: string): string {
@@ -192,6 +210,8 @@ export default function ImportDialog({
   const [parser, setParser] = useState("");
   const [toParser, setToParser] = useState("");
   const [stripLiveness, setStripLiveness] = useState(false);
+  const [apkgWithHistory, setApkgWithHistory] = useState(true);
+  const [apkgTag, setApkgTag] = useState("");
   const [parsers, setParsers] = useState<string[]>([]);
   const [preview, setPreview] = useState<ImportResponse | null>(null);
   const [done, setDone] = useState<ImportResponse | null>(null);
@@ -226,13 +246,16 @@ export default function ImportDialog({
   function pickFiles(picked: File[]) {
     change(() => {
       setFiles(picked);
-      // A zip is usually notes someone shared
-      if (picked.length > 0)
-        setMode(
-          picked.every((f) => f.name.toLowerCase().endsWith(".zip"))
-            ? "shared"
-            : "collection",
-        );
+      // Auto-select mode based on picked file extensions
+      if (picked.length > 0) {
+        if (picked.every((f) => f.name.toLowerCase().endsWith(".apkg"))) {
+          setMode("apkg");
+        } else if (picked.every((f) => f.name.toLowerCase().endsWith(".zip"))) {
+          setMode("shared");
+        } else {
+          setMode("collection");
+        }
+      }
     });
   }
 
@@ -255,6 +278,23 @@ export default function ImportDialog({
 
   const runImport = () =>
     run("import", async () => {
+      if (mode === "apkg") {
+        const messages: string[] = [];
+        const eventIds: number[] = [];
+        const { local, syncError } = await runOnServer(async () => {
+          for (const file of files) {
+            const result = await importApkg(file, {
+              withHistory: apkgWithHistory,
+              tag: apkgTag,
+            });
+            messages.push(apkgSummary(result, file.name));
+            eventIds.push(...result.event_ids);
+          }
+        });
+        onImported(outcome(messages.join(" "), eventIds, local, syncError));
+        dialogRef.current?.close();
+        return;
+      }
       if (mode === "shared") {
         const messages: string[] = [];
         const eventIds: number[] = [];
@@ -342,7 +382,7 @@ export default function ImportDialog({
             <input
               type="file"
               multiple
-              accept=".zip,.md,.typ,.tex"
+              accept=".zip,.apkg,.md,.typ,.tex"
               aria-label="Files to import"
               disabled={busy !== null}
               onChange={(e) => pickFiles([...(e.target.files ?? [])])}
@@ -396,7 +436,70 @@ export default function ImportDialog({
                   </span>
                 </span>
               </label>
+              <label
+                style={{
+                  display: "flex",
+                  gap: 6,
+                  alignItems: "baseline",
+                  marginTop: 6,
+                }}
+              >
+                <input
+                  type="radio"
+                  name="import-mode"
+                  checked={mode === "apkg"}
+                  onChange={() => change(() => setMode("apkg"))}
+                />
+                <span>
+                  Anki package (<code>.apkg</code>)
+                  <span style={hint}>
+                    Basic, Reversed, Typed, and Cloze notes, embedded images and
+                    audio, deck tags, and optional review history.
+                  </span>
+                </span>
+              </label>
             </fieldset>
+            {mode === "apkg" && (
+              <fieldset
+                style={{
+                  border: "none",
+                  padding: 0,
+                  margin: "12px 0 0",
+                  display: "grid",
+                  gap: 8,
+                  fontSize: 14,
+                }}
+                disabled={busy !== null}
+              >
+                <label
+                  style={{ display: "flex", gap: 6, alignItems: "baseline" }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={apkgWithHistory}
+                    onChange={(e) =>
+                      change(() => setApkgWithHistory(e.target.checked))
+                    }
+                  />
+                  <span>
+                    Import review history and card states
+                    <span style={hint}>
+                      Replays Anki reviews into FSRS and preserves suspended or
+                      buried cards. Uncheck to import every card as new.
+                    </span>
+                  </span>
+                </label>
+                <label>
+                  Add tag (optional){" "}
+                  <input
+                    type="text"
+                    value={apkgTag}
+                    placeholder="e.g. anki"
+                    onChange={(e) => change(() => setApkgTag(e.target.value))}
+                  />
+                </label>
+              </fieldset>
+            )}
             {mode === "collection" && (
               <fieldset
                 style={{

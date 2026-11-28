@@ -11,6 +11,8 @@ use axum::http::header;
 use axum::response::IntoResponse;
 use chrono::Utc;
 use serde::Deserialize;
+use spares_core::adapters::impls::anki::apkg::ImportApkgOptions;
+use spares_core::adapters::impls::anki::apkg::import_apkg;
 use spares_core::api::note::export::export_notes;
 use spares_core::api::note::import::ImportRequestOptions;
 use spares_core::api::note::import::Upload;
@@ -156,6 +158,40 @@ pub(crate) async fn import_files_handler(
     // Boxed, since it is large
     let imported = run_shared(Box::pin(async move {
         import_uploaded(&db, &uploads, &options, Utc::now()).await
+    }))
+    .await
+    .map_err(error_to_response)?;
+    Ok(Json(imported))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ImportApkgQuery {
+    #[serde(default = "default_true")]
+    with_history: bool,
+    tag: Option<String>,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// `POST /api/notes/import/apkg`: imports an Anki `.apkg` archive directly (Basic, Reversed,
+/// Typed, and Cloze notes, embedded media, deck tags, and optionally review history).
+pub(crate) async fn import_apkg_handler(
+    Coll(data): Coll,
+    Query(query): Query<ImportApkgQuery>,
+    body: Bytes,
+) -> Result<impl IntoResponse, HandlerError> {
+    let options = ImportApkgOptions {
+        with_history: query.with_history,
+        tag: query.tag.filter(|t| !t.trim().is_empty()),
+        dry_run: query.dry_run,
+    };
+    let db = data.db.clone();
+    let imported = run_shared(Box::pin(async move {
+        import_apkg(&db, &body, &options, Utc::now()).await
     }))
     .await
     .map_err(error_to_response)?;

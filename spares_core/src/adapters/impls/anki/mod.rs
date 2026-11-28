@@ -47,6 +47,7 @@ use crate::parsers::Parseable;
 use crate::parsers::get_cards;
 
 mod api;
+pub mod apkg;
 pub mod backend;
 mod database;
 pub use database::AnkiNote;
