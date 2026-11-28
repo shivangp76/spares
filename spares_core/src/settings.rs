@@ -108,19 +108,28 @@ pub fn local_part(text: &str) -> Result<DocumentMut, Error> {
 }
 
 /// Fails if `config.toml`'s text `file` sets one of the collection's settings, which are kept in
-/// the collection (see the [module docs](self)).
+/// the collection (see the [module docs](self)), or an unknown top-level key.
 fn reject_collection_keys(file: &str) -> Result<(), Error> {
     let doc = parse_document(file, "config.toml")?;
+    let known_keys = serde_json::to_value(crate::config::SparesExternalConfig::default())
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
     match doc
         .iter()
         .map(|(key, _)| key)
         .find(|key| !is_local_key(key))
     {
         None => Ok(()),
-        Some(key) => Err(invalid(format!(
+        Some(key) if known_keys.contains_key(key) => Err(invalid(format!(
             "`{key}` in {} is one of the collection's settings, which are kept in the collection: \
              set it on the web app's Settings page or with `spares config edit`, and remove it \
              from config.toml, which holds only this machine's settings ({})",
+            crate::config::get_external_config_file().display(),
+            LOCAL_KEYS.join(", "),
+        ))),
+        Some(key) => Err(invalid(format!(
+            "unknown key `{key}` in {} (valid keys for this machine are: {})",
             crate::config::get_external_config_file().display(),
             LOCAL_KEYS.join(", "),
         ))),

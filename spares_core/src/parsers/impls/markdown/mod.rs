@@ -82,7 +82,7 @@ mod cloze_parser;
 const UNSPOKEN_REGEX: &str = r"(?s)<!--.*?-->|```.*?```|`[^`\n]*`|\$\$.*?\$\$|\$[^$\n]*\$";
 
 #[derive(Clone, Debug, Deserialize, Serialize, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct MarkdownParserConfig {
     pub defaults_file: Option<String>,
 }

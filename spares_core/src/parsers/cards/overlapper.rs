@@ -6,7 +6,7 @@ use crate::parsers::ClozeGrouping;
 use crate::parsers::ClozeGroupingSettings;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct OverlapperConfig {
     pub context_before_item: u32,
     /// The number of clozes that require an answer at once

@@ -111,12 +111,38 @@ impl HostConfig {
 
     pub fn parse(contents: &str) -> Result<Self, String> {
         let config: Self = toml_edit::de::from_str(contents).map_err(|e| e.to_string())?;
+        if config.bind.parse::<std::net::SocketAddr>().is_err() {
+            return Err(format!(
+                "`bind` must be a valid host:port socket address, not `{}`",
+                config.bind
+            ));
+        }
         if config.max_open_collections == 0 {
             return Err("`max_open_collections` must be at least 1".to_string());
+        }
+        if config.max_connections_per_collection == 0 {
+            return Err("`max_connections_per_collection` must be at least 1".to_string());
+        }
+        if config.session_days == 0 {
+            return Err("`session_days` must be at least 1".to_string());
+        }
+        if config.sync_at_once == 0 {
+            return Err("`sync_at_once` must be at least 1".to_string());
+        }
+        if config.render.timeout_seconds == 0 {
+            return Err("`render.timeout_seconds` must be at least 1".to_string());
+        }
+        if config.render.renders_at_once == 0 {
+            return Err("`render.renders_at_once` must be at least 1".to_string());
         }
         if config.signups == Signups::Open && config.email.command.is_none() {
             return Err(
                 "open signups need email to verify addresses: set `[email] command`".to_string(),
+            );
+        }
+        if config.signups == Signups::Open && config.email.from.trim().is_empty() {
+            return Err(
+                "open signups need email to verify addresses: set `[email] from`".to_string(),
             );
         }
         if let Some(url) = &config.public_url
@@ -179,7 +205,10 @@ bind = "{bind}"
 # closed, invite or open
 signups = "closed"
 # max_open_collections = 64
+# max_connections_per_collection = 4
 # idle_minutes = 30
+# session_days = 30
+# sync_at_once = 8
 
 [email]
 # A command that sends the message on its standard input, e.g. "sendmail -t". Open signups and
@@ -232,7 +261,7 @@ mod tests {
         assert_eq!(config.web_origin(), "http://127.0.0.1:8080");
         assert!(!config.secure_cookies());
         let config = HostConfig::parse(
-            "public_url = \"https://spares.example.com/\"\nsignups = \"open\"\n[email]\ncommand = \"sendmail -t\"",
+            "public_url = \"https://spares.example.com/\"\nsignups = \"open\"\n[email]\ncommand = \"sendmail -t\"\nfrom = \"spares@example.com\"",
         )
         .unwrap();
         assert_eq!(config.web_origin(), "https://spares.example.com");
@@ -242,6 +271,10 @@ mod tests {
         assert!(
             HostConfig::parse("signups = \"open\"").is_err(),
             "open signups need email"
+        );
+        assert!(
+            HostConfig::parse("signups = \"open\"\n[email]\ncommand = \"sendmail -t\"").is_err(),
+            "open signups need email.from"
         );
         assert!(HostConfig::parse("nope = 1").is_err());
         let copies = HostConfig::parse("[render.copy_notes_to]\ntypst = \"/home/a/.cache/typst\"")

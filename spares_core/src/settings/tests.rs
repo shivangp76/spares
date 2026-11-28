@@ -301,7 +301,7 @@ async fn a_change_is_not_undone_over_a_later_one(pool: SqlitePool) {
         // Another key changed since doesn't stand in the way
         replace(
             &pool,
-            &format!("{}reviews_daily_limit = 100\n", first.after),
+            &format!("reviews_daily_limit = 100\n{}", first.after),
         )
         .await
         .unwrap();

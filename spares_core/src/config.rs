@@ -242,7 +242,7 @@ impl Default for SparesInternalConfig {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct EasyDaysConfig {
     /// Mapping from days of the week to a percentage describing their workload.
     /// Between 0% (0.0) and 100% (1.0). For example, if this is 0.2, then 20% of cards will be scheduled on that day, relative to normal days (which are set to 1.0).
@@ -253,7 +253,73 @@ pub struct EasyDaysConfig {
     /// at most.
     pub days_to_workload_percentage: HashMap<Weekday, f64>,
     /// Specific easy dates. Useful when you are going on vacation, for example, and want minimal workload on those days. These days will have a workload percentage of 0%.
+    #[serde(deserialize_with = "toml_date::deserialize_set")]
     pub specific_dates: HashSet<NaiveDate>,
+}
+
+impl EasyDaysConfig {
+    const ALL_WEEKDAYS: [Weekday; 7] = [
+        Weekday::Mon,
+        Weekday::Tue,
+        Weekday::Wed,
+        Weekday::Thu,
+        Weekday::Fri,
+        Weekday::Sat,
+        Weekday::Sun,
+    ];
+
+    /// Normalized share of weekly workload for each weekday (summing to `1.0`).
+    /// Unspecified weekdays default to a relative weight of `1.0`.
+    pub fn normalized_shares(&self) -> HashMap<Weekday, f64> {
+        let total: f64 = Self::ALL_WEEKDAYS
+            .iter()
+            .map(|day| {
+                self.days_to_workload_percentage
+                    .get(day)
+                    .copied()
+                    .unwrap_or(1.0)
+            })
+            .sum();
+        if total <= ALLOWED_F64_ERROR {
+            return Self::ALL_WEEKDAYS
+                .iter()
+                .map(|day| (*day, 1.0 / 7.0))
+                .collect();
+        }
+        Self::ALL_WEEKDAYS
+            .iter()
+            .map(|day| {
+                let raw = self
+                    .days_to_workload_percentage
+                    .get(day)
+                    .copied()
+                    .unwrap_or(1.0);
+                (*day, raw / total)
+            })
+            .collect()
+    }
+
+    /// Normalized share of weekly workload for `weekday` (all 7 weekdays sum to `1.0`).
+    pub fn normalized_share(&self, weekday: Weekday) -> f64 {
+        let total: f64 = Self::ALL_WEEKDAYS
+            .iter()
+            .map(|day| {
+                self.days_to_workload_percentage
+                    .get(day)
+                    .copied()
+                    .unwrap_or(1.0)
+            })
+            .sum();
+        if total <= ALLOWED_F64_ERROR {
+            return 1.0 / 7.0;
+        }
+        let raw = self
+            .days_to_workload_percentage
+            .get(&weekday)
+            .copied()
+            .unwrap_or(1.0);
+        raw / total
+    }
 }
 
 impl Default for EasyDaysConfig {
@@ -334,7 +400,7 @@ impl Default for EasyDaysConfig {
 /// the order is too, like the links that hold cards back.
 #[serde_with::serde_as]
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct QueueConfig {
     /// The order of review cards (cards that graduated from their learning steps). Defaults to
     /// [`ReviewOrder::Due`].
@@ -529,7 +595,7 @@ pub struct QueueConfig {
 /// is logged like a rating by hand (see [`SparesExternalConfig::maximum_answer_time`]).
 #[serde_with::serde_as]
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct AutoAdvance {
     /// How long the front of a card is shown before the answer, in seconds. 0 to wait for the
     /// answer to be shown by hand. Defaults to 0.
@@ -613,7 +679,7 @@ impl Default for QueueConfig {
 ///
 /// See [`crate::api::buried_tag`].
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct TagBuriedConfig {
     /// The days a card is buried on, since it was last rated, before it is tagged. Defaults to 2.
     /// `0` turns tagging buried cards off.
@@ -968,7 +1034,7 @@ pub enum InterleaveBy {
 /// tag_name = "leech"
 /// ```
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct LeechConfig {
     /// The number of lapses at which a card becomes a leech. Defaults to 8.
     pub lapses_threshold: u32,
@@ -1028,7 +1094,7 @@ impl LeechConfig {
 /// mature_threshold_days = 21
 /// ```
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct StatisticsConfig {
     /// The interval, in whole days, from which a card is mature rather than young. Defaults to
     /// 21, as in Anki.
@@ -1051,14 +1117,14 @@ impl Default for StatisticsConfig {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ParserConfig {
     pub markdown: MarkdownParserConfig,
 }
 
 #[serde_with::serde_as]
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each bool is an independent setting"
@@ -1199,6 +1265,7 @@ pub struct SparesExternalConfig {
     /// [`Self::fsrs_parameters_review_count`], it tells when optimizing again is worth it (see
     /// [`crate::api::scheduler::optimize_status`]). It syncs with the parameters, so every device
     /// agrees on it.
+    #[serde(default, deserialize_with = "toml_date::deserialize_option")]
     pub fsrs_parameters_fitted_at: Option<NaiveDate>,
     /// How many reviews `fsrs_parameters` were fitted to, written with
     /// [`Self::fsrs_parameters_fitted_at`]. The reviews since are today's count less this.
@@ -1222,6 +1289,7 @@ pub struct SparesExternalConfig {
     ///
     /// It only changes the parameters fitted. The memory state of each card, when rescheduling or
     /// in its review log, is still worked out from all of its reviews.
+    #[serde(default, deserialize_with = "toml_date::deserialize_option")]
     pub fsrs_optimizer_ignore_reviews_before: Option<NaiveDate>,
     /// Spread reviews so that each day has a similar number of cards due, in proportion to its
     /// easy-day workload percentage.
@@ -1424,7 +1492,57 @@ mod toml_date {
     pub(super) fn deserialize_option<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<NaiveDate>, D::Error> {
-        deserialize(deserializer).map(Some)
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Maybe {
+            None(()),
+            Text(String),
+            Toml(toml_edit::Datetime),
+        }
+        let text = match Option::<Maybe>::deserialize(deserializer)? {
+            None | Some(Maybe::None(())) => return Ok(None),
+            Some(Maybe::Text(text)) => text,
+            Some(Maybe::Toml(datetime)) if datetime.time.is_none() && datetime.offset.is_none() => {
+                datetime.to_string()
+            }
+            Some(Maybe::Toml(datetime)) => {
+                return Err(serde::de::Error::custom(format!(
+                    "`{datetime}` must be a date alone, as in 2027-05-01"
+                )));
+            }
+        };
+        NaiveDate::parse_from_str(&text, "%Y-%m-%d")
+            .map(Some)
+            .map_err(|e| {
+                serde::de::Error::custom(format!("`{text}` is not a date like 2027-05-01: {e}"))
+            })
+    }
+
+    pub(super) fn deserialize_set<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<std::collections::HashSet<NaiveDate>, D::Error> {
+        let items = Vec::<Written>::deserialize(deserializer)?;
+        items
+            .into_iter()
+            .map(|written| {
+                let text = match written {
+                    Written::Text(text) => text,
+                    Written::Toml(datetime)
+                        if datetime.time.is_none() && datetime.offset.is_none() =>
+                    {
+                        datetime.to_string()
+                    }
+                    Written::Toml(datetime) => {
+                        return Err(serde::de::Error::custom(format!(
+                            "`{datetime}` must be a date alone, as in 2027-05-01"
+                        )));
+                    }
+                };
+                NaiveDate::parse_from_str(&text, "%Y-%m-%d").map_err(|e| {
+                    serde::de::Error::custom(format!("`{text}` is not a date like 2027-05-01: {e}"))
+                })
+            })
+            .collect()
     }
 }
 
@@ -1622,7 +1740,20 @@ impl SparesExternalConfig {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn validate(&mut self) -> Result<(), String> {
+        if self.maximum_interval <= Duration::zero() {
+            return Err("`maximum_interval` must be more than 0 seconds.".to_string());
+        }
+        if self.minimum_interval < Duration::zero() {
+            return Err("`minimum_interval` must not be negative.".to_string());
+        }
+        if self.minimum_interval > self.maximum_interval {
+            return Err("`minimum_interval` must not exceed `maximum_interval`.".to_string());
+        }
+        if self.set_card_due_date_duration <= Duration::zero() {
+            return Err("`set_card_due_date_duration` must be more than 0 seconds.".to_string());
+        }
         validate_steps("learning_steps", &self.learning_steps)?;
         validate_steps("relearning_steps", &self.relearning_steps)?;
         if self.fsrs_minimum_interval < Duration::seconds(1) {
@@ -1665,6 +1796,71 @@ impl SparesExternalConfig {
         if self.queue.learn_ahead_limit < Duration::zero() {
             return Err("`queue.learn_ahead_limit` must not be negative.".to_string());
         }
+        if !self.queue.linked_note_max_score.is_finite() || self.queue.linked_note_max_score < 0.0 {
+            return Err(
+                "`queue.linked_note_max_score` must be a non-negative finite number.".to_string(),
+            );
+        }
+        for (name, value) in [
+            ("flagged_tag_name", self.flagged_tag_name.as_str()),
+            ("private_tag_name", self.private_tag_name.as_str()),
+            ("leech.tag_name", self.leech.tag_name.as_str()),
+            ("queue.tag_buried.tag", self.queue.tag_buried.tag.as_str()),
+        ] {
+            if value.trim().is_empty() || value.contains(char::is_whitespace) {
+                return Err(format!(
+                    "`{name}` must be a non-empty tag name without whitespace."
+                ));
+            }
+        }
+        if self.leech.action != LeechAction::None && self.leech.lapses_threshold == 0 {
+            return Err(
+                "`leech.lapses_threshold` must be at least 1 (set `leech.action = \"none\"` to disable)."
+                    .to_string(),
+            );
+        }
+        if self.statistics.mature_threshold_days == 0 {
+            return Err("`statistics.mature_threshold_days` must be at least 1.".to_string());
+        }
+        let io = &self.image_occlusion;
+        if !(0.05..=1.0).contains(&io.cloze_hint_fill) {
+            return Err(
+                "`image_occlusion.cloze_hint_fill` must be between 0.05 and 1.0.".to_string(),
+            );
+        }
+        if !(0.0..=1.0).contains(&io.cloze_emphasis_fill_opacity) {
+            return Err(
+                "`image_occlusion.cloze_emphasis_fill_opacity` must be between 0.0 and 1.0."
+                    .to_string(),
+            );
+        }
+        if !(0.0 < io.cloze_hint_min_font_fraction
+            && io.cloze_hint_min_font_fraction <= io.cloze_hint_max_font_fraction
+            && io.cloze_hint_max_font_fraction <= 1.0)
+        {
+            return Err(
+                "`image_occlusion.cloze_hint_min_font_fraction` and `max_font_fraction` must be in (0, 1] with min <= max."
+                    .to_string(),
+            );
+        }
+        if self.overlapper.prompts == 0 {
+            return Err("`overlapper.prompts` must be at least 1.".to_string());
+        }
+        if let Some(replica) = self.sync.replica
+            && replica > Replica::MAX
+        {
+            return Err(format!(
+                "`sync.replica` must be between 0 and {}, not {replica}.",
+                Replica::MAX
+            ));
+        }
+        if let Some(url) = &self.sync.url
+            && !(url.starts_with("http://") || url.starts_with("https://"))
+        {
+            return Err(format!(
+                "`sync.url` must start with http:// or https://, not {url}."
+            ));
+        }
         if fsrs_rs::check_and_fill_parameters(&self.fsrs_parameters).is_err() {
             return Err(format!(
                 "`fsrs_parameters` must be empty or 17, 19, 21 or 34 finite numbers, not {} values.",
@@ -1672,46 +1868,26 @@ impl SparesExternalConfig {
             ));
         }
         for (weekday, workload_percentage) in &self.easy_days.days_to_workload_percentage {
-            if !(&0_f64..=&1.).contains(&workload_percentage) {
+            if !workload_percentage.is_finite() || !(&0_f64..=&1.).contains(&workload_percentage) {
                 return Err(format!(
                     "{:?}'s workload percentage must be between 0% (0.0) and 100% (1.0).",
                     weekday
                 ));
             }
         }
-        if self
-            .easy_days
-            .days_to_workload_percentage
-            .values()
-            .all(|x| x.abs() < ALLOWED_F64_ERROR)
-        {
+        let total: f64 = EasyDaysConfig::ALL_WEEKDAYS
+            .iter()
+            .map(|day| {
+                self.easy_days
+                    .days_to_workload_percentage
+                    .get(day)
+                    .copied()
+                    .unwrap_or(1.0)
+            })
+            .sum();
+        if total.abs() < ALLOWED_F64_ERROR {
             return Err("Each day cannot have 0 workload.".to_string());
         }
-
-        // Add missing days
-        for weekday in [
-            Weekday::Mon,
-            Weekday::Tue,
-            Weekday::Wed,
-            Weekday::Thu,
-            Weekday::Fri,
-            Weekday::Sat,
-            Weekday::Sun,
-        ] {
-            self.easy_days
-                .days_to_workload_percentage
-                .entry(weekday)
-                .or_insert(1.);
-        }
-
-        // Renormalize weights
-        let total: f64 = self.easy_days.days_to_workload_percentage.values().sum();
-        self.easy_days
-            .days_to_workload_percentage
-            .iter_mut()
-            .for_each(|(_, value)| {
-                *value /= total;
-            });
         Ok(())
     }
 }
@@ -2133,7 +2309,7 @@ mod tests {
                 ("interval_minutes", 15.into()),
             ]
         };
-        let original = "maximum_interval = 100 # days, roughly\n\n\
+        let original = "maximum_interval = 8640000 # 100 days\n\n\
                         [sync] # how to reach the server\nurl = \"https://old\" # replaced\n\
                         push_delay_seconds = 45\n\n[leech]\nlapses_threshold = 8\n";
         let written = set_sync_values(original, values()).unwrap();
@@ -2143,7 +2319,7 @@ mod tests {
         assert_eq!(config.sync.interval_minutes, 15);
         assert_eq!(config.sync.push_delay_seconds, 45);
         assert_eq!(config.leech.lapses_threshold, 8);
-        assert!(written.contains("# days, roughly"), "{written}");
+        assert!(written.contains("# 100 days"), "{written}");
         assert!(written.contains("# how to reach the server"), "{written}");
         assert_eq!(written.matches("url =").count(), 1, "{written}");
         assert!(
@@ -2388,5 +2564,28 @@ mod tests {
         let config = parse_external_config(toml).unwrap();
         assert!(config.queue.presets["recent"].query_sql.is_some());
         assert_ne!(config.goals["exam"].query_sql, "");
+    }
+
+    #[test]
+    fn unknown_keys_are_rejected_and_easy_days_stay_unmutated() {
+        assert!(parse_external_config("not_a_real_setting = 1\n").is_err());
+        assert!(parse_external_config("[queue]\nnot_a_real_key = 1\n").is_err());
+        assert!(parse_external_config("[sync]\nintervl_minutes = 5\n").is_err());
+
+        let config = parse_external_config(indoc::indoc! {r"
+            fsrs_optimizer_ignore_reviews_before = 2026-01-31
+            [easy_days]
+            specific_dates = [2026-12-25]
+        "})
+        .unwrap();
+        assert_eq!(
+            config.fsrs_optimizer_ignore_reviews_before,
+            NaiveDate::from_ymd_opt(2026, 1, 31)
+        );
+        assert_eq!(
+            config.easy_days.days_to_workload_percentage[&Weekday::Mon],
+            1.0
+        );
+        assert!((config.easy_days.normalized_share(Weekday::Mon) - 1.0 / 7.0).abs() < 1e-9);
     }
 }
