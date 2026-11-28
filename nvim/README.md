@@ -1,8 +1,18 @@
+The plugin runs the `spares` CLI, so it needs a `spares` binary on `PATH` (or
+set `binary`, below) from the same release as the plugin.
+
 Example setup with Lazy.nvim:
 ```lua
 {
-  name = "spares",
-  dir = (os.getenv("SPARES_DIR") or vim.fn.expand("~/spares")) .. "/nvim",
+  "shivangp76/spares",
+  -- The plugin is in the repository's `nvim/` directory rather than at its root,
+  -- so `config` adds that directory to the runtimepath and sources its `plugin/`.
+  config = function(plugin, opts)
+    local dir = plugin.dir .. "/nvim"
+    vim.opt.rtp:append(dir)
+    require("lazy.core.loader").packadd(dir)
+    require("spares").setup(opts)
+  end,
   cmd = { "SparesKeyword", "SparesLinkRelation" },
   -- `ft` matters: keyword completion only runs in buffers the plugin has seen
   -- opened. Without it the plugin stays unloaded until you press one of the
@@ -21,6 +31,11 @@ Example setup with Lazy.nvim:
   },
 },
 ```
+
+To use a local clone instead (for example while working on the plugin),
+replace `"shivangp76/spares"` and `config` with
+`name = "spares", dir = "~/path/to/spares/nvim"`. Lazy loads a directory given
+by `dir` as the plugin itself, and calls `setup(opts)` on its own.
 
 ## Configuration
 
