@@ -124,7 +124,7 @@ pub(crate) async fn get_image_occlusion_file_handler(
             Json(json!({ "message": e.to_string() })),
         )
     })?;
-    Ok((
+    let mut response = (
         [
             (header::CONTENT_TYPE, content_type),
             // Stored files are never overwritten, so they can be cached
@@ -134,7 +134,17 @@ pub(crate) async fn get_image_occlusion_file_handler(
             ),
         ],
         contents,
-    ))
+    )
+        .into_response();
+    if content_type == "image/svg+xml" {
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            axum::http::HeaderValue::from_static(
+                "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+            ),
+        );
+    }
+    Ok(response)
 }
 
 pub(crate) async fn list_note_image_occlusions_handler(

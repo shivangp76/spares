@@ -217,10 +217,31 @@ pub(crate) async fn search_keyword_handler(
     Ok(Json(search_keyword_res))
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) async fn generate_note_files_handler(
     Coll(data): Coll,
+    auth: Option<axum::Extension<crate::handlers::auth::Auth>>,
+    host: Option<axum::Extension<std::sync::Arc<crate::host::Host>>>,
     Json(body): Json<RenderNotesRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    if body.overridden_output_raw_dir.is_some() {
+        let allowed = match (auth, host) {
+            (Some(auth), Some(host)) => {
+                auth.user.admin
+                    && auth.device.is_some()
+                    && host.config.signups == crate::host::Signups::Closed
+            }
+            _ => false,
+        };
+        if !allowed {
+            return Err((
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "message": "overridden_output_raw_dir is only allowed for an admin device token on a closed host"
+                })),
+            ));
+        }
+    }
     let db = data.db.clone();
     run_shared(async move { render_notes(&db, body, &get_all_parsers()).await })
         .await

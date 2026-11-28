@@ -249,8 +249,9 @@ where
     D: Deserializer<'de>,
 {
     let s: String = Deserialize::deserialize(deserializer)?;
-    let expanded = shellexpand::full(&s).map_err(serde::de::Error::custom)?;
-    Ok(PathBuf::from(expanded.to_string()))
+    // Only expand a leading `~`; never expand `$ENV_VAR` from note content.
+    let expanded = shellexpand::tilde(&s);
+    Ok(PathBuf::from(expanded.as_ref()))
 }
 
 #[derive(Clone, Debug)]

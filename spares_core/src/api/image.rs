@@ -163,21 +163,40 @@ fn is_public_ip(ip: std::net::IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_public_ip(std::net::IpAddr::V4(v4));
             }
-            let seg0 = v6.segments()[0];
-            let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
-            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            let [first, second, third, fourth, ..] = v6.segments();
+            let is_unique_local = (first & 0xfe00) == 0xfc00;
+            let is_link_local = (first & 0xffc0) == 0xfe80;
+            let is_site_local = (first & 0xffc0) == 0xfec0;
+            let is_documentation = first == 0x2001 && second == 0x0db8;
+            let is_nat64 = first == 0x0064 && second == 0xff9b;
+            let is_discard = first == 0x0100 && second == 0 && third == 0 && fourth == 0;
+            let is_teredo = first == 0x2001 && second == 0x0000;
+            let is_benchmarking = first == 0x2001 && second == 0x0002 && third == 0;
+            let is_orchid = first == 0x2001 && (second & 0xfff0) == 0x0010;
+            let is_orchidv2 = first == 0x2001 && (second & 0xfff0) == 0x0020;
             !v6.is_loopback()
                 && !v6.is_unspecified()
                 && !v6.is_multicast()
                 && !is_unique_local
                 && !is_link_local
+                && !is_site_local
+                && !is_documentation
+                && !is_nat64
+                && !is_discard
+                && !is_teredo
+                && !is_benchmarking
+                && !is_orchid
+                && !is_orchidv2
         }
     }
 }
 
-/// Resolves `url`'s host and rejects any non-public IP address (SSRF protection).
+/// Resolves `url`'s host, rejects any non-public IP address (SSRF protection), and returns the
+/// validated socket addresses so the HTTP client can pin them and avoid DNS rebinding.
 #[cfg(not(target_family = "wasm"))]
-async fn check_url_public(url: &reqwest::Url) -> Result<(), Error> {
+async fn check_url_public(
+    url: &reqwest::Url,
+) -> Result<(String, Vec<std::net::SocketAddr>), Error> {
     let host = url
         .host_str()
         .ok_or_else(|| other_error(format!("URL has no host: {url}")))?;
@@ -192,14 +211,19 @@ async fn check_url_public(url: &reqwest::Url) -> Result<(), Error> {
                 "Refusing to download from non-public address {ip}"
             )));
         }
-        return Ok(());
+        return Ok((
+            bare_host.to_string(),
+            vec![std::net::SocketAddr::new(ip, port)],
+        ));
     }
-    let addrs = tokio::net::lookup_host((bare_host, port))
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((bare_host, port))
         .await
-        .map_err(|e| other_error(format!("Could not resolve host {host}: {e}")))?;
-    let mut resolved = false;
-    for addr in addrs {
-        resolved = true;
+        .map_err(|e| other_error(format!("Could not resolve host {host}: {e}")))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(other_error(format!("Could not resolve host {host}")));
+    }
+    for addr in &addrs {
         if !is_public_ip(addr.ip()) {
             return Err(other_error(format!(
                 "Refusing to download from {host}: resolves to non-public address {}",
@@ -207,10 +231,7 @@ async fn check_url_public(url: &reqwest::Url) -> Result<(), Error> {
             )));
         }
     }
-    if !resolved {
-        return Err(other_error(format!("Could not resolve host {host}")));
-    }
-    Ok(())
+    Ok((bare_host.to_string(), addrs))
 }
 
 /// Downloads the image at `url`, an http or https URL, and stores it as [`create_image`] does.
@@ -234,20 +255,21 @@ pub async fn create_image_from_url(
             MAX_IMAGE_SIZE / 1024 / 1024
         ))
     };
-    let client = reqwest::Client::builder();
-    // The browser's `fetch` has no timeout or custom redirect policy to set.
-    #[cfg(not(target_family = "wasm"))]
-    let client = client
-        .timeout(DOWNLOAD_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none());
-    let client = client.build()?;
 
     #[cfg(not(target_family = "wasm"))]
     let response = {
         const MAX_REDIRECTS: usize = 5;
         let mut hops = 0;
         loop {
-            check_url_public(&current_url).await?;
+            let (bare_host, addrs) = check_url_public(&current_url).await?;
+            // Pin the validated addresses so a second DNS lookup cannot rebind to a private IP.
+            let mut builder = reqwest::Client::builder()
+                .timeout(DOWNLOAD_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none());
+            if bare_host.parse::<std::net::IpAddr>().is_err() {
+                builder = builder.resolve_to_addrs(&bare_host, &addrs);
+            }
+            let client = builder.build()?;
             let resp = client.get(current_url.clone()).send().await?;
             if resp.status().is_redirection()
                 && let Some(location) = resp
@@ -274,7 +296,7 @@ pub async fn create_image_from_url(
         }
     };
     #[cfg(target_family = "wasm")]
-    let response = client
+    let response = reqwest::Client::new()
         .get(current_url.clone())
         .send()
         .await?

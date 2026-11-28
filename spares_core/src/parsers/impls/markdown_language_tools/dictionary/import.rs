@@ -188,6 +188,10 @@ pub(crate) fn parse_term_bank(json: &str, format: u32) -> Result<Vec<Term>, Dict
     Ok(terms)
 }
 
+const MAX_DICTIONARY_ENTRIES: usize = 10_000;
+const MAX_DICTIONARY_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_DICTIONARY_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// Imports the Yomitan dictionary zip `zip` into the current collection's dictionaries. Its
 /// language is `language`, or the one its index gives, or the one its first terms are written in.
 /// A dictionary with the same title and revision is refused, and one with the same title and
@@ -200,14 +204,30 @@ pub async fn import(
 ) -> Result<DictionaryInfo, DictionaryError> {
     let mut archive = zip::ZipArchive::new(Cursor::new(zip))
         .map_err(|e| invalid(format!("Not a zip file: {e}")))?;
-    let read = |archive: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str| {
-        let mut file = archive
+    if archive.len() > MAX_DICTIONARY_ENTRIES {
+        return Err(invalid(format!(
+            "Dictionary zip has more than {MAX_DICTIONARY_ENTRIES} entries"
+        )));
+    }
+    let mut total_uncompressed: u64 = 0;
+    let mut read = |archive: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str| {
+        let file = archive
             .by_name(name)
             .map_err(|e| invalid(format!("Can't read {name}: {e}")))?;
-        let mut contents = String::new();
-        file.read_to_string(&mut contents)
+        let remaining = MAX_DICTIONARY_TOTAL_BYTES.saturating_sub(total_uncompressed);
+        let limit = MAX_DICTIONARY_ENTRY_BYTES.min(remaining);
+        let mut bytes = Vec::new();
+        file.take(limit + 1)
+            .read_to_end(&mut bytes)
             .map_err(|e| invalid(format!("Can't read {name}: {e}")))?;
-        Ok::<_, DictionaryError>(contents)
+        if bytes.len() as u64 > limit {
+            return Err(invalid(format!(
+                "Dictionary entry {name} exceeds the uncompressed size limit"
+            )));
+        }
+        total_uncompressed += bytes.len() as u64;
+        String::from_utf8(bytes)
+            .map_err(|e| invalid(format!("Dictionary entry {name} is not valid UTF-8: {e}")))
     };
     let index: Index = serde_json::from_str(
         &read(&mut archive, "index.json")

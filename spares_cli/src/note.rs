@@ -313,12 +313,33 @@ pub(crate) async fn handle(
                 .await
                 .into_diagnostic()?;
             for (extension, content) in &result.files {
+                if extension.is_empty()
+                    || extension.starts_with('.')
+                    || extension.contains("..")
+                    || !extension
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                {
+                    return Err(miette!("Refusing unsafe export extension: {extension}"));
+                }
                 let filename = format!("export.{}", extension);
                 let path = export_args.output_dir.join(&filename);
                 tokio::fs::write(&path, content).await.into_diagnostic()?;
                 println!("Wrote {}", filename);
             }
             for media in &result.media {
+                if media.name.is_empty()
+                    || media.name.starts_with('.')
+                    || !media
+                        .name
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                {
+                    return Err(miette!(
+                        "Refusing unsafe exported media name: {}",
+                        media.name
+                    ));
+                }
                 let path = export_args.output_dir.join(media.relative_path());
                 if let Some(dir) = path.parent() {
                     tokio::fs::create_dir_all(dir).await.into_diagnostic()?;

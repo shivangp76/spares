@@ -135,12 +135,16 @@ async fn update() -> Result<(), Error> {
              init <server>` once, which lets it."
         ));
     }
+    let sql = format!(
+        "SELECT COUNT(*) FROM user WHERE id = '{}'",
+        account_id.replace('\'', "''")
+    );
     let has_host = ssh.output(
         &remote_host,
         &format!(
-            "sqlite3 {} \"SELECT COUNT(*) FROM user WHERE id = '{}'\" 2>/dev/null || true",
+            "sqlite3 {} {} 2>/dev/null || true",
             quote(&root.join("accounts.sqlite").to_string_lossy()),
-            account_id.replace('\'', "")
+            quote(&sql)
         ),
     )? == "1";
     if !has_host {

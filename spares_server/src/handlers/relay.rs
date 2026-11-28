@@ -125,6 +125,9 @@ pub(crate) async fn relay(
     token: Option<&str>,
     request: Request,
 ) -> Result<Response, String> {
+    if url.contains(['?', '#']) {
+        return Err(format!("Invalid upstream URL {url}"));
+    }
     let (parts, body) = request.into_parts();
     let path = parts
         .uri
@@ -135,11 +138,16 @@ pub(crate) async fn relay(
         .map_err(|e| format!("Failed to read the request: {e}"))?;
     let method =
         reqwest::Method::from_bytes(parts.method.as_str().as_bytes()).map_err(|e| e.to_string())?;
-    let mut upstream = reqwest::Client::new()
+    // Disable redirects so a relayed request (and its Bearer token) is never forwarded elsewhere.
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(600))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut upstream = client
         .request(method, format!("{url}{path}"))
         .header(SYNC_PROTOCOL_HEADER, SYNC_PROTOCOL_VERSION.to_string())
         .header(SYNC_VIA_HEADER, via(&parts.headers))
-        .timeout(std::time::Duration::from_secs(600))
         .body(body.to_vec());
     if let Some(content_type) = parts.headers.get(header::CONTENT_TYPE) {
         upstream = upstream.header(header::CONTENT_TYPE.as_str(), content_type.as_bytes());

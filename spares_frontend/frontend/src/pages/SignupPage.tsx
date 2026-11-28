@@ -19,13 +19,16 @@ export default function SignupPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [invite, setInvite] = useState(
-    new URLSearchParams(window.location.search).get("invite") ?? "",
+    () => new URLSearchParams(window.location.search).get("invite") ?? "",
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("invite")) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
     getSignupPolicy().then(setPolicy, (e) => setError(errorMessage(e)));
   }, []);
 

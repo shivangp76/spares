@@ -65,6 +65,45 @@ use crate::schema::review::BrowserRenderSources;
 use crate::schema::review::CardBackRenderedPath;
 use crate::schema::review::GetReviewCardResponse;
 
+/// Whether `hash` is a 64-character lowercase hex blake3 digest, safe as a file name inside
+/// [`get_render_assets_dir`].
+pub(crate) fn is_valid_asset_hash(hash: &str) -> bool {
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+/// Whether `path` (canonicalized) is inside a directory that [`sync_render_assets`] may copy into
+/// the content-addressed store: the collection's media, notes, or config directories (excluding
+/// `config.toml`, which may hold sync tokens), or the host's configured `render.read_dirs`.
+#[cfg(not(target_family = "wasm"))]
+fn is_allowed_render_asset_source(path: &Path) -> bool {
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+    let config_file = crate::collection::paths().config_file();
+    if config_file.canonicalize().ok().as_ref() == Some(&real) {
+        return false;
+    }
+    let paths = crate::collection::paths();
+    let mut allowed = vec![
+        paths.media.clone(),
+        paths.root.join("notes"),
+        paths.config.clone(),
+    ];
+    allowed.extend(crate::render::config().read_dirs);
+    allowed
+        .iter()
+        .filter_map(|dir| dir.canonicalize().ok())
+        .any(|dir| real.starts_with(dir))
+}
+
+#[cfg(target_family = "wasm")]
+fn is_allowed_render_asset_source(_path: &Path) -> bool {
+    false
+}
+
 /// Content-addressed copies of render assets, named by their blake3 hash.
 pub fn get_render_assets_dir() -> PathBuf {
     let mut dir = get_data_dir();
@@ -305,7 +344,10 @@ pub async fn sync_render_assets<S: BuildHasher>(
         source: e,
     })?;
     for (key, path) in paths {
-        // Missing locally, e.g. on a server. Keep the stored copy.
+        // Missing locally, e.g. on a server, or outside allowed collection/read directories.
+        if !is_allowed_render_asset_source(&path) {
+            continue;
+        }
         let Ok(metadata) = path.metadata() else {
             continue;
         };
@@ -609,6 +651,9 @@ pub async fn get_render_asset(
     let Some(hash) = hash else {
         return Ok(None);
     };
+    if !is_valid_asset_hash(&hash) {
+        return Ok(None);
+    }
     let store_dir = get_render_assets_dir();
     let stored = store_dir.join(&hash);
     if !stored.exists() {
@@ -710,6 +755,18 @@ mod tests {
         assert!(!stored(1), "not with other contents");
         assert!(!stored(2), "not from outside the media directory");
         assert_eq!(get_render_asset(&pool, "/nowhere.png").await.unwrap(), None);
+
+        // Invalid hashes (e.g. path traversal or absolute paths) must never be resolved.
+        for bad_hash in ["/etc/passwd", "../../accounts.sqlite", "not-hex"] {
+            let key = format!("/bad-{bad_hash}");
+            sqlx::query("INSERT INTO render_asset (path, hash, mtime, size) VALUES (?, ?, 0, 0)")
+                .bind(&key)
+                .bind(bad_hash)
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert_eq!(get_render_asset(&pool, &key).await.unwrap(), None);
+        }
 
         for (path, hash) in &paths {
             let _ = std::fs::remove_file(path);

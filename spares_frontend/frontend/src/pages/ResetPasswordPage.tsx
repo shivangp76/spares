@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { requestPasswordReset, resetPassword } from "../api/client";
@@ -7,12 +7,18 @@ import { errorMessage } from "../utils";
 
 /** A forgotten password: asks for a link by email, and, from the link, sets a new password. */
 export default function ResetPasswordPage() {
-  const token = new URLSearchParams(window.location.search).get("token");
+  const [token] = useState(() => new URLSearchParams(window.location.search).get("token"));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (token && window.location.search) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, [token]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

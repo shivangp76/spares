@@ -8,6 +8,7 @@ import {
 import { askConfirm } from "../ask";
 import { appPath } from "../demo";
 import type { ImageOcclusionData, ImageOcclusionEditorConfig } from "../types/spares";
+import { sanitizeOcclusionSvg } from "../typst/sanitize";
 import { errorMessage } from "../utils";
 
 /** Set on the editor's window by the `ext-spares` svgedit extension when it is embedded. */
@@ -140,7 +141,7 @@ export default function ImageOcclusionEditor(props: Props) {
         imageUrl,
         width,
         height,
-        svg: await svgBlob.text(),
+        svg: sanitizeOcclusionSvg(await svgBlob.text()),
         title: fileName(occlusion.clozes_filepath),
       });
       if (!cancelled) setLoaded(true);

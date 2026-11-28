@@ -107,6 +107,7 @@ pub(crate) async fn login(
             } else {
                 inquire::Password::new("Password:")
                     .without_confirmation()
+                    .with_display_mode(inquire::PasswordDisplayMode::Hidden)
                     .prompt()
                     .map_err(|e| e.to_string())?
             };

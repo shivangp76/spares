@@ -44,9 +44,12 @@ pub fn send_email(config: &EmailConfig, to: &str, subject: &str, body: &str) -> 
     };
     if [to, subject, &config.from]
         .iter()
-        .any(|header| header.contains(['\r', '\n']))
+        .any(|header| header.contains(['\r', '\n', '\0']))
     {
         return Err(invalid("a header can't have a line break"));
+    }
+    if !super::accounts::valid_email(to) {
+        return Err(invalid("invalid recipient email address"));
     }
     let message = format!(
         "From: {}\r\nTo: {to}\r\nSubject: {subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n",

@@ -96,13 +96,43 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
+/// Whether `email` is a single safe email address (no whitespace, control characters, or RFC 5322
+/// header/recipient delimiters such as `,`, `;`, `<`, `>`, `"`, or `\`).
+pub fn valid_email(email: &str) -> bool {
+    if !(3..=254).contains(&email.len()) {
+        return false;
+    }
+    if email.bytes().any(|b| {
+        b <= 0x20
+            || b == 0x7f
+            || matches!(b, b',' | b';' | b'<' | b'>' | b'(' | b')' | b'"' | b'\\')
+    }) {
+        return false;
+    }
+    let Some((local, domain)) = email.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+}
+
 /// The shortest password an account may have.
 pub const MIN_PASSWORD_LENGTH: usize = 8;
+/// The longest password accepted (in bytes), bounding Argon2 hashing work.
+pub const MAX_PASSWORD_LENGTH: usize = 1024;
 
 pub fn hash_password(password: &str) -> Result<String, Error> {
     if password.chars().count() < MIN_PASSWORD_LENGTH {
         return Err(invalid(format!(
             "a password needs at least {MIN_PASSWORD_LENGTH} characters"
+        )));
+    }
+    if password.len() > MAX_PASSWORD_LENGTH {
+        return Err(invalid(format!(
+            "a password can be at most {MAX_PASSWORD_LENGTH} bytes"
         )));
     }
     Argon2::default()
@@ -159,7 +189,7 @@ pub async fn create_user(db: &SqlitePool, new: NewUser<'_>) -> Result<User, Erro
         )));
     }
     let email = new.email.map(str::trim).filter(|e| !e.is_empty());
-    if email.is_some_and(|e| !e.contains('@')) {
+    if email.is_some_and(|e| !valid_email(e)) {
         return Err(invalid("that isn't an email address"));
     }
     let hash = hash_password_async(new.password.to_string()).await?;
@@ -229,6 +259,9 @@ pub async fn check_password(
     who: &str,
     password: &str,
 ) -> Result<Option<User>, Error> {
+    if password.len() > MAX_PASSWORD_LENGTH {
+        return Ok(None);
+    }
     let Some(user) = find_user(db, who).await? else {
         // As long as checking a real one, so timing doesn't tell which names exist
         let _ = verify_password_async(password.to_string(), DUMMY_HASH.to_string()).await;
@@ -441,5 +474,20 @@ mod tests {
         for bad in ["", ".", "..", "-x", "A", "a/b", "a b", &"a".repeat(65)] {
             assert!(!valid_user_id(bad), "{bad}");
         }
+        assert!(valid_email("me@example.com"));
+        for bad in [
+            "",
+            "no-at",
+            "@example.com",
+            "me@",
+            "me@example.com, evil@example.com",
+            "me@example.com;evil@example.com",
+            "me@example.com\r\nBcc: evil@example.com",
+            "me <evil@example.com>",
+            "a@b@c.com",
+        ] {
+            assert!(!valid_email(bad), "{bad}");
+        }
+        assert!(hash_password(&"a".repeat(MAX_PASSWORD_LENGTH + 1)).is_err());
     }
 }

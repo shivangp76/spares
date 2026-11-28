@@ -667,11 +667,50 @@ pub fn create_router(app_state: Arc<AppState>, frontend_dir: Option<PathBuf>) ->
         );
     }
 
-    router
+    router.layer(middleware::from_fn(guard_svgedit))
+}
+
+/// Blocks unsafe SVG-Edit URL configuration/content query parameters (`extPath`, `source`, `url`,
+/// `userExtensions`, `imgPath`) and restricts script loading on `/svgedit/` to same-origin files.
+#[cfg(not(target_family = "wasm"))]
+async fn guard_svgedit(
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let is_svgedit = request.uri().path().starts_with("/svgedit/");
+    if is_svgedit && let Some(query) = request.uri().query() {
+        let forbidden = query.split('&').any(|pair| {
+            let key = pair.split('=').next().unwrap_or_default();
+            matches!(
+                key.to_ascii_lowercase().as_str(),
+                "extpath" | "source" | "url" | "userextensions" | "imgpath"
+            )
+        });
+        if forbidden {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "message": "Unsupported query parameter for svgedit" })),
+            )
+                .into_response();
+        }
+    }
+    let mut response = next.run(request).await;
+    if is_svgedit {
+        response.headers_mut().insert(
+            axum::http::header::CONTENT_SECURITY_POLICY,
+            axum::http::HeaderValue::from_static(
+                "default-src 'self' blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; base-uri 'self'",
+            ),
+        );
+    }
+    response
 }
 
 /// A file in the files directory of the request's collection (see `spares_core::collection`).
 /// `ServeDir` refuses `..` and absolute paths, so another collection's files are out of reach.
+/// Rendered HTML and SVG files receive a sandboxing CSP so opening them directly in a browser
+/// cannot run scripts in the app's origin.
 #[cfg(not(target_family = "wasm"))]
 async fn serve_collection_file(
     request: axum::extract::Request,
@@ -685,10 +724,29 @@ async fn serve_collection_file(
     else {
         return Ok(StatusCode::INTERNAL_SERVER_ERROR.into_response());
     };
-    let response = ServeDir::new(&collection.paths.files)
+    let mut response = ServeDir::new(&collection.paths.files)
         .oneshot(request)
-        .await?;
-    Ok(response.into_response())
+        .await?
+        .into_response();
+    let is_active_content = response
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| {
+            let ct = ct.to_ascii_lowercase();
+            ct.starts_with("text/html")
+                || ct.starts_with("image/svg")
+                || ct.starts_with("application/xhtml")
+        });
+    if is_active_content {
+        response.headers_mut().insert(
+            axum::http::header::CONTENT_SECURITY_POLICY,
+            axum::http::HeaderValue::from_static(
+                "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:",
+            ),
+        );
+    }
+    Ok(response)
 }
 
 /// `Cache-Control: no-store` for an API response that doesn't say otherwise. Without it, Firefox

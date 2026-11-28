@@ -325,7 +325,11 @@ fn remote_facts(
     local_home: &Path,
 ) -> Result<RemoteFacts, String> {
     let script = facts_script(target, local_home)?;
+    if remote_host.starts_with('-') {
+        return Err(format!("Invalid SSH host: {remote_host}"));
+    }
     let output = Command::new("ssh")
+        .arg("--")
         .arg(remote_host)
         .arg(script)
         .output()
@@ -424,6 +428,25 @@ fn check_target(
              again with `spares sync login`, which gives this copy a number of its own.",
             target.replica
         ));
+    }
+    let has_parent_dir = |path: &Path| {
+        path.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    };
+    for path in [
+        &target.root,
+        &target.config,
+        &target.media,
+        &target.render_assets,
+        &target.files,
+        &target.check_file,
+    ] {
+        if !path.is_absolute() || has_parent_dir(path) {
+            return Err(format!(
+                "The server named an unsafe path to copy files to: {}",
+                path.display()
+            ));
+        }
     }
     for dir in [&target.config, &target.media, &target.render_assets] {
         if !dir.starts_with(&target.root) {
@@ -723,10 +746,14 @@ fn checksums_command(dir: &str) -> String {
 
 /// [`Checksums`] of the files and symlinks in `dir` on `remote_host`.
 fn remote_checksums(remote_host: &str, dir: &Path) -> Result<Checksums, String> {
+    if remote_host.starts_with('-') {
+        return Err(format!("Invalid SSH host: {remote_host}"));
+    }
     let dir = dir
         .to_str()
         .ok_or_else(|| format!("{} is not valid UTF-8", dir.display()))?;
     let output = Command::new("ssh")
+        .arg("--")
         .arg(remote_host)
         .arg(checksums_command(dir))
         .stderr(std::process::Stdio::inherit())
@@ -1112,10 +1139,10 @@ fn symlinks_command(symlinks: &BTreeMap<PathBuf, SymlinkTarget>) -> String {
                 SymlinkTarget::Other(target) => shell_quote(target.to_str()?),
             };
             let mkdir = parent.map_or_else(String::new, |parent| {
-                format!("mkdir -p {} && ", shell_quote(parent))
+                format!("mkdir -p -- {} && ", shell_quote(parent))
             });
             Some(format!(
-                "if [ -L {link} ] || [ ! -e {link} ]; then {mkdir}ln -sfn {target} {link}; \
+                "if [ -L {link} ] || [ ! -e {link} ]; then {mkdir}ln -sfn -- {target} {link}; \
                 else echo \"Not replacing ~/\"{link}\" with a symlink, since it exists\" >&2; fi"
             ))
         })
@@ -1232,10 +1259,14 @@ true
 
 /// The contents of `path` on `remote_host`, empty if it doesn't exist.
 fn read_remote_file(remote_host: &str, path: &Path) -> Result<String, String> {
+    if remote_host.starts_with('-') {
+        return Err(format!("Invalid SSH host: {remote_host}"));
+    }
     let path = path
         .to_str()
         .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))?;
     let output = Command::new("ssh")
+        .arg("--")
         .arg(remote_host)
         .arg(format!(
             "if [ -f {0} ]; then cat -- {0}; fi",
@@ -1271,7 +1302,11 @@ fn write_remote_file(remote_host: &str, path: &Path, contents: &str) -> Result<(
 
 /// Runs `command` on `remote_host` with `input` on its standard input.
 fn run_ssh_with_input(remote_host: &str, command: &str, input: &str) -> Result<(), String> {
+    if remote_host.starts_with('-') {
+        return Err(format!("Invalid SSH host: {remote_host}"));
+    }
     let mut child = Command::new("ssh")
+        .arg("--")
         .arg(remote_host)
         .arg(command)
         .stdin(std::process::Stdio::piped())
@@ -1299,7 +1334,11 @@ fn shell_quote(s: &str) -> String {
 }
 
 fn run_ssh(remote_host: &str, command: &str) -> Result<(), String> {
+    if remote_host.starts_with('-') {
+        return Err(format!("Invalid SSH host: {remote_host}"));
+    }
     let status = Command::new("ssh")
+        .arg("--")
         .arg(remote_host)
         .arg(command)
         .status()

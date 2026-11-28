@@ -1463,11 +1463,20 @@ async fn a_device_follows_the_render_assets_and_never_sends_them() {
     // A client's older row doesn't replace a newer one either
     exec(
         &replicas.laptop,
-        "UPDATE render_asset SET hash = 'h0', mtime = 0 WHERE path = '/t/template.typ'",
+        "UPDATE render_asset SET hash = '0000000000000000000000000000000000000000000000000000000000000000', mtime = 0 WHERE path = '/t/template.typ'",
     )
     .await;
     replicas.sync().await;
     assert_eq!(render_assets(&replicas.server).await, second);
+
+    // An invalid hash (e.g. path traversal) is refused on push.
+    exec(
+        &replicas.laptop,
+        "UPDATE render_asset SET hash = '/etc/passwd', mtime = 99 WHERE path = '/t/template.typ'",
+    )
+    .await;
+    let err = replicas.sync_mode(SyncMode::Normal).await.unwrap_err();
+    assert!(err.to_string().contains("invalid hash"), "{err}");
 }
 
 /// The laptop sends every render asset it has, so the server removes those it no longer sends,
@@ -1475,10 +1484,14 @@ async fn a_device_follows_the_render_assets_and_never_sends_them() {
 #[tokio::test]
 async fn the_server_drops_render_assets_the_laptop_no_longer_has() {
     let (replicas, _) = Replicas::synced(&["A {{ one }}"]).await;
+    let kept = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let gone = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     exec(
         &replicas.laptop,
-        "INSERT INTO render_asset (path, hash, mtime, size) VALUES ('/t/kept.typ', 'k', 1, 1), ('/t/gone.typ', 'g', 1, 1);
-         INSERT INTO render_package (spec) VALUES ('@preview/kept:0.1.0'), ('@preview/gone:0.1.0')",
+        &format!(
+            "INSERT INTO render_asset (path, hash, mtime, size) VALUES ('/t/kept.typ', '{kept}', 1, 1), ('/t/gone.typ', '{gone}', 1, 1);
+             INSERT INTO render_package (spec) VALUES ('@preview/kept:0.1.0'), ('@preview/gone:0.1.0')"
+        ),
     )
     .await;
     replicas.sync().await;
@@ -1508,7 +1521,7 @@ async fn the_server_drops_render_assets_the_laptop_no_longer_has() {
     assert_eq!(
         render_assets(&replicas.server).await,
         (
-            vec![("/t/kept.typ".to_string(), "k".to_string())],
+            vec![("/t/kept.typ".to_string(), kept.to_string())],
             vec!["@preview/kept:0.1.0".to_string()]
         )
     );

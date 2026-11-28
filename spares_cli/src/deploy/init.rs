@@ -341,9 +341,10 @@ fn set_up_config(user: &str, host: &str) -> Result<u64, Error> {
     if new != old {
         let had_file = file.exists();
         if had_file {
-            fs::copy(&file, file.with_extension("toml.bak")).into_diagnostic()?;
+            let backup = file.with_extension("toml.bak");
+            write_owner_only(&backup, &old)?;
         }
-        fs::write(&file, new).into_diagnostic()?;
+        write_owner_only(&file, &new)?;
         println!(
             "Set remote_host and interval_minutes in the [sync] table of {}.",
             file.display()
@@ -353,6 +354,28 @@ fn set_up_config(user: &str, host: &str) -> Result<u64, Error> {
         }
     }
     Ok(interval)
+}
+
+/// Writes `contents` to `path` via a mode-0600 temporary file so `config.toml` (which may hold a
+/// `[sync]` bearer token) is never readable by other local users.
+fn write_owner_only(path: &std::path::Path, contents: &str) -> Result<(), Error> {
+    let tmp = path.with_extension("toml.tmp");
+    let _ = fs::remove_file(&tmp);
+    {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut out = options.open(&tmp).into_diagnostic()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            out.set_permissions(fs::Permissions::from_mode(0o600))
+                .into_diagnostic()?;
+        }
+        std::io::Write::write_all(&mut out, contents.as_bytes()).into_diagnostic()?;
+    }
+    fs::rename(&tmp, path).into_diagnostic()
 }
 
 /// Waits until this machine's host answers, which `spares host init` set up.

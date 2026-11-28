@@ -835,10 +835,37 @@ fn loaded_resources_of(messages: &[PandocLogMessage]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether `path` (canonicalized) is inside the collection's config directory or one of the host's
+/// configured `render.read_dirs`.
+#[cfg(not(target_family = "wasm"))]
+fn is_allowed_defaults_path(path: &Path) -> bool {
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+    let mut allowed = vec![get_config_dir()];
+    allowed.extend(crate::render::config().read_dirs);
+    allowed
+        .iter()
+        .filter_map(|dir| dir.canonicalize().ok())
+        .any(|dir| real.starts_with(dir))
+}
+
+#[cfg(target_family = "wasm")]
+fn is_allowed_defaults_path(_path: &Path) -> bool {
+    false
+}
+
 /// The path of a defaults file given to `pandoc --defaults`. Like pandoc, looks relative to the
 /// working directory, which is the config directory (see [`pandoc_command`]), then in the
-/// `defaults` directory of pandoc's user data directory.
+/// `defaults` directory of pandoc's user data directory. Refuses paths outside the collection's
+/// config directory and the host's configured `render.read_dirs`.
 fn find_defaults_file(defaults_file: &Path) -> Option<PathBuf> {
+    if defaults_file
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
     let defaults_file = if defaults_file.extension().is_none() {
         defaults_file.with_extension("yaml")
     } else {
@@ -846,15 +873,30 @@ fn find_defaults_file(defaults_file: &Path) -> Option<PathBuf> {
     };
     let in_config_dir = get_config_dir().join(&defaults_file);
     if in_config_dir.is_file() {
-        return Some(in_config_dir);
+        return is_allowed_defaults_path(&in_config_dir).then_some(in_config_dir);
     }
     let path = pandoc_user_data_dir().join("defaults").join(defaults_file);
-    path.is_file().then_some(path)
+    (path.is_file() && is_allowed_defaults_path(&path)).then_some(path)
 }
 
-/// Refuses a defaults file that would have pandoc run other programs (see
-/// [`crate::render::check_pandoc_defaults`]).
+/// Refuses a defaults file outside allowed directories or one that would have pandoc run other
+/// programs (see [`crate::render::check_pandoc_defaults`]).
 pub(crate) fn check_defaults_file(defaults_file: &Path) -> Result<(), Error> {
+    if defaults_file
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(Error::Library(LibraryError::InvalidConfig(format!(
+            "pandoc defaults file `{}` cannot contain `..`",
+            defaults_file.display()
+        ))));
+    }
+    if defaults_file.is_absolute() && !is_allowed_defaults_path(defaults_file) {
+        return Err(Error::Library(LibraryError::InvalidConfig(format!(
+            "pandoc defaults file `{}` is outside the collection's config directory",
+            defaults_file.display()
+        ))));
+    }
     let Some(path) = find_defaults_file(defaults_file) else {
         return Ok(());
     };

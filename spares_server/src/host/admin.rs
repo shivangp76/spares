@@ -173,7 +173,7 @@ fn read_password(args: &PasswordArgs, prompt: &str) -> Result<String, Error> {
         return Ok(line.trim_end_matches(['\n', '\r']).to_string());
     }
     inquire::Password::new(prompt)
-        .with_display_mode(inquire::PasswordDisplayMode::Masked)
+        .with_display_mode(inquire::PasswordDisplayMode::Hidden)
         .prompt()
         .map_err(|e| invalid(e.to_string()))
 }

@@ -103,10 +103,17 @@ pub fn is_zip(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04")
 }
 
+const MAX_BUNDLE_ENTRIES: usize = 10_000;
+
 /// The files of the zip `bytes`. A directory every path starts with, as when a directory was
 /// zipped, is left out of their names.
 pub fn read_bundle(bytes: &[u8]) -> Result<Bundle, Error> {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| zip_error(&e))?;
+    if zip.len() > MAX_BUNDLE_ENTRIES {
+        return Err(invalid(format!(
+            "The zip has more than {MAX_BUNDLE_ENTRIES} entries"
+        )));
+    }
     let mut entries = Vec::new();
     let mut total = 0;
     for i in 0..zip.len() {
@@ -383,6 +390,13 @@ pub async fn import_shared(
             let Some(data) = data else {
                 continue;
             };
+            // Shared notes cannot include CLI command blocks, which execute shell commands on
+            // review.
+            if !parser.get_cli_blocks(&data)?.is_empty() {
+                return Err(invalid(format!(
+                    "{file_name} contains a `spares: cli` command block, which cannot be imported from shared notes"
+                )));
+            }
             // What a note says of the sharer's collection, such as a `live:` tag that would make
             // it one of the importer's live notes, is left out, as an export to share leaves it
             // out

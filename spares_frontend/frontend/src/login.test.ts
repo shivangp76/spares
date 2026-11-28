@@ -45,7 +45,11 @@ describe("nextPath", () => {
     for (const v of [
       "https://evil.example.com/",
       "//evil.example.com/x",
+      "/.//evil.example.com/x",
+      "/..//evil.example.com/x",
+      "/a/..//evil.example.com/x",
       "/\\evil.example.com",
+      "/./\\evil.example.com",
       "javascript:alert(1)",
       "cards",
     ])

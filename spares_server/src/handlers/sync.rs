@@ -529,6 +529,31 @@ pub(crate) struct UpstreamRequest {
     replica: u8,
 }
 
+/// Validates that `raw` is a clean `http://` or `https://` origin suitable for an upstream host
+/// (no userinfo, query string, fragment, or extra path segments that could alter relayed URLs).
+#[cfg(not(target_family = "wasm"))]
+fn validate_upstream_url(raw: &str) -> Result<String, HandlerError> {
+    let bad = |msg: &str| (StatusCode::BAD_REQUEST, Json(json!({ "message": msg })));
+    let parsed = reqwest::Url::parse(raw.trim()).map_err(|_| bad("invalid upstream URL"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(bad("upstream URL must use http or https"));
+    }
+    if parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(bad(
+            "upstream URL must be a plain origin without credentials, query, or fragment",
+        ));
+    }
+    if !matches!(parsed.path(), "" | "/") {
+        return Err(bad("upstream URL must not include a path"));
+    }
+    Ok(parsed.as_str().trim_end_matches('/').to_string())
+}
+
 /// `PUT /api/sync/upstream`: makes the collection's copy here a device of an upstream, with the
 /// token and replica it got there, and starts syncing with it automatically if its config says
 /// to. `DELETE` makes it the root of its sync chain again, replica 1.
@@ -536,11 +561,20 @@ pub(crate) struct UpstreamRequest {
 pub(crate) async fn set_upstream_handler(
     Coll(collection): Coll,
     axum::Extension(host): axum::Extension<std::sync::Arc<crate::host::Host>>,
+    axum::Extension(auth): axum::Extension<crate::handlers::auth::Auth>,
     Json(request): Json<UpstreamRequest>,
 ) -> Result<impl IntoResponse, HandlerError> {
+    if host.config.signups != crate::host::Signups::Closed && !auth.user.admin {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(
+                json!({ "message": "only admins can configure an upstream on a multi-user host" }),
+            ),
+        ));
+    }
     let replica = spares_core::config::Replica::try_from(request.replica)
         .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "message": e }))))?;
-    let url = request.url.trim_end_matches('/').to_string();
+    let url = validate_upstream_url(&request.url)?;
     write_sync_values(
         &collection,
         [
@@ -598,11 +632,23 @@ fn write_sync_values<const N: usize>(
         return Ok(());
     }
     std::fs::create_dir_all(&collection.paths.config).map_err(io)?;
-    std::fs::write(&path, new).map_err(io)?;
-    #[cfg(unix)]
+    // Write to a mode-0600 temporary file before renaming so sync.token is never world-readable.
+    let tmp = path.with_extension("toml.tmp");
+    let _ = std::fs::remove_file(&tmp);
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&tmp).map_err(io)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(io)?;
+        }
+        std::io::Write::write_all(&mut file, new.as_bytes()).map_err(io)?;
     }
+    std::fs::rename(&tmp, &path).map_err(io)?;
     Ok(())
 }

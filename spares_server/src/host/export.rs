@@ -233,9 +233,12 @@ pub async fn import_archive(host: &Host, id: &str, archive: &Path) -> Result<(),
         .map_err(|e| io(archive, e))?;
     let names = String::from_utf8_lossy(&listing.stdout);
     if !listing.status.success()
-        || names
-            .lines()
-            .any(|name| name.starts_with('/') || name.split('/').any(|part| part == ".."))
+        || names.lines().any(|name| {
+            let parts: Vec<&str> = name.split('/').collect();
+            name.starts_with('/')
+                || parts.contains(&"..")
+                || parts.windows(2).any(|w| w == [".git", "hooks"])
+        })
     {
         return Err(invalid(format!(
             "{} isn't an export of a collection",

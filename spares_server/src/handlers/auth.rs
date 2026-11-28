@@ -260,17 +260,33 @@ async fn check_login(
     who: &str,
     password: &str,
 ) -> Result<Option<User>, HandlerError> {
-    if !host.counters.may_log_in(who) {
-        return Err((
+    let locked_out = || {
+        (
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({ "message": "too many failed logins; try again in a few minutes" })),
-        ));
+        )
+    };
+    if !host.counters.may_log_in(who) {
+        return Err(locked_out());
+    }
+    let existing = accounts::find_user(&host.accounts, who)
+        .await
+        .map_err(error_to_response)?;
+    if let Some(ref existing_user) = existing
+        && !host.counters.may_log_in(&existing_user.id)
+    {
+        return Err(locked_out());
     }
     let user = accounts::check_password(&host.accounts, who, password)
         .await
         .map_err(error_to_response)?;
     if user.is_none() {
         host.counters.failed_login(who);
+        if let Some(ref existing_user) = existing
+            && !who.trim().eq_ignore_ascii_case(&existing_user.id)
+        {
+            host.counters.failed_login(&existing_user.id);
+        }
     }
     if let Some(user) = &user
         && host.config.signups == crate::host::Signups::Open
@@ -700,9 +716,11 @@ pub(crate) async fn reset_request_handler(
     use crate::host::signup;
     let host = &state.host;
     let answer = Json(json!({ "message": "If an account has that address, it got an email." }));
-    if !host
-        .counters
-        .allow_auth_action(&format!("reset:{}", request.email.trim()), 5)
+    let email = request.email.trim();
+    if !host.counters.allow_auth_action("reset:global", 60)
+        || !host
+            .counters
+            .allow_auth_action(&format!("reset:{email}"), 5)
     {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
@@ -800,9 +818,25 @@ pub(crate) async fn export_account_handler(
             source: e,
         })
     })?;
+    let safe_name: String = auth
+        .user
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe_name = if safe_name.is_empty() {
+        auth.user.id.as_str()
+    } else {
+        safe_name.as_str()
+    };
     let name = format!(
-        "attachment; filename=\"spares-{}-{}.tar.gz\"",
-        auth.user.name,
+        "attachment; filename=\"spares-{safe_name}-{}.tar.gz\"",
         chrono::Utc::now().format("%Y%m%d")
     );
     Ok((
