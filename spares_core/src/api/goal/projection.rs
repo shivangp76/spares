@@ -18,7 +18,6 @@ use crate::api::note_position::position_sql;
 use crate::api::preset::preset_index;
 use crate::api::preset::preset_sql;
 use crate::api::preset::resolve_preset_queries;
-use crate::api::queue::waiting_chain_weights;
 use crate::config::BuryNewSiblings;
 use crate::config::NewCardOrder;
 use crate::config::SparesExternalConfig;
@@ -242,11 +241,13 @@ pub(crate) fn simulate(input: &SimInput) -> SimOutput {
                 break;
             }
             let (busy, new_cards) = note_states(input, &new_left, day);
-            let weights = if input.hold_on_links {
-                waiting_chain_weights(&new_cards, &dependents)
-            } else {
-                vec![0; input.notes.len()]
-            };
+            // The notes that notes with new cards wait on, for `"unless_blocking"`
+            let blocking = dependents
+                .iter()
+                .map(|dependents| {
+                    input.hold_on_links && dependents.iter().any(|&note| new_cards[note] > 0)
+                })
+                .collect::<Vec<_>>();
             let held = |card: &SimCard| {
                 input.hold_on_links
                     && input.notes[card.note]
@@ -254,7 +255,7 @@ pub(crate) fn simulate(input: &SimInput) -> SimOutput {
                         .iter()
                         .any(|&prerequisite| busy[prerequisite])
             };
-            let queue = day_queue(input, &orders, &new_left, &weights, day, run);
+            let queue = day_queue(input, &orders, &new_left, day, run);
 
             let mut taken_total = 0_u32;
             let mut taken = vec![0_u32; input.presets.len()];
@@ -282,7 +283,7 @@ pub(crate) fn simulate(input: &SimInput) -> SimOutput {
                     BuryNewSiblings::No => false,
                     BuryNewSiblings::Yes => true,
                     // A note holding back others with new cards is learned in a day.
-                    BuryNewSiblings::UnlessBlocking => weights[card.note] == 0,
+                    BuryNewSiblings::UnlessBlocking => !blocking[card.note],
                 };
                 if buries && touched[card.note] {
                     continue;
@@ -315,14 +316,12 @@ pub(crate) fn simulate(input: &SimInput) -> SimOutput {
 }
 
 /// The indices of the cards still new, `new_left`, in the order review shows them on day `day` of
-/// run `run`, with each note's `weights` for [`NewCardOrder::Unblocking`]. `orders` are the order
-/// groups of `keys_by_preset` in [`crate::api::queue`]: each order, in the order of the first
-/// preset using it, the top level's last.
+/// run `run`. `orders` are the order groups of `keys_by_preset` in [`crate::api::queue`]: each
+/// order, in the order of the first preset using it, the top level's last.
 fn day_queue(
     input: &SimInput,
     orders: &[NewCardOrder],
     new_left: &[bool],
-    weights: &[u32],
     day: u32,
     run: u64,
 ) -> Vec<usize> {
@@ -335,18 +334,11 @@ fn day_queue(
             orders.iter().position(|o| *o == order).unwrap_or(0)
         };
         let within = match order {
-            NewCardOrder::Created => (0, note.position, note.id.packed(), card.order),
-            NewCardOrder::NewestFirst => (0, -note.created_at, -note.id.packed(), card.order),
-            NewCardOrder::Random => (0, draw(card.id, day, run), 0, 0),
+            NewCardOrder::Created => (note.position, note.id.packed(), card.order),
+            NewCardOrder::NewestFirst => (-note.created_at, -note.id.packed(), card.order),
+            NewCardOrder::Random => (draw(card.id, day, run), 0, 0),
             NewCardOrder::RandomNote => (
-                0,
                 draw(note.id.packed(), day, run),
-                note.id.packed(),
-                card.order,
-            ),
-            NewCardOrder::Unblocking => (
-                -i64::from(weights[card.note]),
-                note.position,
                 note.id.packed(),
                 card.order,
             ),
@@ -624,27 +616,6 @@ mod tests {
                 day(3),
                 day(4)
             ]
-        );
-    }
-
-    /// `"unblocking"` starts with the head of the longest chain.
-    #[test]
-    fn unblocking_starts_the_longest_chain_first() {
-        // Notes 0 and 1 stand alone, then a chain of 2 -> 3 -> 4, a card each, a card a day.
-        let mut input = chain(5, 1, 1, false);
-        input.notes[1].prerequisites.clear();
-        input.notes[2].prerequisites.clear();
-        let day = Some;
-        assert_eq!(
-            days(&simulate(&input)),
-            [day(0), day(1), day(2), day(3), day(4)],
-            "created order"
-        );
-        input.presets[0].order = NewCardOrder::Unblocking;
-        assert_eq!(
-            days(&simulate(&input)),
-            [day(2), day(3), day(0), day(1), day(4)],
-            "the chain's head first, then its next note, which note 4 still waits on"
         );
     }
 

@@ -327,7 +327,7 @@ impl Default for EasyDaysConfig {
 ///
 /// The order is used by [`Self::new_after_linked_notes`] and
 /// [`Self::reviews_after_linked_notes`] (a note waits only for notes before it),
-/// [`NewCardOrder::Created`], [`NewCardOrder::Unblocking`], `"unless_blocking"` sibling burying,
+/// [`NewCardOrder::Created`], `"unless_blocking"` sibling burying,
 /// goals' projections, and `sort_by_asc=position` searches. [`NewCardOrder::NewestFirst`] and
 /// [`ReviewOrder::NoteCreated`] still go by when notes were created. Links are matched on each
 /// machine, so the order is too, like the links that hold cards back.
@@ -857,16 +857,6 @@ pub enum NewCardOrder {
     /// `"random_note"`: a random order of notes, with each note's cards together, in the order
     /// they appear in it. It is the same all day and changes the next day.
     RandomNote,
-    /// `"unblocking"`: first the cards of the notes that the most new cards wait on, through
-    /// [`QueueConfig::new_after_linked_notes`], then as [`Self::Created`]. A note's weight is the
-    /// most new cards along any chain of notes held back behind it: notes with new cards that
-    /// build on it, the notes with new cards that build on those, and so on. So the head of a long
-    /// chain comes before a note nothing waits on, and learning it lets the chain through
-    /// sooner.
-    ///
-    /// Only the cards of the review count: those its search finds, if it has one, as only those
-    /// hold each other back. Working it out reads the links of their notes once per card shown.
-    Unblocking,
 }
 
 /// Whether rating a new card buries the other new cards of its note. See

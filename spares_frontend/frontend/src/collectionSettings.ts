@@ -137,7 +137,6 @@ const NEW_ORDERS = [
   { value: "newest_first", label: "Newest first" },
   { value: "random", label: "Random" },
   { value: "random_note", label: "Random, a whole note at a time" },
-  { value: "unblocking", label: "Those other cards build on first" },
 ];
 
 /** The form's settings. Every other one is in the TOML editor. */
