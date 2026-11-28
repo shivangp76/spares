@@ -2,13 +2,21 @@
 
 ## Installing
 
+### Prebuilt releases
+
+Download the archive for your platform (`spares-<target>.tar.gz` for Linux or macOS, `x86_64` or `aarch64`) and the prebuilt web app (`spares-frontend-dist.tar.gz`) from [GitHub Releases](https://github.com/shivangp76/spares/releases):
+- `spares`: the CLI
+- `spares_server`: the host
+- `dist/` (from `spares-frontend-dist.tar.gz`): the static web app files
+
+Place `spares` and `spares_server` somewhere on your `PATH` (such as `~/.local/bin`), and extract `spares-frontend-dist.tar.gz` to a directory to point `frontend_dir` at (see [Starting the server](./getting_started.md#starting-the-server)).
+
+### Building from source
+
 spares needs Rust 1.94 or later. Install the CLI and server:
 ```sh
 cargo install --locked --git https://github.com/shivangp76/spares spares_cli spares_server
 ```
-- `spares`: the CLI
-- `spares_server`: the host
-
 They go in `~/.cargo/bin`, which rustup puts on your `PATH`. The web app (and the standalone `spares_frontend` launcher for the dev server and image occlusion editor) is built from a clone of the repository, with its submodules (see [Starting the server](./getting_started.md#starting-the-server)):
 ```sh
 git clone --recurse-submodules https://github.com/shivangp76/spares.git
@@ -23,7 +31,7 @@ Platform notes:
 - **Linux:** rendering runs in `bubblewrap` (`sudo apt install bubblewrap` on Debian/Ubuntu; on Ubuntu 24.04+, ensure AppArmor allows unprivileged user namespaces for `bwrap`, or set `sandbox = "none"` under `[render]` in `host.toml` on a trusted single-user machine). Building the web app needs Bun, `clang`, `llvm` (for `llvm-ar`), and `unzip`. For CLI review, install `mpv` for audio clips and `wl-clipboard` (Wayland) or `xclip`/`xsel` (X11) for copying file paths.
 - **Windows:** native Windows is not supported (rendering relies on Unix sandboxing, and notes embed POSIX paths shared with a Linux sync server). Run spares in **WSL2** (e.g. Ubuntu or Debian) following the Linux steps; clipboard copying automatically uses `clip.exe`, and installing `wslu` (`wslview`) lets CLI review open PDFs and pages in Windows.
 
-To update, run the same `cargo install` command again, which rebuilds the programs if the repository changed. Then run `git pull --recurse-submodules` in the clone and rebuild the web app.
+To update a release install, replace the binaries and `dist/` with the newer release archives. To update a source install, run the same `cargo install` command again, then run `git pull --recurse-submodules` in the clone and rebuild the web app.
 
 ## Reference documentation
 
@@ -44,13 +52,13 @@ spares runs as a *host*: one `spares_server` with a root directory (`SPARES_ROOT
 spares host init --user your-name
 ```
 
-For the web app, build its files in your clone of the repository. This requires Bun, `unzip`, and LLVM with WebAssembly support (Homebrew LLVM on macOS; `clang` and `llvm` on Linux).
+For the web app, either extract `spares-frontend-dist.tar.gz` from a release, or build its files in your clone of the repository (which requires Bun, `unzip`, and LLVM with WebAssembly support — Homebrew LLVM on macOS; `clang` and `llvm` on Linux):
 
 ```sh
 (cd spares_frontend/frontend && bun install --frozen-lockfile && bun run build)
 ```
 
-In the generated `host.toml`, set `frontend_dir` to the absolute path of `spares_frontend/frontend/dist`. Start the host:
+In the generated `host.toml`, set `frontend_dir` to the absolute path of the extracted `dist` directory (or `spares_frontend/frontend/dist`). Start the host:
 
 ```sh
 spares_server

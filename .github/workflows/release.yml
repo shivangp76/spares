@@ -1,0 +1,127 @@
+name: Release
+# Builds prebuilt CLI/server binaries for Linux and macOS and the static web app bundle, and
+# attaches them (with SHA256SUMS.txt) to a GitHub Release when a `v*` tag is pushed. Can also be
+# run manually (`workflow_dispatch`) to dry-run the build without publishing a release.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+jobs:
+  check-version:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tag matches crate and frontend versions
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          python3 - "$tag_version" <<'PY'
+          import json, sys, tomllib
+
+          expected = sys.argv[1]
+          root = tomllib.load(open("Cargo.toml", "rb"))
+          ws_version = root.get("workspace", {}).get("package", {}).get("version")
+
+          for crate in ("spares_core", "spares_cli", "spares_server", "spares_frontend", "spares_wasm"):
+              pkg = tomllib.load(open(f"{crate}/Cargo.toml", "rb"))["package"]
+              v = pkg["version"]
+              if isinstance(v, dict) and v.get("workspace"):
+                  v = ws_version
+              if v != expected:
+                  sys.exit(f"{crate}/Cargo.toml version {v!r} does not match tag {expected!r}")
+
+          frontend_version = json.load(open("spares_frontend/frontend/package.json"))["version"]
+          if frontend_version != expected:
+              sys.exit(f"package.json version {frontend_version!r} does not match tag {expected!r}")
+
+          print(f"All versions match tag v{expected}")
+          PY
+  binaries:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build release binaries
+        run: cargo build --locked --release --target ${{ matrix.target }} -p spares_cli -p spares_server
+      - name: Package binaries
+        run: |
+          stage="$RUNNER_TEMP/spares-${{ matrix.target }}"
+          mkdir -p "$stage"
+          cp "target/${{ matrix.target }}/release/spares" "$stage/"
+          cp "target/${{ matrix.target }}/release/spares_server" "$stage/"
+          cp README.md LICENSE-MIT LICENSE-APACHE "$stage/"
+          tar -czf "$RUNNER_TEMP/spares-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP" "spares-${{ matrix.target }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spares-${{ matrix.target }}
+          path: ${{ runner.temp }}/spares-${{ matrix.target }}.tar.gz
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: spares_frontend/frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: oven-sh/setup-bun@v2
+      - name: Install wasm build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+        env:
+          # For pandoc-wasm.ts's request to GitHub's API, which runners' shared addresses exhaust
+          GITHUB_TOKEN: ${{ github.token }}
+          CC_wasm32_unknown_unknown: clang
+          AR_wasm32_unknown_unknown: llvm-ar
+      - name: Package web app
+        run: tar -czf "$RUNNER_TEMP/spares-frontend-dist.tar.gz" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spares-frontend-dist
+          path: ${{ runner.temp }}/spares-frontend-dist.tar.gz
+  release:
+    needs: [check-version, binaries, frontend]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Compute checksums
+        working-directory: release-assets
+        run: sha256sum *.tar.gz > SHA256SUMS.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            release-assets/*.tar.gz \
+            release-assets/SHA256SUMS.txt
