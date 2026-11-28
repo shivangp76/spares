@@ -101,7 +101,7 @@ To use spares on the phone without a connection, add the page to the home screen
 - **Run your local host as before.** `spares_server` syncs with the VPS when it starts, when the laptop wakes, every `sync.interval_minutes`, and 30 seconds after you stop reviewing or editing (`sync.push_delay_seconds`), so you can close the laptop and carry on on your phone. While it is stopped the laptop doesn't sync, and phone reviews wait on the server.
 - **Sync now:** `spares sync cloud`. Before syncing, this also copies your templates, settings and the files your notes read to the server, after checking that `remote_host` reaches the collection the server serves. `spares sync cloud --dry-run` lists what it would copy.
 - **Conflicts** (both sides changed the same lines of a note) are tagged `sync-conflict`; go through them with `spares sync conflicts`, or on the Conflicts page of the web app on the machine or phone whose sync found them.
-- **Update the server** after changing spares: `spares deploy update`, then restart the local host, so both run the same version. You never log in to the server yourself: it reaches it over SSH (Tailscale's), and installs there with `sudo`. The first update after hosts also moves a server set up before them into a host: it asks here for the password of your account on the server, imports its collection, and logs your laptop's host in to it (`spares sync login`). A phone that keeps a copy loads the new web app the next time it opens it online, before it syncs. It compiles only what changed, builds the web app and connects to the server meanwhile, and uploads only the files that differ from the last deploy (mostly part of the binary), so it takes a minute or two. It runs unattended, and sets the server's time zone to the laptop's again, e.g. after you move.
+- **Update the server** after changing spares: `spares deploy update`, then restart the local host, so both run the same version. You never log in to the server yourself: it reaches it over SSH (Tailscale's), and installs there with `sudo`. A phone that keeps a copy loads the new web app the next time it opens it online, before it syncs. It compiles only what changed, builds the web app and connects to the server meanwhile, and uploads only the files that differ from the last deploy (mostly part of the binary), so it takes a minute or two. It runs unattended, and sets the server's time zone to the laptop's again, e.g. after you move.
 - **Log in to the server:** `ssh spares` (your user) or `ssh root@spares`. The service is `spares`: `sudo systemctl status spares`, `sudo journalctl -u spares -f`.
 
 ## On the server
@@ -118,6 +118,15 @@ To use spares on the phone without a connection, add the page to the home screen
 | The last deploy's build, which the next one updates | `~/.cache/spares-bundle` |
 
 Spares uses about 15 MB of memory idle and 30 MB while sending the whole database, so 512 MB is plenty. `setup_vps.sh` adds 1 GB of swap for `apt`.
+
+## Multi-user hosting
+
+A single `spares_server` host can serve multiple isolated accounts, each with its own SQLite database, media, and settings under `<SPARES_ROOT>/users/<id>/`. Configuration lives in `<SPARES_ROOT>/host.toml` (documented on `spares_server::host::HostConfig`):
+
+- **Signup policy (`signups`):** `"closed"` (default; only `spares host add-user` creates accounts), `"invite"` (requires a single-use code from `spares host invite`), or `"open"` (self-signup with email verification).
+- **Email (`[email]`):** required for `"open"` signups and self-service password resets (`smtp_host`, `from`, `smtp_user`, `smtp_password`). Set `public_url` so emailed links point to your HTTPS address.
+- **Limits (`[limits]`):** default per-user storage quota, request rate limit, upload body limits, search timeout, and concurrent renders; override per account with `spares host limits <user>`.
+- **Backups and migration:** `spares host backup <dir>` snapshots every account, `accounts.sqlite`, and `host.toml` while the server is running. `spares host export <user>` and `spares host import <archive> <user>` move individual accounts between hosts.
 
 ## Troubleshooting
 

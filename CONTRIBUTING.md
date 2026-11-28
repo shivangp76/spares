@@ -138,7 +138,7 @@ The server has no environment variable for `frontend_dir`. For before/after scre
 
 With Playwright (`playwright-core`, pointing `executablePath` at the headless shell from `bunx playwright-core install chromium-headless-shell`):
 
-- Log in with `page.request.post("/api/auth/login", {data: {user, password}})`, then set localStorage `spares_credentials` to `{serverUrl, csrfToken, user, schedulerName}`. `schedulerName` must be a real one (e.g. `fsrs`, from `/api/schedulers`), or Statistics fails. Set `spares_vim_keybindings` to `"true"` to test Vim mode (the first load writes it into the collection's `[web.editor]`, see `webPreferences.ts`, so use a scratch host).
+- Log in with `page.request.post("/api/auth/login", {data: {user, password}})`, then set localStorage `spares_credentials` to `{accountId, csrfToken, user, schedulerName}`. `schedulerName` must be a real one (e.g. `fsrs`, from `/api/schedulers`), or Statistics fails. Set `spares_vim_keybindings` to `"true"` to test Vim mode (the first load writes it into the collection's `[web.editor]`, see `webPreferences.ts`, so use a scratch host).
 - With a Bearer token instead of a password: `extraHTTPHeaders: {authorization: "Bearer …"}` on the context works when the scratch host serves the app itself. Otherwise `page.route("http://app.test/**")` can serve the built files and forward `/api` with the header; then `csrfToken` only needs to be non-empty.
 - `page.route` can also fake an API response, to show a state the data can't.
 - WebKit keeps OPFS (a device's copy) only in `launchPersistentContext`.
@@ -199,7 +199,7 @@ Document things where they are implemented, so the docs change with the code:
 - Settings: on their fields in the settings' structs (`spares_core::config`; where they are kept: `spares_core::settings`), and note and cloze settings on `NoteSettings`, `ClozeSettings` and `ClozeGroupingSettings`.
 - Syntax and behavior of a feature, and the reasons for a design: in the module docs of the code that implements it, e.g. `spares_core::sync` and `spares_core::ids`.
 - Command-line options: in the doc comments of the clap structs, which become `spares <command> --help`.
-- Work that is planned but not done: in a plan file in `docs/`, such as `docs/queue_plan.md`.
+- Profiling builds: use `--profile profiling` (inherits `release` with `debug = true`) when generating flamegraphs so default release binaries stay compact.
 
 The manual, in `spares_frontend/frontend/src/manual`, is for guides that walk through several parts at once, and for self-contained pages like the comparison with Anki. The web app shows it under Manual, and its help popups link to its sections, which `src/help/pages.test.ts` checks exist. A new page is added to `MANUAL_PAGES` in `src/help/pages.ts`. It points to the API docs for details, which are built with:
 
