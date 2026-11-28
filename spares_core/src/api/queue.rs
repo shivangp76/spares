@@ -1876,8 +1876,8 @@ mod sibling_tests {
         );
     }
 
-    /// With `order_by_links`, a newer note that an older one builds on holds it back, so
-    /// `"unless_blocking"` keeps its cards together too.
+    /// A newer note that an older one builds on holds it back, so `"unless_blocking"` keeps its
+    /// cards together too.
     #[sqlx::test]
     async fn unless_blocking_keeps_a_newer_prerequisite_together(pool: SqlitePool) {
         let now = Utc::now();
@@ -1891,7 +1891,7 @@ mod sibling_tests {
     }
 
     /// `"created"` and `"unblocking"` put a note's newer prerequisites before it, and every other
-    /// note in the order it was created, unless `order_by_links` is off.
+    /// note in the order it was created.
     #[sqlx::test]
     async fn created_orders_put_newer_prerequisites_first(pool: SqlitePool) {
         let now = Utc::now();
@@ -1920,11 +1920,6 @@ mod sibling_tests {
         // C is the head of a chain, so comes first anyway
         config.queue.new_order = NewCardOrder::Unblocking;
         assert_eq!(order(&config).await, [c, a, b, d]);
-        // Off, C is newer than A, so the link makes no chain
-        config.queue.order_by_links = false;
-        assert_eq!(order(&config).await, [a, b, c, d]);
-        config.queue.new_order = NewCardOrder::Created;
-        assert_eq!(order(&config).await, [a, b, c, d]);
     }
 
     #[test]
@@ -2122,10 +2117,9 @@ mod linked_note_tests {
         assert_eq!(shown(&pool, &holding(true, false), now).await, [a, c]);
     }
 
-    /// With `order_by_links`, an older note waits for a newer note it builds on. Without it, only
-    /// older notes hold newer ones back.
+    /// An older note waits for a newer note it builds on.
     #[sqlx::test]
-    async fn notes_wait_for_newer_prerequisites_when_ordered_by_links(pool: SqlitePool) {
+    async fn notes_wait_for_newer_prerequisites(pool: SqlitePool) {
         let now = Utc::now();
         let [a, b, c] = create_cards(&pool, 3, now - Duration::days(30)).await[..] else {
             unreachable!()
@@ -2135,11 +2129,6 @@ mod linked_note_tests {
         link(&pool, c, Some(b), 0.0).await;
         let config = holding(true, false);
         assert_eq!(shown(&pool, &config, now).await, [b]);
-        let by_age = QueueConfig {
-            order_by_links: false,
-            ..config.clone()
-        };
-        assert_eq!(shown(&pool, &by_age, now).await, [a, b]);
         // A link added later counts at once
         set_card(&pool, b, REVIEW, now + Duration::days(3), 5.0, 5.0).await;
         assert_eq!(shown(&pool, &config, now).await, [c]);

@@ -715,9 +715,8 @@ Since $h \\neq 0$ inside the limit, we may divide by it. Hence
     20,
     0.8,
   ),
-  // Created before the note it builds on, as notes written together often are: with
-  // `order_by_links`, Riemann sums is learned first, and `new_after_linked_notes` holds this back
-  // until it is
+  // Created before the note it builds on, as notes written together often are: Riemann sums is
+  // still learned first, and `new_after_linked_notes` holds this back until it is
   calculus(
     "typst",
     `= Arc length
@@ -1152,10 +1151,38 @@ export const OCCLUSIONS: DemoOcclusion[] = [
     width: 640,
     height: 460,
     masks: [
-      { label: "Crust", x: 446, y: 62, width: 160, height: 36, settings: "h:thinnest" },
-      { label: "Mantle", x: 446, y: 152, width: 160, height: 36, settings: "g:mantle" },
-      { label: "Outer core", x: 446, y: 242, width: 160, height: 36, settings: "g:outer;h:liquid" },
-      { label: "Inner core", x: 446, y: 332, width: 160, height: 36, settings: "h:solid" },
+      {
+        label: "Crust",
+        x: 446,
+        y: 62,
+        width: 160,
+        height: 36,
+        settings: "h:thinnest",
+      },
+      {
+        label: "Mantle",
+        x: 446,
+        y: 152,
+        width: 160,
+        height: 36,
+        settings: "g:mantle",
+      },
+      {
+        label: "Outer core",
+        x: 446,
+        y: 242,
+        width: 160,
+        height: 36,
+        settings: "g:outer;h:liquid",
+      },
+      {
+        label: "Inner core",
+        x: 446,
+        y: 332,
+        width: 160,
+        height: 36,
+        settings: "h:solid",
+      },
     ],
     markup:
       '<line x1="220" y1="52" x2="220" y2="138" stroke="#0f172a" stroke-width="2" stroke-dasharray="6 4"/>'
@@ -1208,13 +1235,22 @@ One resize takes O(n), but it happens rarely enough that inserts are still O(1) 
 /** Saved searches, synced with the collection */
 export const SAVED_SEARCHES = [
   { name: "Hard cards", query: "tag=hard" },
-  { name: "Rust, due this week", query: 'tag="programming:rust" and c.due<=today+7d' },
+  {
+    name: "Rust, due this week",
+    query: 'tag="programming:rust" and c.due<=today+7d',
+  },
   {
     name: "Linear algebra and what builds on it",
     query: 'tag="math:linear-algebra" or dependent_of=(tag="math:linear-algebra")',
   },
-  { name: "Leeches and cards I keep burying", query: "tag=leech or tag=buried" },
+  {
+    name: "Leeches and cards I keep burying",
+    query: "tag=leech or tag=buried",
+  },
   { name: "Forgotten this week", query: "c.rated[>=today-7d]=1" },
-  { name: "Least likely to recall", query: "sort_by_asc=c.retrievability limit=20" },
+  {
+    name: "Least likely to recall",
+    query: "sort_by_asc=c.retrievability limit=20",
+  },
   { name: "Links in a loop", query: "in_link_cycle" },
 ];

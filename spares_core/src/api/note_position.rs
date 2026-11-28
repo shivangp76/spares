@@ -1,5 +1,5 @@
-//! The order notes are learned in: each note's *position*, which the queue's link holds and its
-//! created orders follow (see [`QueueConfig::order_by_links`]).
+//! The order notes are learned in: each note's *position*, which the queue's link holds and
+//! the orders that go by notes follow (see "The order notes are learned in" on [`QueueConfig`]).
 //!
 //! Notes come in the order they were created, except that a note's prerequisites come before it.
 //! Notes added one after another often build on each other without linking, so the order keeps
@@ -159,10 +159,7 @@ fn strongly_connected(edges: &[Vec<usize>]) -> Vec<usize> {
 /// What positions depend on besides notes and links, stored with them so that changing it works
 /// them out again.
 fn settings(queue: &QueueConfig) -> String {
-    format!(
-        "order_by_links={} linked_note_max_score={}",
-        queue.order_by_links, queue.linked_note_max_score
-    )
+    format!("linked_note_max_score={}", queue.linked_note_max_score)
 }
 
 /// Works out the positions of notes again if anything they depend on changed since they last
@@ -214,10 +211,7 @@ pub(crate) async fn ensure_note_positions(
         .iter()
         .filter_map(|(note, prerequisite)| Some((*index.get(note)?, *index.get(prerequisite)?)))
         .collect::<Vec<_>>();
-    let (mut order, in_cycle) = order_notes(notes.len(), &prerequisites);
-    if !queue.order_by_links {
-        order = (0..notes.len()).collect();
-    }
+    let (order, in_cycle) = order_notes(notes.len(), &prerequisites);
     // 3 variables a row, well under SQLite's limit of 32,766
     let rows = order.into_iter().enumerate().collect::<Vec<_>>();
     for chunk in rows.chunks(5000) {
@@ -314,18 +308,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(built, again, "nothing changed, so nothing was worked out");
-        // A stricter score leaves the link out, and the setting off orders by age alone
+        // A stricter score leaves the link out
         let strict = QueueConfig {
             linked_note_max_score: 0.5,
             ..queue.clone()
         };
         assert_eq!(positioned(&pool, &strict, &[a, b, c]).await, [a, b, c]);
         assert_eq!(positioned(&pool, &queue, &[a, b, c]).await, [c, a, b]);
-        let by_age = QueueConfig {
-            order_by_links: false,
-            ..queue.clone()
-        };
-        assert_eq!(positioned(&pool, &by_age, &[a, b, c]).await, [a, b, c]);
         // `b` becoming the oldest note moves it first
         let note_sql =
             |sql: &str| format!("{sql} WHERE id = (SELECT note_id FROM card WHERE id = ?)");

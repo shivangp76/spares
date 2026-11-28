@@ -1020,7 +1020,7 @@ mod tests {
     }
 
     /// The projection orders notes as the queue does: an older note building on a newer one waits
-    /// for it, unless `order_by_links` is off.
+    /// for it.
     #[sqlx::test]
     async fn projects_newer_prerequisites_first(pool: SqlitePool) {
         let now = Utc::now();
@@ -1043,22 +1043,17 @@ mod tests {
         .unwrap();
         let today = SparesExternalConfig::default().zone().date(now);
         let date = today + Duration::days(30);
-        let config = |order_by_links: bool| {
-            parse(&format!(
-                "[queue]\nnew_after_linked_notes = true\norder_by_links = {order_by_links}\n\
-                 [goals.exam]\ndate = \"{date}\"\nquery = 'tag=exam'\n"
-            ))
-        };
-        let learned = async |order_by_links: bool| {
-            let statuses = goal_status(&pool, &config(order_by_links), now)
-                .await
-                .unwrap();
-            let projection = statuses[0].parts[0].projection.clone().unwrap();
-            (projection.learned_earliest, projection.learned_latest)
-        };
+        let config = parse(&format!(
+            "[queue]\nnew_after_linked_notes = true\n\
+             [goals.exam]\ndate = \"{date}\"\nquery = 'tag=exam'\n"
+        ));
+        let statuses = goal_status(&pool, &config, now).await.unwrap();
+        let projection = statuses[0].parts[0].projection.clone().unwrap();
         let tomorrow = Some(today + Duration::days(1));
-        assert_eq!(learned(true).await, (tomorrow, tomorrow));
-        assert_eq!(learned(false).await, (Some(today), Some(today)));
+        assert_eq!(
+            (projection.learned_earliest, projection.learned_latest),
+            (tomorrow, tomorrow)
+        );
     }
 
     /// A card whose next review is after the goal's day, with too little recall left on the day,
