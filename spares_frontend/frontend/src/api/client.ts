@@ -82,6 +82,7 @@ import { DEMO, demoNeedsServer } from "../demo";
 import { isGatewayError, reportServerReachable } from "./reachability";
 
 import {
+  accountKey,
   credentialsKey as STORAGE_KEY,
   copyAccount,
   requireCopyAccount,
@@ -154,16 +155,19 @@ export async function getSchedulerNames(): Promise<string[]> {
   return res.json() as Promise<string[]>;
 }
 
-// The scheduler chosen on this device's Settings page, kept across logging out. Unset for the
-// host's default.
+// The scheduler chosen on this device's Settings page, kept across logging out per account. Unset
+// for the host's default.
 const SCHEDULER_KEY = "spares_scheduler";
 
 /**
  * The scheduler to log in with, of the host's `schedulers` (its default first): the one this
- * device chose, if the host has it, else the host's default.
+ * account chose on this device, if the host has it, else the host's default.
  */
-export function schedulerToUse(schedulers: string[]): string {
-  const chosen = localStorage.getItem(SCHEDULER_KEY);
+export function schedulerToUse(
+  schedulers: string[],
+  accountId?: string | null,
+): string {
+  const chosen = localStorage.getItem(accountKey(SCHEDULER_KEY, accountId));
   return chosen !== null && schedulers.includes(chosen)
     ? chosen
     : schedulers[0];
@@ -179,8 +183,9 @@ export async function listSchedulers(): Promise<string[]> {
  * now and on later logins. Choosing the default follows the host's default if it changes.
  */
 export function chooseScheduler(name: string, schedulers: string[]): void {
-  if (name === schedulers[0]) localStorage.removeItem(SCHEDULER_KEY);
-  else localStorage.setItem(SCHEDULER_KEY, name);
+  const key = accountKey(SCHEDULER_KEY);
+  if (name === schedulers[0]) localStorage.removeItem(key);
+  else localStorage.setItem(key, name);
   // Not `saveCredentials`: the session is the same, so the local copy carries on
   localStorage.setItem(
     STORAGE_KEY,

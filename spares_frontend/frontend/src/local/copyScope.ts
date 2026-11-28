@@ -7,7 +7,7 @@ export const credentialsKey = "spares_credentials";
 if (DEMO && localStorage.getItem(credentialsKey) === null)
   localStorage.setItem(credentialsKey, JSON.stringify(DEMO_CREDENTIALS));
 
-function currentAccount(): string | null {
+export function currentAccount(): string | null {
   try {
     const id = JSON.parse(
       localStorage.getItem(credentialsKey) ?? "null",
@@ -16,6 +16,15 @@ function currentAccount(): string | null {
   } catch {
     return null;
   }
+}
+
+/** Scopes a `localStorage` key to the active account (or `accountId` if supplied), falling back to
+    `key` when no account is logged in. */
+export function accountKey(
+  key: string,
+  accountId: string | null = currentAccount(),
+): string {
+  return accountId ? `${key}:${encodeURIComponent(accountId)}` : key;
 }
 
 export const copyAccount = currentAccount();

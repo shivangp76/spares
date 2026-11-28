@@ -139,6 +139,20 @@ const NEW_ORDERS = [
   { value: "random_note", label: "Random, a whole note at a time" },
 ];
 
+const BURY_NEW_SIBLINGS = [
+  { value: false, label: "No" },
+  { value: true, label: "Yes" },
+  {
+    value: "unless_blocking",
+    label: "Unless other cards build on them",
+  },
+];
+
+const BURY_REVIEW_SIBLINGS = [
+  { value: false, label: "No" },
+  { value: true, label: "Yes" },
+];
+
 /** The form's settings. Every other one is in the TOML editor. */
 export const FIELD_GROUPS: FieldGroup[] = [
   {
@@ -275,18 +289,18 @@ export const FIELD_GROUPS: FieldGroup[] = [
         hint: "Say how a session is going every so often. Empty for never.",
       },
       {
+        path: ["queue", "new_after_linked_notes"],
+        label:
+          "Wait to show a new card until the notes it links to are learned",
+        kind: { type: "bool" },
+        hint: "Required for burying new siblings only when nothing builds on them.",
+      },
+      {
         path: ["queue", "bury_new_siblings"],
         label: "After a new card, bury its note's other new cards",
         kind: {
           type: "select",
-          options: [
-            { value: false, label: "No" },
-            { value: true, label: "Yes" },
-            {
-              value: "unless_blocking",
-              label: "Unless other cards build on them",
-            },
-          ],
+          options: BURY_NEW_SIBLINGS,
         },
       },
       {
@@ -482,6 +496,20 @@ export const PRESET_FIELDS: {
     key: "relearning_steps",
     label: "Relearning steps",
     kind: { type: "steps", optional: true },
+  },
+  {
+    key: "bury_new_siblings",
+    label: "Bury new siblings",
+    kind: { type: "select", options: BURY_NEW_SIBLINGS, optional: "As above" },
+  },
+  {
+    key: "bury_review_siblings",
+    label: "Bury review siblings",
+    kind: {
+      type: "select",
+      options: BURY_REVIEW_SIBLINGS,
+      optional: "As above",
+    },
   },
 ];
 

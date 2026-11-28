@@ -141,7 +141,10 @@ function demoCollection(): Plugin {
       server.middlewares.use((req, res, next) => {
         const pathname = (req.url ?? "").split("?")[0];
         if (!pathname.startsWith(prefix)) return next();
-        const path = resolve(dir, decodeURIComponent(pathname.slice(prefix.length)));
+        const path = resolve(
+          dir,
+          decodeURIComponent(pathname.slice(prefix.length)),
+        );
         if (
           !path.startsWith(dir + sep) ||
           !existsSync(path) ||
@@ -208,6 +211,42 @@ function listFiles(dir: string): string[] {
   });
 }
 
+/** Rewrites `manifest.webmanifest` paths with Vite's `base` so sub-path deployments (such as the
+    `/spares/` demo) have a valid PWA manifest. */
+function manifestBase(): Plugin {
+  let outDir: string;
+  let base = "/";
+  return {
+    name: "manifest-base",
+    apply: "build",
+    configResolved(config) {
+      outDir = outDirOf(config);
+      base = config.base.endsWith("/") ? config.base : `${config.base}/`;
+    },
+    closeBundle() {
+      if (base === "/") return;
+      const file = join(outDir, "manifest.webmanifest");
+      if (!existsSync(file)) return;
+      const manifest = JSON.parse(readFileSync(file, "utf8")) as {
+        start_url?: string;
+        scope?: string;
+        icons?: { src: string; [key: string]: unknown }[];
+      };
+      const withBase = (p: string) =>
+        p.startsWith("/") ? `${base}${p.slice(1)}` : p;
+      if (manifest.start_url) manifest.start_url = withBase(manifest.start_url);
+      if (manifest.scope) manifest.scope = withBase(manifest.scope);
+      if (Array.isArray(manifest.icons)) {
+        manifest.icons = manifest.icons.map((icon) => ({
+          ...icon,
+          src: withBase(icon.src),
+        }));
+      }
+      writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+    },
+  };
+}
+
 /** Writes `sw.js` in the build from service-worker.js, with the files to cache for offline use. These are
     the page and everything it may load except the image occlusion editor and WebAssembly modules,
     which are large and only cached once used. The modules, having hashed names, are kept across
@@ -242,7 +281,10 @@ function serviceWorker(): Plugin {
             path.startsWith("assets/") &&
             path.endsWith(".wasm") &&
             // The demo's is jsDelivr's, kept by its URL
-            !(TYPST_COMPILER_CDN_URL && basename(path).startsWith("typst_ts_web_compiler_bg")),
+            !(
+              TYPST_COMPILER_CDN_URL &&
+              basename(path).startsWith("typst_ts_web_compiler_bg")
+            ),
         );
         if (TYPST_COMPILER_CDN_URL) keep.push(TYPST_COMPILER_CDN_URL);
         const editor = files.filter((path) => path.startsWith("svgedit/"));
@@ -350,7 +392,9 @@ export default defineConfig({
   // The demo's dev server keeps its own prebundled dependencies, so that it doesn't rebuild those
   // of a dev server of the app running beside it
   cacheDir: DEMO ? "node_modules/.vite-demo" : undefined,
-  define: { __TYPST_COMPILER_CDN_URL__: JSON.stringify(TYPST_COMPILER_CDN_URL) },
+  define: {
+    __TYPST_COMPILER_CDN_URL__: JSON.stringify(TYPST_COMPILER_CDN_URL),
+  },
   optimizeDeps: {
     exclude: ["@myriaddreamin/typst.ts", "@myriaddreamin/typst-ts-renderer"],
   },
@@ -381,21 +425,24 @@ export default defineConfig({
     port: 5173,
     // The host's API and files, from this page's origin, so its session cookie works here too.
     // `SPARES_HOST` is the host to use, by default the one on this machine. The demo has no host.
-    proxy: DEMO ? undefined : Object.fromEntries(
-      ["/api", "/files"].map((path) => [
-        path,
-        {
-          target: process.env.SPARES_HOST ?? "http://127.0.0.1:8080",
-          changeOrigin: true,
-        },
-      ]),
-    ),
+    proxy: DEMO
+      ? undefined
+      : Object.fromEntries(
+          ["/api", "/files"].map((path) => [
+            path,
+            {
+              target: process.env.SPARES_HOST ?? "http://127.0.0.1:8080",
+              changeOrigin: true,
+            },
+          ]),
+        ),
   },
   plugins: [
     react(),
     wasm(),
     copySvgeditAssets(),
     pandocWasmFile(),
+    manifestBase(),
     buildId(),
     serviceWorker(),
     precompress(),

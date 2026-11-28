@@ -281,7 +281,7 @@ export default function Navbar({
             {/* The demo has no host to update from, be offline from or sync with */}
             {!DEMO && <UpdateIndicator />}
             {!DEMO && <OfflineIndicator />}
-            <SavedCopiesNotice />
+            {!DEMO && <SavedCopiesNotice />}
             <button
               onClick={() => setPaletteOpen(true)}
               className="navbar-button"
@@ -337,7 +337,11 @@ export default function Navbar({
             <NavMenu
               label="Account"
               current={onAccountPage}
-              title={DEMO ? "Settings, and starting the demo over" : "Settings, and logging out"}
+              title={
+                DEMO
+                  ? "Settings, and starting the demo over"
+                  : "Settings, and logging out"
+              }
               align="right"
             >
               {linksIn("account").map((link) => (

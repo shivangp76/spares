@@ -548,10 +548,7 @@ async function dropCopy(): Promise<void> {
   const remaining = await globalThis.caches?.keys();
   if (
     remaining &&
-    !remaining.some(
-      (key) =>
-        key === "spares-local-copy" || key.startsWith("spares-local-copy:"),
-    )
+    !remaining.some((key) => key.startsWith("spares-local-copy:"))
   )
     await caches.delete(COPY_PANDOC_CACHE).catch(console.error);
   clearCaches();

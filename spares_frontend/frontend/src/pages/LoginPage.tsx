@@ -53,7 +53,7 @@ export default function LoginPage() {
         csrfToken: session.csrfToken,
         user: session.user,
         accountId: session.accountId,
-        schedulerName: schedulerToUse(schedulers),
+        schedulerName: schedulerToUse(schedulers, session.accountId),
       });
       window.location.replace(next);
     } catch (e) {

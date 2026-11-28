@@ -113,3 +113,37 @@ test("a change made offline is written up later, and not overwritten meanwhile",
   ]);
   expect(entries.get("spares_web_preferences_pending")).toBeUndefined();
 });
+
+test("pending queue and move-in flag are scoped per account", async () => {
+  entries.set(
+    "spares_credentials",
+    JSON.stringify({
+      accountId: "alice",
+      csrfToken: "t",
+      user: "alice",
+      schedulerName: "fsrs",
+    }),
+  );
+  await sync(host({}));
+  const offline = host({}, true);
+  install(offline);
+  setEditorFontSize("18");
+  await sync(offline);
+  expect(entries.get("spares_web_preferences_pending:alice")).toBeDefined();
+
+  // Switching to another account does not flush Alice's pending changes into Bob's settings
+  entries.set(
+    "spares_credentials",
+    JSON.stringify({
+      accountId: "bob",
+      csrfToken: "t",
+      user: "bob",
+      schedulerName: "fsrs",
+    }),
+  );
+  const bobHost = host({ editor: { font_size: 13 } });
+  await sync(bobHost);
+  expect(bobHost.written).toEqual([]);
+  expect(entries.get("spares_editor_font_size")).toBe("13");
+  expect(entries.get("spares_web_preferences_pending:alice")).toBeDefined();
+});

@@ -1,12 +1,15 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState } from "react";
+import { accountKey } from "../local/copyScope";
 
 const RECENT_MAX = 8;
 const sameValue = (a: unknown, b: unknown) => a === b;
 
 function load<T>(storageKey: string): T[] {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
-    return Array.isArray(parsed) ? parsed as T[] : [];
+    const parsed: unknown = JSON.parse(
+      localStorage.getItem(storageKey) ?? "[]",
+    );
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
   } catch {
     return [];
   }
@@ -22,22 +25,40 @@ function store<T>(storageKey: string, items: T[]): T[] {
 }
 
 /**
- * Recent searches remembered in `localStorage` under `storageKey`, most recent first. `same` says
- * whether two entries are the same search, so saving one again moves it to the front.
+ * Recent searches remembered in `localStorage` under `storageKey` (scoped per account), most recent
+ * first. `same` says whether two entries are the same search, so saving one again moves it to the
+ * front.
  */
 export function useRecentSearches<T = string>(
   storageKey: string,
   same: (a: T, b: T) => boolean = sameValue,
 ) {
-  const [recent, setRecent] = useState<T[]>(() => load<T>(storageKey));
+  const scopedKey = accountKey(storageKey);
+  const [recent, setRecent] = useState<T[]>(() => load<T>(scopedKey));
 
-  const save = useCallback((item: T) => {
-    setRecent(prev => store(storageKey, [item, ...prev.filter(r => !same(r, item))].slice(0, RECENT_MAX)));
-  }, [storageKey, same]);
+  const save = useCallback(
+    (item: T) => {
+      setRecent((prev) =>
+        store(
+          scopedKey,
+          [item, ...prev.filter((r) => !same(r, item))].slice(0, RECENT_MAX),
+        ),
+      );
+    },
+    [scopedKey, same],
+  );
 
-  const remove = useCallback((item: T) => {
-    setRecent(prev => store(storageKey, prev.filter(r => !same(r, item))));
-  }, [storageKey, same]);
+  const remove = useCallback(
+    (item: T) => {
+      setRecent((prev) =>
+        store(
+          scopedKey,
+          prev.filter((r) => !same(r, item)),
+        ),
+      );
+    },
+    [scopedKey, same],
+  );
 
   return { recent, save, remove };
 }

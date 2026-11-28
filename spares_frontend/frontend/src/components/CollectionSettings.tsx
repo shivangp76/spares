@@ -10,6 +10,7 @@ import {
   SETTINGS_CHANGED_SINCE,
   updateSettings,
 } from "../api/client";
+import { askConfirm } from "../ask";
 import { errorLine, type Draft, draftValues } from "../collectionSettings";
 import { useEditorSetup } from "../hooks/useEditorSetup";
 import { noteDiagnostics } from "../noteDiagnostics";
@@ -276,12 +277,15 @@ function TomlEditor({
         {changedSince && (
           <button
             onClick={() => {
-              if (
-                window.confirm(
-                  "Load the settings as they are now? Your changes here are lost.",
-                )
-              )
-                onReload();
+              void askConfirm({
+                title: "Load current settings?",
+                message:
+                  "Load the settings as they are now? Your changes here will be lost.",
+                confirmLabel: "Load current",
+                danger: true,
+              }).then((ok) => {
+                if (ok) onReload();
+              });
             }}
           >
             Load the current settings
