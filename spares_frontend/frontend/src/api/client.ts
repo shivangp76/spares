@@ -93,10 +93,7 @@ export function hostUrl(): string {
 export function getCredentials(): Credentials {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (!raw) throw new Error("Not authenticated");
-  const credentials = JSON.parse(raw) as Partial<Credentials>;
-  // A session from before account IDs logs in again, which records one
-  if (!credentials.accountId) throw new Error("Not authenticated");
-  return credentials as Credentials;
+  return JSON.parse(raw) as Credentials;
 }
 
 /**
@@ -120,7 +117,11 @@ export async function login(
     csrf_token: string;
     user: { id: string; name: string };
   };
-  return { csrfToken: body.csrf_token, user: body.user.name, accountId: body.user.id };
+  return {
+    csrfToken: body.csrf_token,
+    user: body.user.name,
+    accountId: body.user.id,
+  };
 }
 
 /** Ends the session on the host, then forgets the credentials. */
@@ -1677,7 +1678,11 @@ export async function signUp(request: {
     message?: string;
   };
   if (body.verify) return { verify: true, message: body.message ?? "Check your email." };
-  return { csrfToken: body.csrf_token!, user: body.user!.name, accountId: body.user!.id };
+  return {
+    csrfToken: body.csrf_token!,
+    user: body.user!.name,
+    accountId: body.user!.id,
+  };
 }
 
 /** Emails a link to reset the password of the account with this address, if there is one. */
