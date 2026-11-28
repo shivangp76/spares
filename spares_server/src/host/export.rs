@@ -81,45 +81,90 @@ pub async fn export(host: &Host, id: &str, out: &Path) -> Result<(), Error> {
             &staging.join(spares_core::collection::DATABASE_FILE_NAME),
         )
         .await?;
-        // The directory without its database, then the copy of the database, then compressed:
-        // `--exclude` would match the copy too.
-        let tar = staging.join("export.tar");
-        run_tar(
-            Command::new("tar")
-                .arg("-cf")
-                .arg(&tar)
-                .args([
-                    "--exclude",
-                    "./collection.sqlite*",
-                    "--exclude",
-                    "./render",
-                    "--exclude",
-                    "./cache",
-                ])
-                .arg("-C")
-                .arg(&paths.root)
-                .arg("."),
-        )?;
-        run_tar(
-            Command::new("tar")
+        // Strip host-specific `[sync]` credentials/replica from exported `config.toml`, exclude
+        // host-specific git hooks, and include a versioned export manifest.
+        let export_manifest = serde_json::json!({
+            "format_version": 1,
+            "spares_version": env!("CARGO_PKG_VERSION"),
+        });
+        std::fs::write(
+            staging.join("export.json"),
+            serde_json::to_string_pretty(&export_manifest).expect("manifest serializes"),
+        )
+        .map_err(|e| io(&staging.join("export.json"), e))?;
+
+        let raw_config_path = paths.config.join("config.toml");
+        let has_sanitized_config = if raw_config_path.is_file() {
+            let text =
+                std::fs::read_to_string(&raw_config_path).map_err(|e| io(&raw_config_path, e))?;
+            let sanitized = match text.parse::<toml_edit::DocumentMut>() {
+                Ok(mut doc) => {
+                    doc.remove("sync");
+                    doc.to_string()
+                }
+                Err(_) => text,
+            };
+            let staged_config = staging.join("config").join("config.toml");
+            std::fs::create_dir_all(staged_config.parent().unwrap())
+                .map_err(|e| io(&staged_config, e))?;
+            std::fs::write(&staged_config, sanitized).map_err(|e| io(&staged_config, e))?;
+            true
+        } else {
+            false
+        };
+
+        let staging_clone = staging.clone();
+        let root_clone = paths.root.clone();
+        let out_clone = out.to_path_buf();
+        tokio::task::spawn_blocking(move || -> Result<(), Error> {
+            let tar = staging_clone.join("export.tar");
+            run_tar(
+                Command::new("tar")
+                    .arg("-cf")
+                    .arg(&tar)
+                    .args([
+                        "--exclude",
+                        "./collection.sqlite*",
+                        "--exclude",
+                        "./config/config.toml",
+                        "--exclude",
+                        "./notes.git/.git/hooks",
+                        "--exclude",
+                        "./render",
+                        "--exclude",
+                        "./cache",
+                    ])
+                    .arg("-C")
+                    .arg(&root_clone)
+                    .arg("."),
+            )?;
+            let mut append = Command::new("tar");
+            append
                 .arg("-rf")
                 .arg(&tar)
                 .arg("-C")
-                .arg(&staging)
-                .arg(spares_core::collection::DATABASE_FILE_NAME),
-        )?;
-        let file = std::fs::File::create(out).map_err(|e| io(out, e))?;
-        let status = Command::new("gzip")
-            .arg("-c")
-            .arg(&tar)
-            .stdout(file)
-            .status()
-            .map_err(|e| io(out, e))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(invalid(format!("gzip failed ({status})")))
-        }
+                .arg(&staging_clone)
+                .arg(spares_core::collection::DATABASE_FILE_NAME)
+                .arg("export.json");
+            if has_sanitized_config {
+                append.arg("config/config.toml");
+            }
+            run_tar(&mut append)?;
+            let file = std::fs::File::create(&out_clone).map_err(|e| io(&out_clone, e))?;
+            let status = Command::new("gzip")
+                .arg("-c")
+                .arg(&tar)
+                .stdout(file)
+                .status()
+                .map_err(|e| io(&out_clone, e))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(invalid(format!("gzip failed ({status})")))
+            }
+        })
+        .await
+        .map_err(|e| invalid(format!("export task failed: {e}")))?
     }
     .await;
     let _ = std::fs::remove_dir_all(&staging);
@@ -163,7 +208,24 @@ pub(super) async fn ensure_empty_collection(
 /// collection, which checks and migrates it.
 pub async fn import_archive(host: &Host, id: &str, archive: &Path) -> Result<(), Error> {
     let paths = host.paths(id);
-    // Refused if a member would land outside the directory, before anything changes
+    // Refused if a member would land outside the directory or is a symlink/hardlink/device node.
+    let verbose = Command::new("tar")
+        .arg("-tvzf")
+        .arg(archive)
+        .output()
+        .map_err(|e| io(archive, e))?;
+    let verbose_text = String::from_utf8_lossy(&verbose.stdout);
+    if !verbose.status.success()
+        || verbose_text.lines().any(|line| {
+            let trimmed = line.trim_start();
+            !trimmed.is_empty() && !trimmed.starts_with('-') && !trimmed.starts_with('d')
+        })
+    {
+        return Err(invalid(format!(
+            "{} contains unsupported archive entries (symlinks, links, or special files are not allowed)",
+            archive.display()
+        )));
+    }
     let listing = Command::new("tar")
         .arg("-tzf")
         .arg(archive)
@@ -223,6 +285,12 @@ pub async fn backup(host: &Host, dir: &Path) -> Result<Vec<PathBuf>, Error> {
     )
     .await?;
     written.push(accounts);
+    let host_toml = host.root.join(super::config::HOST_CONFIG_FILE_NAME);
+    if host_toml.is_file() {
+        let dest = dir.join(super::config::HOST_CONFIG_FILE_NAME);
+        std::fs::copy(&host_toml, &dest).map_err(|e| io(&dest, e))?;
+        written.push(dest);
+    }
     for user in super::accounts::users(&host.accounts).await? {
         if !host.paths(&user.id).database().is_file() {
             continue;
@@ -288,7 +356,12 @@ mod tests {
 
         let backups = to_root.0.join("backups");
         let written = backup(&to, &backups).await.unwrap();
-        assert_eq!(written.len(), 3, "{written:?}");
+        assert_eq!(written.len(), 4, "{written:?}");
+        assert!(
+            backups
+                .join(crate::host::config::HOST_CONFIG_FILE_NAME)
+                .is_file()
+        );
         drop(moved);
         to.close_all().await;
         from.close_all().await;

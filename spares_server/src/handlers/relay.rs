@@ -43,13 +43,17 @@ pub(crate) async fn require_protocol(request: Request, next: Next) -> Response {
         return next.run(request).await;
     }
     let message = match sent {
+        Some(version) if version < SYNC_PROTOCOL_VERSION => format!(
+            "this host speaks sync protocol {SYNC_PROTOCOL_VERSION}, and the device {version}. \
+             Update spares on the device (or reload the web app)."
+        ),
         Some(version) => format!(
             "this host speaks sync protocol {SYNC_PROTOCOL_VERSION}, and the device {version}. \
-             Update spares on the older side."
+             Update spares on the host."
         ),
         None => format!(
             "this host speaks sync protocol {SYNC_PROTOCOL_VERSION}, which the device doesn't. \
-             Update spares on it."
+             Update spares on the device."
         ),
     };
     (

@@ -84,7 +84,7 @@ impl Limits {
 
     /// The largest body a request to `path` may have.
     pub fn body_limit(&self, path: &str) -> Option<u64> {
-        if path == "/api/sync/push" || path == "/api/sync/full" {
+        if path == "/api/sync/push" || path == "/api/sync/full" || path == "/api/notes/import" {
             Some(self.sync_body_mb.saturating_mul(MB))
         } else if path.starts_with("/api/sync/media/")
             || path == "/api/images"
@@ -108,6 +108,7 @@ impl Limits {
                 || path == "/api/images/url"
                 || path == "/api/audio"
                 || path == "/api/image-occlusions"
+                || path == "/api/notes/import"
                 || path == "/api/notes/share/import")
     }
 
@@ -235,6 +236,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Failed logins a name may have in ten minutes.
 const MAX_FAILED_LOGINS: u64 = 10;
+const FAILED_LOGIN_WINDOW: Duration = Duration::from_secs(600);
+const MAX_TRACKED_AUTH_KEYS: usize = 10_000;
 
 impl Counters {
     /// Counts a request of `user_id`. Returns whether it is within `per_minute` (`0`: no limit).
@@ -259,10 +262,11 @@ impl Counters {
 
     /// Whether `who` may try to log in, after too many failures.
     pub fn may_log_in(&self, who: &str) -> bool {
+        let key = who.to_lowercase();
         let mut failed = lock(&self.failed_logins);
-        match failed.get(&who.to_lowercase()) {
-            Some((start, _)) if start.elapsed() >= Duration::from_secs(600) => {
-                failed.remove(&who.to_lowercase());
+        match failed.get(&key) {
+            Some((start, _)) if start.elapsed() >= FAILED_LOGIN_WINDOW => {
+                failed.remove(&key);
                 true
             }
             Some((_, count)) => *count < MAX_FAILED_LOGINS,
@@ -271,11 +275,43 @@ impl Counters {
     }
 
     pub fn failed_login(&self, who: &str) {
+        let key = who.to_lowercase();
         let mut failed = lock(&self.failed_logins);
-        let (_, count) = failed
-            .entry(who.to_lowercase())
-            .or_insert((Instant::now(), 0));
+        if failed.len() >= MAX_TRACKED_AUTH_KEYS {
+            failed.retain(|_, (start, _)| start.elapsed() < FAILED_LOGIN_WINDOW);
+            if failed.len() >= MAX_TRACKED_AUTH_KEYS {
+                failed.clear();
+            }
+        }
+        let (start, count) = failed.entry(key).or_insert((Instant::now(), 0));
+        if start.elapsed() >= FAILED_LOGIN_WINDOW {
+            *start = Instant::now();
+            *count = 0;
+        }
         *count += 1;
+    }
+
+    /// Rate-limits sensitive auth actions (signup, password reset request) by bucket `key`
+    /// to at most `max_attempts` per ten-minute window.
+    pub fn allow_auth_action(&self, key: &str, max_attempts: u64) -> bool {
+        let bucket = format!("action:{}", key.to_lowercase());
+        let mut failed = lock(&self.failed_logins);
+        if failed.len() >= MAX_TRACKED_AUTH_KEYS {
+            failed.retain(|_, (start, _)| start.elapsed() < FAILED_LOGIN_WINDOW);
+            if failed.len() >= MAX_TRACKED_AUTH_KEYS {
+                failed.clear();
+            }
+        }
+        let (start, count) = failed.entry(bucket).or_insert((Instant::now(), 0));
+        if start.elapsed() >= FAILED_LOGIN_WINDOW {
+            *start = Instant::now();
+            *count = 0;
+        }
+        if *count >= max_attempts {
+            return false;
+        }
+        *count += 1;
+        true
     }
 
     /// Writes the requests counted since the last time to `usage`.

@@ -598,5 +598,11 @@ fn write_sync_values<const N: usize>(
         return Ok(());
     }
     std::fs::create_dir_all(&collection.paths.config).map_err(io)?;
-    std::fs::write(&path, new).map_err(io)
+    std::fs::write(&path, new).map_err(io)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }

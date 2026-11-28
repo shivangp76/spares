@@ -1586,7 +1586,7 @@ export async function deleteTag(id: number): Promise<number | null> {
 
 /** Rebuilds a filtered tag's membership from its query. */
 export async function rebuildTag(id: number): Promise<void> {
-  await apiSend("Rebuild tag", `/api/tags/${id}/rebuild`);
+  await apiSend("Rebuild tag", `/api/tags/${id}/rebuild`, { method: "POST" });
 }
 
 // Parsers
