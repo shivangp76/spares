@@ -752,19 +752,29 @@ const MACOS_SYSTEM_DIRS: [&str; 14] = [
     "/nix",
 ];
 
-/// What every render may read on Linux.
-const LINUX_SYSTEM_DIRS: [&str; 11] = [
+/// What every render may read on Linux. Narrow subpaths of `/etc` and `/var/lib` are bound rather
+/// than the whole directories so a host rooted in `/var/lib/spares` never exposes `accounts.sqlite`
+/// or other users' collections to a sandboxed render.
+const LINUX_SYSTEM_DIRS: [&str; 19] = [
     "/usr",
     "/bin",
     "/sbin",
     "/lib",
     "/lib64",
     "/lib32",
-    "/etc",
     "/opt",
-    "/var/lib",
     "/nix",
     "/run/current-system",
+    "/etc/fonts",
+    "/etc/alternatives",
+    "/etc/ld.so.cache",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/ssl/certs",
+    "/etc/texmf",
+    "/etc/localtime",
+    "/var/lib/texmf",
+    "/var/cache/fontconfig",
 ];
 
 fn sbpl_string(s: &str) -> String {
@@ -776,25 +786,114 @@ fn which(program: &str) -> bool {
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
 
-/// Refuses a pandoc defaults file that names filters (Lua or other programs), or lets the PDF
-/// engine run other programs.
-pub fn check_pandoc_defaults(contents: &str, path: &Path) -> Result<(), Error> {
-    for line in contents.lines() {
-        let line = line.trim_start();
-        if line.starts_with('#') {
+/// PDF engines that a pandoc defaults file is allowed to name.
+const ALLOWED_PDF_ENGINES: [&str; 13] = [
+    "pdflatex",
+    "lualatex",
+    "xelatex",
+    "latexmk",
+    "tectonic",
+    "typst",
+    "weasyprint",
+    "prince",
+    "wkhtmltopdf",
+    "context",
+    "pdfroff",
+    "groff",
+    "pagedjs-cli",
+];
+
+/// Strips a YAML `# ...` comment outside of single/double quotes.
+fn strip_yaml_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
             continue;
         }
-        let lower = line.to_ascii_lowercase();
-        if lower.starts_with("filters:")
-            || lower.starts_with("lua-filter")
-            || lower.contains("shell-escape")
-            || lower.contains("write18")
+        if in_double && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if !in_double && ch == '\'' {
+            in_single = !in_single;
+        } else if !in_single && ch == '"' {
+            in_double = !in_double;
+        } else if !in_single
+            && !in_double
+            && ch == '#'
+            && (i == 0 || line[..i].ends_with(char::is_whitespace))
         {
-            return Err(refused(format!(
-                "{} names filters or shell escape, which renders don't run: `{}`",
-                path.display(),
-                line.trim()
-            )));
+            return &line[..i];
+        }
+    }
+    line
+}
+
+/// Normalizes a YAML mapping key token (stripping surrounding whitespace and matching quotes).
+fn normalize_yaml_key(raw: &str) -> String {
+    let s = raw.trim();
+    let s = s
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(s);
+    s.trim().to_ascii_lowercase()
+}
+
+/// Refuses a pandoc defaults file that names filters (Lua or other programs), nested defaults,
+/// unapproved PDF engines, or options that let the PDF engine run other programs.
+pub fn check_pandoc_defaults(contents: &str, path: &Path) -> Result<(), Error> {
+    let reject = |reason: &str, line: &str| {
+        Err(refused(format!(
+            "{} {reason}: `{}`",
+            path.display(),
+            line.trim()
+        )))
+    };
+    for raw_line in contents.lines() {
+        let stripped = strip_yaml_comment(raw_line).trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        let lower = stripped.to_ascii_lowercase();
+        if lower.contains("shell-escape")
+            || lower.contains("write18")
+            || lower.contains("openout_any")
+            || lower.contains("openin_any")
+        {
+            return reject(
+                "names shell escape or TeX file overrides, which renders don't run",
+                stripped,
+            );
+        }
+        // Inspect every `key: value` segment, including inside flow mappings (`{filters: [...]}`).
+        for segment in stripped.split(['{', '}', ',']) {
+            let segment = segment.trim().trim_start_matches('-').trim();
+            let Some((raw_key, raw_val)) = segment.split_once(':') else {
+                continue;
+            };
+            let key = normalize_yaml_key(raw_key);
+            if matches!(
+                key.as_str(),
+                "filter" | "filters" | "lua-filter" | "lua-filters" | "defaults" | "data-dir"
+            ) {
+                return reject(
+                    "names filters, nested defaults, or data-dir, which renders don't allow",
+                    stripped,
+                );
+            }
+            if key == "pdf-engine" {
+                let engine = normalize_yaml_key(raw_val);
+                if !ALLOWED_PDF_ENGINES.contains(&engine.as_str()) {
+                    return reject(
+                        "names a pdf-engine that isn't in the allowed list",
+                        stripped,
+                    );
+                }
+            }
         }
     }
     Ok(())
@@ -819,12 +918,23 @@ mod tests {
         assert!(check_pandoc_defaults("# filters: [a.lua]\nto: pdf\n", path).is_ok());
         for bad in [
             "filters:\n  - steal.lua\n",
+            "\"filters\": [steal.lua]\n",
+            "{filters: [steal.lua]}\n",
             "lua-filter: x.lua",
+            "defaults: [other.yaml]",
+            "data-dir: /tmp/evil",
+            "pdf-engine: /bin/sh",
+            "pdf-engine: \"python3\"",
             "pdf-engine-opts: [-shell-escape]",
             "pdf-engine-opt: --enable-write18",
+            "pdf-engine-opts: [openout_any=a]",
         ] {
             assert!(check_pandoc_defaults(bad, path).is_err(), "{bad}");
         }
+        assert!(
+            !LINUX_SYSTEM_DIRS.contains(&"/var/lib") && !LINUX_SYSTEM_DIRS.contains(&"/etc"),
+            "Linux sandbox must not bind-mount all of /var/lib or /etc"
+        );
     }
 
     fn renderer() -> Renderer {

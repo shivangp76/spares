@@ -221,7 +221,13 @@ fn clip_command(command: &str, clip: &str) -> Option<(String, Vec<String>)> {
     if args.is_empty() {
         return None;
     }
-    args.push(clip.to_string());
+    // Prefix a leading `-` so a clip path can never be parsed as a player CLI option.
+    let safe_clip = if clip.starts_with('-') {
+        format!("./{clip}")
+    } else {
+        clip.to_string()
+    };
+    args.push(safe_clip);
     Some((args.remove(0), args))
 }
 
@@ -332,17 +338,36 @@ impl ClipHost {
     }
 }
 
+/// Keeps a TTS option value (`{lang}`, `{voice}`) from injecting CLI flags or control characters.
+fn safe_tts_option(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
 /// The program and arguments that read `speech` aloud with `tts_command` (see `tts_command` in
 /// this machine's `config.toml`).
 fn tts_args(tts_command: &str, speech: &Speech) -> Vec<String> {
     let Speech { text, voice } = speech;
+    // Prevent card text beginning with `-` from being interpreted as a CLI flag by TTS binaries.
+    let safe_text = if text.starts_with('-') {
+        format!(" {text}")
+    } else {
+        text.clone()
+    };
     let values = [
-        ("{text}", Some(text.clone())),
+        ("{text}", Some(safe_text.clone())),
         (
             "{lang}",
-            voice.lang.as_ref().map(|lang| lang.replace('_', "-")),
+            voice
+                .lang
+                .as_deref()
+                .map(|lang| lang.replace('_', "-"))
+                .and_then(|lang| safe_tts_option(&lang)),
         ),
-        ("{voice}", voice.voice.clone()),
+        ("{voice}", voice.voice.as_deref().and_then(safe_tts_option)),
         ("{speed}", voice.speed.map(|speed| speed.to_string())),
     ];
     let mut args = tts_command
@@ -358,7 +383,7 @@ fn tts_args(tts_command: &str, speech: &Speech) -> Vec<String> {
         })
         .collect::<Vec<_>>();
     if !tts_command.contains("{text}") {
-        args.push(text.clone());
+        args.push(safe_text);
     }
     args
 }
@@ -555,6 +580,23 @@ mod tests {
                 &speech(Some("fr_FR"), None)
             ),
             ["espeak-ng", "-v", "fr-FR", "-s", "0.8", "bonjour à tous"]
+        );
+        // Leading `-` in text or voice/lang cannot inject CLI flags
+        let hostile = Speech {
+            text: "-f /etc/passwd".to_string(),
+            voice: TtsVoice {
+                lang: Some("--bad".to_string()),
+                speed: None,
+                voice: Some("-o".to_string()),
+            },
+        };
+        assert_eq!(
+            tts_args("say --voice={voice} {text}", &hostile),
+            ["say", " -f /etc/passwd"]
+        );
+        assert_eq!(
+            clip_command("afplay", "-evil.mp3"),
+            Some(("afplay".to_string(), vec!["./-evil.mp3".to_string()]))
         );
     }
 }

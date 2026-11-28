@@ -36,12 +36,23 @@ type HandlerError = (StatusCode, Json<Value>);
 
 #[allow(clippy::needless_pass_by_value, reason = "for `map_err`")]
 fn to_response(error: DictionaryError) -> HandlerError {
-    let status = match error {
-        DictionaryError::Invalid(_) => StatusCode::BAD_REQUEST,
-        DictionaryError::NotFound(_) => StatusCode::NOT_FOUND,
-        DictionaryError::Sqlx(_) | DictionaryError::Io { .. } => StatusCode::INTERNAL_SERVER_ERROR,
-    };
-    (status, Json(json!({ "message": error.to_string() })))
+    match error {
+        DictionaryError::Invalid(_) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "message": error.to_string() })),
+        ),
+        DictionaryError::NotFound(_) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "message": error.to_string() })),
+        ),
+        DictionaryError::Sqlx(_) | DictionaryError::Io { .. } => {
+            log::error!("{error:?}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "message": "Internal server error" })),
+            )
+        }
+    }
 }
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {

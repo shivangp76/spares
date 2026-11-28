@@ -138,7 +138,10 @@ impl Ssh {
 
     /// The output of `remote_command`, a shell command, run on `host`.
     pub(super) fn output(&self, host: &str, remote_command: &str) -> Result<String, Error> {
-        output(self.command().args([host, remote_command]))
+        if host.starts_with('-') {
+            return Err(miette::miette!("Invalid SSH host: {host}"));
+        }
+        output(self.command().args(["--", host, remote_command]))
     }
 
     /// Makes the directory `destination` (`host:path`, the path relative to the home directory)

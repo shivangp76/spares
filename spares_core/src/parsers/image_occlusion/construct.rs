@@ -918,35 +918,14 @@ pub fn read_image_occlusion_data(
                 at: image_occlusion_capture_range.clone().into(),
             })
         })?;
-    if !is_file(&image_occlusion_data.original_image_filepath) {
-        return Err(LibraryError::Note(NoteErrorKind::InvalidSettings {
-            description: format!(
-                "Failed to find image occlusion image: {}",
-                image_occlusion_data.original_image_filepath.display()
-            ),
-            advice: None,
-            src: data.to_string(),
-            at: image_occlusion_capture_range.clone().into(),
-        }));
-    }
-    if !is_file(&image_occlusion_data.clozes_filepath) {
-        return Err(LibraryError::Note(NoteErrorKind::InvalidSettings {
-            description: format!(
-                "Failed to find image occlusion clozes image: {}",
-                image_occlusion_data.clozes_filepath.display()
-            ),
-            advice: None,
-            src: data.to_string(),
-            at: image_occlusion_capture_range.clone().into(),
-        }));
-    }
-    // On a host every user's files belong to the server, so a note naming another collection's
-    // file would have it moved into this one below, or drawn into this one's cards
+    // On a host every user's files belong to the server, so a note naming a file outside this
+    // collection's media directory is refused with the same error as a missing file (preventing
+    // both cross-collection access and a file-existence oracle).
     for path in [
         &image_occlusion_data.original_image_filepath,
         &image_occlusion_data.clozes_filepath,
     ] {
-        if !in_collection(path) {
+        if !in_collection(path) || !is_file(path) {
             return Err(LibraryError::Note(NoteErrorKind::InvalidSettings {
                 description: format!(
                     "Image occlusion file {} is not in this collection.",
@@ -960,6 +939,26 @@ pub fn read_image_occlusion_data(
                 at: image_occlusion_capture_range.clone().into(),
             }));
         }
+    }
+    // Validate the clozes file is an SVG with a clozes layer before moving any files.
+    if !image_occlusion_data
+        .clozes_filepath
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        return Err(LibraryError::Note(NoteErrorKind::InvalidSettings {
+            description: format!(
+                "Image occlusion clozes file {} must be an SVG.",
+                image_occlusion_data.clozes_filepath.display()
+            ),
+            advice: None,
+            src: data.to_string(),
+            at: image_occlusion_capture_range.clone().into(),
+        }));
+    }
+    if move_files {
+        read_clozes_svg(&image_occlusion_data.clozes_filepath)?;
     }
     // Move the files into the image occlusion directory, named as stored files are there (see
     // `store_image_occlusion_files`). A file named otherwise, as a note written by hand may name
@@ -1071,14 +1070,18 @@ pub fn read_image_occlusion_data(
     Ok(image_occlusion_data)
 }
 
-/// Whether `path`, without symbolic links, is in one of the current collection's directories.
+/// Whether `path`, without symbolic links, is inside the current collection's media directory
+/// (never `collection.sqlite`, `config/config.toml`, or `.git/hooks`).
 #[cfg(not(target_family = "wasm"))]
 fn in_collection(path: &Path) -> bool {
     let Ok(path) = path.canonicalize() else {
         return false;
     };
-    crate::collection::paths()
-        .dirs()
+    let allowed = [
+        crate::config::get_media_dir(),
+        get_image_occlusion_directory(),
+    ];
+    allowed
         .iter()
         .filter_map(|dir| dir.canonicalize().ok())
         .any(|dir| path.starts_with(dir))

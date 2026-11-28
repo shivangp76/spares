@@ -84,7 +84,11 @@ impl Limits {
 
     /// The largest body a request to `path` may have.
     pub fn body_limit(&self, path: &str) -> Option<u64> {
-        if path == "/api/sync/push" || path == "/api/sync/full" || path == "/api/notes/import" {
+        if path == "/api/sync/push"
+            || path == "/api/sync/full"
+            || path == "/api/notes/import"
+            || path == "/api/language-tools/dictionaries"
+        {
             Some(self.sync_body_mb.saturating_mul(MB))
         } else if path.starts_with("/api/sync/media/")
             || path == "/api/images"
@@ -109,7 +113,8 @@ impl Limits {
                 || path == "/api/audio"
                 || path == "/api/image-occlusions"
                 || path == "/api/notes/import"
-                || path == "/api/notes/share/import")
+                || path == "/api/notes/share/import"
+                || path == "/api/language-tools/dictionaries")
     }
 
     /// Whether `path` searches, which [`Limits::search_seconds`] applies to.
@@ -260,9 +265,29 @@ impl Counters {
         *count <= per_minute
     }
 
+    /// Makes room in `failed` without wiping active lockouts: first drops expired entries, then
+    /// evicts the lowest-count (and oldest) entry so flooding bogus names cannot reset a locked
+    /// account.
+    fn make_room(failed: &mut HashMap<String, (Instant, u64)>) {
+        if failed.len() < MAX_TRACKED_AUTH_KEYS {
+            return;
+        }
+        failed.retain(|_, (start, _)| start.elapsed() < FAILED_LOGIN_WINDOW);
+        if failed.len() < MAX_TRACKED_AUTH_KEYS {
+            return;
+        }
+        if let Some(evict) = failed
+            .iter()
+            .min_by_key(|(_, (start, count))| (*count, *start))
+            .map(|(k, _)| k.clone())
+        {
+            failed.remove(&evict);
+        }
+    }
+
     /// Whether `who` may try to log in, after too many failures.
     pub fn may_log_in(&self, who: &str) -> bool {
-        let key = who.to_lowercase();
+        let key = who.trim().to_lowercase();
         let mut failed = lock(&self.failed_logins);
         match failed.get(&key) {
             Some((start, _)) if start.elapsed() >= FAILED_LOGIN_WINDOW => {
@@ -275,13 +300,10 @@ impl Counters {
     }
 
     pub fn failed_login(&self, who: &str) {
-        let key = who.to_lowercase();
+        let key = who.trim().to_lowercase();
         let mut failed = lock(&self.failed_logins);
-        if failed.len() >= MAX_TRACKED_AUTH_KEYS {
-            failed.retain(|_, (start, _)| start.elapsed() < FAILED_LOGIN_WINDOW);
-            if failed.len() >= MAX_TRACKED_AUTH_KEYS {
-                failed.clear();
-            }
+        if !failed.contains_key(&key) {
+            Self::make_room(&mut failed);
         }
         let (start, count) = failed.entry(key).or_insert((Instant::now(), 0));
         if start.elapsed() >= FAILED_LOGIN_WINDOW {
@@ -294,13 +316,10 @@ impl Counters {
     /// Rate-limits sensitive auth actions (signup, password reset request) by bucket `key`
     /// to at most `max_attempts` per ten-minute window.
     pub fn allow_auth_action(&self, key: &str, max_attempts: u64) -> bool {
-        let bucket = format!("action:{}", key.to_lowercase());
+        let bucket = format!("action:{}", key.trim().to_lowercase());
         let mut failed = lock(&self.failed_logins);
-        if failed.len() >= MAX_TRACKED_AUTH_KEYS {
-            failed.retain(|_, (start, _)| start.elapsed() < FAILED_LOGIN_WINDOW);
-            if failed.len() >= MAX_TRACKED_AUTH_KEYS {
-                failed.clear();
-            }
+        if !failed.contains_key(&bucket) {
+            Self::make_room(&mut failed);
         }
         let (start, count) = failed.entry(bucket).or_insert((Instant::now(), 0));
         if start.elapsed() >= FAILED_LOGIN_WINDOW {
@@ -360,6 +379,15 @@ mod tests {
         // Shared notes bring their files
         assert_eq!(user.body_limit("/api/notes/share/import"), Some(5 * MB));
         assert!(Limits::stores("/api/notes/share/import", &Method::POST));
+        // Dictionary uploads respect limits and storage quota
+        assert_eq!(
+            user.body_limit("/api/language-tools/dictionaries"),
+            Some(1024 * MB)
+        );
+        assert!(Limits::stores(
+            "/api/language-tools/dictionaries",
+            &Method::POST
+        ));
         assert!(Limits::searches("/api/notes/search/page"));
     }
 
@@ -373,9 +401,15 @@ mod tests {
         assert!(counters.request("a", 0));
         for _ in 0..MAX_FAILED_LOGINS {
             assert!(counters.may_log_in("Me"));
-            counters.failed_login("me");
+            counters.failed_login(" me ");
         }
         assert!(!counters.may_log_in("ME"));
+        assert!(!counters.may_log_in("  me\t"));
         assert!(counters.may_log_in("you"));
+        // Flooding distinct bogus names must not wipe existing lockouts.
+        for i in 0..=MAX_TRACKED_AUTH_KEYS {
+            counters.failed_login(&format!("bogus-{i}"));
+        }
+        assert!(!counters.may_log_in("me"));
     }
 }

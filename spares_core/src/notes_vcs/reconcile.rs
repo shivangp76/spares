@@ -477,9 +477,10 @@ pub struct RemoveSavedCopiesRequest {
 pub fn remove_saved_copies(request: &RemoveSavedCopiesRequest) -> Result<(), Error> {
     let dir = overwritten_dir();
     for path in &request.paths {
-        if !path
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)))
+        if path.components().next().is_none()
+            || !path
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
         {
             return Err(Error::NotesVcs(format!(
                 "Not a saved copy: {}",
@@ -496,6 +497,7 @@ pub fn remove_saved_copies(request: &RemoveSavedCopiesRequest) -> Result<(), Err
         let mut parent = absolute.parent();
         while let Some(p) = parent
             && p != dir
+            && p.starts_with(&dir)
             && std::fs::remove_dir(p).is_ok()
         {
             parent = p.parent();

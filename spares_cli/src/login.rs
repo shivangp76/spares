@@ -240,7 +240,7 @@ pub(crate) async fn login(args: LoginArgs, local_host: &str) -> Result<(), Error
         } else {
             inquire::Password::new("Password:")
                 .without_confirmation()
-                .with_display_mode(inquire::PasswordDisplayMode::Masked)
+                .with_display_mode(inquire::PasswordDisplayMode::Hidden)
                 .prompt()
                 .into_diagnostic()?
         };

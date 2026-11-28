@@ -355,11 +355,21 @@ mod upstream {
         timeout: std::time::Duration,
     ) -> Option<Result<(StatusCode, Value), String>> {
         let (url, token) = relay::upstream()?;
-        let mut request = reqwest::Client::new()
+        if url.contains(['?', '#']) {
+            return Some(Err(format!("Invalid upstream URL {url}")));
+        }
+        let client = match reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(timeout)
+            .build()
+        {
+            Ok(client) => client,
+            Err(e) => return Some(Err(e.to_string())),
+        };
+        let mut request = client
             .request(method, format!("{url}{path}"))
             .header(SYNC_PROTOCOL_HEADER, SYNC_PROTOCOL_VERSION.to_string())
-            .header(SYNC_VIA_HEADER, relay::via(headers))
-            .timeout(timeout);
+            .header(SYNC_VIA_HEADER, relay::via(headers));
         if let Some(body) = body {
             request = request.json(&body);
         }

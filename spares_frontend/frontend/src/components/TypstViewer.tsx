@@ -4,6 +4,7 @@ import type { PagesPerRow } from "../preferences";
 import { scrollClozesIntoView } from "../clozeScroll";
 import { setTypstThemePreference, useTypstTheme } from "../theme";
 import { splitPages } from "../typst/pages";
+import { sanitizeTypstSvg } from "../typst/sanitize";
 import { widthInputs } from "../typst/width";
 import { errorMessage } from "../utils";
 
@@ -132,7 +133,8 @@ export default function TypstViewer({
       .then(({ compileTypst }) => compileTypst(source, widthInputs(width)))
       .then(
         (svg) => {
-          if (!cancelled) setResult({ source, width, svg });
+          if (!cancelled)
+            setResult({ source, width, svg: sanitizeTypstSvg(svg) });
         },
         (e: unknown) => {
           if (!cancelled) setResult({ source, width, error: errorMessage(e) });
@@ -151,7 +153,7 @@ export default function TypstViewer({
       .then(({ compileTypst }) => compileTypst(source))
       .then(
         (svg) => {
-          if (!cancelled) setNatural({ source, svg });
+          if (!cancelled) setNatural({ source, svg: sanitizeTypstSvg(svg) });
         },
         (e: unknown) => {
           if (!cancelled) setNatural({ source, error: errorMessage(e) });

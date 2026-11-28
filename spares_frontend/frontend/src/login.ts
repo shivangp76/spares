@@ -21,7 +21,7 @@ export function loginPath(here: Place = window.location): string {
  */
 export function nextPath(search: string): string {
   const next = new URLSearchParams(search).get("next");
-  if (!next?.startsWith("/")) return DEFAULT_AFTER_LOGIN;
+  if (!next?.startsWith("/") || next.includes("\\")) return DEFAULT_AFTER_LOGIN;
   const base = "http://app.invalid";
   let url: URL;
   try {
@@ -29,7 +29,11 @@ export function nextPath(search: string): string {
   } catch {
     return DEFAULT_AFTER_LOGIN;
   }
-  if (url.origin !== base || AUTH_PATHS.includes(url.pathname))
+  if (
+    url.origin !== base ||
+    url.pathname.startsWith("//") ||
+    AUTH_PATHS.includes(url.pathname)
+  )
     return DEFAULT_AFTER_LOGIN;
   return url.pathname + url.search + url.hash;
 }

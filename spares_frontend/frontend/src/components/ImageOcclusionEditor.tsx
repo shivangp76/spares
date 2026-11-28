@@ -11,6 +11,7 @@ import type {
 import { errorMessage } from "../utils";
 import { askConfirm } from "../ask";
 import { appPath } from "../demo";
+import { sanitizeOcclusionSvg } from "../typst/sanitize";
 
 /** Set on the editor's window by the `ext-spares` svgedit extension when it is embedded. */
 interface SparesBridge {
@@ -148,7 +149,7 @@ export default function ImageOcclusionEditor(props: Props) {
         imageUrl,
         width,
         height,
-        svg: await svgBlob.text(),
+        svg: sanitizeOcclusionSvg(await svgBlob.text()),
         title: fileName(occlusion.clozes_filepath),
       });
       if (!cancelled) setLoaded(true);

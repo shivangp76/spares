@@ -183,6 +183,12 @@ pub async fn push(db: &SqlitePool, request: PushRequest) -> Result<(PushResponse
     // Not over a newer file's: a client's rows may be older than another's, as a device's were
     // before it stopped sending them
     for asset in &request.render_assets {
+        if !crate::api::browser_render::is_valid_asset_hash(&asset.hash) {
+            return Err(Error::Sync(format!(
+                "render asset `{}` has an invalid hash",
+                asset.path
+            )));
+        }
         sqlx::query(
             "INSERT INTO render_asset (path, hash, mtime, size) VALUES (?, ?, ?, ?)
              ON CONFLICT (path) DO UPDATE SET hash = excluded.hash, mtime = excluded.mtime,

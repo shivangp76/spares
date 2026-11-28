@@ -471,5 +471,25 @@ export default defineConfig({
         }
       },
     },
+    {
+      // Disallow URL-driven extension/content loading (`?extPath=`, `?source=`, `?url=`) in the
+      // bundled svgedit submodule without modifying the submodule checkout itself.
+      name: "svgedit-hardening",
+      transform(code, id) {
+        if (!id.endsWith("svgedit/src/editor/ConfigObj.js")) return;
+        const hardened = code
+          .replace(
+            "['userExtensions', 'imgPath']",
+            "['userExtensions', 'imgPath', 'extPath']",
+          )
+          .replace(
+            "preventURLContentLoading: false",
+            "preventURLContentLoading: true",
+          );
+        if (hardened !== code) {
+          return { code: hardened, map: null };
+        }
+      },
+    },
   ],
 });

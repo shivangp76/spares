@@ -331,10 +331,19 @@ pub(crate) async fn get_unmasked_image_occlusion_handler(
     {
         return Ok((StatusCode::NOT_MODIFIED, cache_headers).into_response());
     }
-    Ok((
+    let mut response = (
         cache_headers,
         [(header::CONTENT_TYPE, media_type)],
         contents,
     )
-        .into_response())
+        .into_response();
+    if media_type.starts_with("image/svg") {
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            axum::http::HeaderValue::from_static(
+                "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+            ),
+        );
+    }
+    Ok(response)
 }
