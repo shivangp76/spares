@@ -2768,6 +2768,25 @@ pub(crate) mod preset_tests {
         }
     }
 
+    /// `"unless_blocking"` without `new_after_linked_notes` would bury like `true`, so it is
+    /// rejected, at the top level and in a preset.
+    #[test]
+    fn unless_blocking_needs_links_to_hold_cards_back() {
+        let bury = "bury_new_siblings = \"unless_blocking\"\n";
+        let preset = format!("[queue.presets.exam]\ntags = [\"exam\"]\n{bury}");
+        for (queue, presets, key) in [
+            (bury, "", "`queue.bury_new_siblings"),
+            ("", preset.as_str(), "`queue.presets.exam.bury_new_siblings"),
+        ] {
+            let error = invalid(&format!("[queue]\n{queue}{presets}"));
+            assert!(error.contains(key), "{error}");
+            assert!(error.contains("new_after_linked_notes"), "{error}");
+            parse(&format!(
+                "[queue]\nnew_after_linked_notes = true\n{queue}{presets}"
+            ));
+        }
+    }
+
     #[test]
     fn invalid_presets_are_rejected() {
         let error = invalid("[queue.presets.empty]\nnew_cards_daily_limit = 5\n");
