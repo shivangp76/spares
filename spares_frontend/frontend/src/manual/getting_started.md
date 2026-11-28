@@ -2,15 +2,14 @@
 
 ## Installing
 
-spares needs Rust 1.94 or later. Install its three programs:
+spares needs Rust 1.94 or later. Install the CLI and server:
 ```sh
-cargo install --locked --git https://github.com/shivangp76/spares spares_cli spares_server spares_frontend
+cargo install --locked --git https://github.com/shivangp76/spares spares_cli spares_server
 ```
 - `spares`: the CLI
 - `spares_server`: the host
-- `spares_frontend`: the image occlusion editor, without the web app
 
-They go in `~/.cargo/bin`, which rustup puts on your `PATH`. The web app is built from a clone of the repository, with its submodules (see [Starting the server](./getting_started.md#starting-the-server)):
+They go in `~/.cargo/bin`, which rustup puts on your `PATH`. The web app (and the standalone `spares_frontend` launcher for the dev server and image occlusion editor) is built from a clone of the repository, with its submodules (see [Starting the server](./getting_started.md#starting-the-server)):
 ```sh
 git clone --recurse-submodules https://github.com/shivangp76/spares.git
 ```
@@ -41,7 +40,7 @@ spares runs as a *host*: one `spares_server` with a root directory (`SPARES_ROOT
 spares host init --user your-name
 ```
 
-For the web app, build its files in your clone of the repository. This requires Bun, npm, and LLVM with WebAssembly support (Homebrew LLVM on macOS).
+For the web app, build its files in your clone of the repository. This requires Bun and LLVM with WebAssembly support (Homebrew LLVM on macOS).
 
 ```sh
 (cd spares_frontend/frontend && bun install --frozen-lockfile && bun run build)
@@ -100,11 +99,9 @@ Rendering a Markdown note also writes an HTML file, which the web app shows inst
 
 #### Keeping a copy on this device
 
-Each account keeps its own offline database and downloaded files in this browser. Logging out keeps unsynced edits for the next time that account logs in. Stopping a copy removes only the current account’s copy.
-
-If Settings offers **Recover older copy**, sign in to the original account while online and choose it before setting up a new copy. Spares checks the device enrollment, collection sync epoch, and saved account media path. When those records cannot identify the owner, the old files stay on this device. Keep the browser’s site data if the older copy might contain unsynced edits.
-
 A browser can keep the whole collection, so the web app works without a connection: reviewing, searching, statistics, and adding and editing notes and tags, with undo. The device schedules cards itself, so a card rated Again comes back after its step. It syncs with the server as your machine does. It needs the server to be reached over HTTPS (or at `localhost`), and storage the page can use, which private windows don't have.
+
+Each account keeps its own offline database and downloaded files in this browser. Logging out keeps unsynced edits for the next time that account logs in. Stopping a copy removes only the current account’s copy.
 
 1. On an iPhone or iPad, add the web app to the Home Screen and open it from there: Safari deletes a website's storage after 7 days without a visit, but not a Home Screen app's.
 2. In **Settings → This Device**, choose **Keep a Copy on This Device**. The device registers with the server under the name shown (up to three devices), downloads the collection, and then the rendered cards, the files Typst cards read, and pandoc for Markdown cards (about 11 MB to download and 62 MB of storage, shared across accounts on this host).
@@ -127,7 +124,7 @@ Notes created on the device get ids that follow your machine's newest note, with
 
 ### Migration (optional)
 
-Spares ships with a script to migrate data from Anki. See `spares migrate --help`.
+Spares includes a built-in command to migrate data from Anki. See `spares migrate --help`.
 
 ## Adding notes
 
