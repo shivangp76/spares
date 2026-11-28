@@ -30,7 +30,9 @@ pub(crate) enum SyncSubcommand {
     /// of parsers the server has no programs for. It first checks that `remote_host` reaches the
     /// collection `sync.url` serves, at the same path as here. Settings go to the server too,
     /// which keeps its own `[sync]` table. What is gone here goes there too: templates removed
-    /// here, and files it copied that no note reads any more. The server itself removes the
+    /// here, and files it copied that no note reads any more. A template changed on the server
+    /// since the last run is neither copied over nor removed there; it is listed, to copy back
+    /// here or delete there. The server itself removes the
     /// render assets no note reads any more, and the files of the notes and cards the sync
     /// deletes. Afterwards, if what rendering reads changed, the server renders again the notes
     /// it affects.
