@@ -422,7 +422,8 @@ pub struct QueueConfig {
     /// `"unless_blocking"` buries them except for a note that later notes with new cards link
     /// to, which [`Self::new_after_linked_notes`] holds back until it is learned. Such a note is
     /// then learned in a day and lets the notes waiting on it through, while every other note
-    /// still spreads its cards over days. See [`BuryNewSiblings`].
+    /// still spreads its cards over days. Here or in a preset, it needs
+    /// [`Self::new_after_linked_notes`] on. See [`BuryNewSiblings`].
     pub bury_new_siblings: BuryNewSiblings,
     /// Whether rating a card buries the review cards of its note that are due today until the
     /// next day. Defaults to `false`. See [`Self::bury_new_siblings`].
@@ -1574,6 +1575,31 @@ impl SparesExternalConfig {
         Ok(())
     }
 
+    /// `bury_new_siblings = "unless_blocking"` only means something when links hold new cards
+    /// back: without [`QueueConfig::new_after_linked_notes`], it would bury every note's siblings,
+    /// as `true` does.
+    fn validate_unless_blocking(&self) -> Result<(), String> {
+        if self.queue.new_after_linked_notes {
+            return Ok(());
+        }
+        let top_level = (self.queue.bury_new_siblings == BuryNewSiblings::UnlessBlocking)
+            .then(|| "queue.bury_new_siblings".to_string());
+        let preset = || {
+            self.queue.presets.iter().find_map(|(name, preset)| {
+                (preset.bury_new_siblings == Some(BuryNewSiblings::UnlessBlocking))
+                    .then(|| format!("queue.presets.{name}.bury_new_siblings"))
+            })
+        };
+        match top_level.or_else(preset) {
+            Some(key) => Err(format!(
+                "`{key} = \"unless_blocking\"` needs `queue.new_after_linked_notes = true`: \
+                 without it no note holds others back, so it buries every note's siblings, as \
+                 `true` does."
+            )),
+            None => Ok(()),
+        }
+    }
+
     pub(crate) fn validate(&mut self) -> Result<(), String> {
         validate_steps("learning_steps", &self.learning_steps)?;
         validate_steps("relearning_steps", &self.relearning_steps)?;
@@ -1590,6 +1616,7 @@ impl SparesExternalConfig {
             Zone::parse(Some(name), self.day_starts_at).map_err(|e| format!("`time_zone`: {e}"))?;
         }
         self.validate_presets()?;
+        self.validate_unless_blocking()?;
         self.validate_goals()?;
         if self
             .maximum_answer_time
