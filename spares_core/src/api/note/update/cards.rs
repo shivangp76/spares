@@ -37,8 +37,8 @@ use crate::parsers::match_cards;
 /// cloze and survive edits, so matching on them keeps a card attached to its own material when
 /// clozes are added, removed, or reordered.
 ///
-/// Positional matching remains the fallback for notes whose cards carry no uid (notes predating uid
-/// minting, and CLI-block cards).
+/// Positional matching remains the fallback for notes whose cards carry no uid, since only the
+/// clozes of live notes are given `id:` keys.
 pub(super) fn resolve_previous_orders(
     old_cards: &[CardData],
     new_cards: &[CardData],
