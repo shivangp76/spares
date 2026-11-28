@@ -133,6 +133,18 @@ pub enum HostCommand {
     /// Export every account into a directory, with a copy of accounts.sqlite. It works while the
     /// host runs.
     Backup { dir: PathBuf },
+    /// Restore a host from a backup directory created by `spares host backup` (`accounts.sqlite`,
+    /// `host.toml`, and every user archive). The host must be stopped.
+    Restore {
+        /// The backup directory to restore from
+        dir: PathBuf,
+        /// Replace an existing host in the target root directory
+        #[arg(long)]
+        force: bool,
+        /// Skip the confirmation prompt when `--force` replaces an existing host
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Show an account's limits and usage, or change its limits (`-1` for the host's)
     Limits {
         /// Its id, name or email
@@ -470,6 +482,41 @@ async fn run_inner(args: HostArgs) -> Result<(), Error> {
             let host = Host::open(&root).await?;
             for path in super::export::backup(&host, &dir).await? {
                 println!("Wrote {}", path.display());
+            }
+        }
+        HostCommand::Restore { dir, force, yes } => {
+            let existing =
+                root.join(accounts::ACCOUNTS_FILE_NAME).exists() || root.join("users").exists();
+            if existing
+                && force
+                && !yes
+                && !inquire::Confirm::new(&format!(
+                    "Replace the existing host in {} with the backup in {}?",
+                    root.display(),
+                    dir.display()
+                ))
+                .with_default(false)
+                .prompt()
+                .map_err(|e| invalid(e.to_string()))?
+            {
+                return Ok(());
+            }
+            let _lock = HostLock::take(&root)?;
+            let report = super::export::restore(&dir, &root, force).await?;
+            println!(
+                "Restored {} account(s){} into {}.",
+                report.users_restored.len(),
+                if report.restored_host_toml {
+                    " and host.toml"
+                } else {
+                    ""
+                },
+                root.display()
+            );
+            if !report.users_restored.is_empty() {
+                println!(
+                    "Start `spares_server` and run `spares note generate --render` to regenerate cached renders."
+                );
             }
         }
         HostCommand::Migrate { all: _ } => {

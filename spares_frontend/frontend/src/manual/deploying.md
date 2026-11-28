@@ -130,7 +130,7 @@ A single `spares_server` host can serve multiple isolated accounts, each with it
 - **Signup policy (`signups`):** `"closed"` (default; only `spares host add-user` creates accounts), `"invite"` (requires a single-use code from `spares host invite`), or `"open"` (self-signup with email verification).
 - **Email (`[email]`):** required for `"open"` signups and self-service password resets (`command`, such as `"sendmail -t"`, and `from`). Set `public_url` so emailed links point to your HTTPS address.
 - **Limits (`[limits]`):** default per-user storage quota, request rate limit, upload body limits, search timeout, and concurrent renders; override per account with `spares host limits <user>`.
-- **Backups and migration:** `spares host backup <dir>` snapshots every account, `accounts.sqlite`, and `host.toml` while the server is running. `spares host export <user>` and `spares host import <archive> <user>` move individual accounts between hosts.
+- **Backups and migration:** `spares host backup <dir>` snapshots every account, `accounts.sqlite`, and `host.toml` while the server is running. Stop `spares_server` and run `spares host restore <dir>` (pass `--force` to replace an existing root) to restore a full host from a backup. `spares host export <user>` and `spares host import <archive> <user>` move individual accounts between hosts.
 
 ## Troubleshooting
 

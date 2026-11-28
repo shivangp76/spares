@@ -7,10 +7,11 @@
 //! - **Import** ([`import_archive`]): another host's export, into an account whose collection is
 //!   empty (`spares host import <archive> <user>`). A user's directory has the same shape on every
 //!   host, so this is unpacking it.
-//! - **Backups** ([`backup`]): an export of every user's directory, and a copy of
+//! - **Backups** ([`backup`]): an export of every user's directory, `host.toml`, and a copy of
 //!   `accounts.sqlite`, into a directory (`spares host backup`), which works while the host runs.
-//!   For continuous backups, point Litestream at each `collection.sqlite` and `accounts.sqlite`
-//!   instead, and snapshot the rest of the directories.
+//!   [`restore`] (`spares host restore`) recovers a full host from that directory. For continuous
+//!   backups, point Litestream at each `collection.sqlite` and `accounts.sqlite` instead, and
+//!   snapshot the rest of the directories.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -243,10 +244,9 @@ pub(super) async fn ensure_empty_collection(
     Ok(())
 }
 
-/// Unpacks an export into user `id`'s directory, whose collection must be empty, and opens the
-/// collection, which checks and migrates it.
-pub async fn import_archive(host: &Host, id: &str, archive: &Path) -> Result<(), Error> {
-    let paths = host.paths(id);
+/// Checks that `archive` is a safe, supported spares collection `.tar.gz` before touching the
+/// target directory.
+fn validate_archive(archive: &Path) -> Result<(), Error> {
     // Refused if a member would land outside the directory or is a symlink/hardlink/device node.
     let verbose = Command::new("tar")
         .arg("-tvzf")
@@ -300,6 +300,14 @@ pub async fn import_archive(host: &Host, id: &str, archive: &Path) -> Result<(),
     {
         validate_export_manifest(archive, manifest_member)?;
     }
+    Ok(())
+}
+
+/// Unpacks an export into user `id`'s directory, whose collection must be empty, and opens the
+/// collection, which checks and migrates it.
+pub async fn import_archive(host: &Host, id: &str, archive: &Path) -> Result<(), Error> {
+    let paths = host.paths(id);
+    validate_archive(archive)?;
     ensure_empty_collection(host, id, &paths).await?;
     run_tar(
         Command::new("tar")
@@ -320,6 +328,120 @@ pub async fn import_archive(host: &Host, id: &str, archive: &Path) -> Result<(),
     host.collection(id).await?;
     host.close(id).await;
     Ok(())
+}
+
+/// What [`restore`] wrote into the host's root.
+#[derive(Clone, Debug, Default)]
+pub struct RestoreReport {
+    pub users_restored: Vec<String>,
+    pub restored_host_toml: bool,
+}
+
+/// Restores a host from a directory created by [`backup`] (`accounts.sqlite`, optional
+/// `host.toml`, and `<user_id>.tar.gz` archives).
+///
+/// Validates the entire backup (accounts database, `host.toml`, and every user archive) before
+/// modifying `root`. Refuses to overwrite an existing host unless `force` is `true`. The caller
+/// must hold [`super::lock::HostLock`] on `root` (or ensure no server is running against it).
+pub async fn restore(backup_dir: &Path, root: &Path, force: bool) -> Result<RestoreReport, Error> {
+    let backup_accounts = backup_dir.join(super::accounts::ACCOUNTS_FILE_NAME);
+    if !backup_accounts.is_file() {
+        return Err(invalid(format!(
+            "{} is not a spares backup: missing {}",
+            backup_dir.display(),
+            super::accounts::ACCOUNTS_FILE_NAME
+        )));
+    }
+    let backup_host_toml = backup_dir.join(super::config::HOST_CONFIG_FILE_NAME);
+    if backup_host_toml.is_file() {
+        let text =
+            std::fs::read_to_string(&backup_host_toml).map_err(|e| io(&backup_host_toml, e))?;
+        super::config::HostConfig::parse(&text)
+            .map_err(|e| invalid(format!("{} is invalid: {e}", backup_host_toml.display())))?;
+    }
+
+    // Validate the backed-up `accounts.sqlite` on a temporary copy so the backup directory stays
+    // untouched.
+    let staging = std::env::temp_dir().join(format!("spares-restore-{}", random_string(10)));
+    std::fs::create_dir_all(&staging).map_err(|e| io(&staging, e))?;
+    let staged_accounts = staging.join(super::accounts::ACCOUNTS_FILE_NAME);
+    let validation = async {
+        std::fs::copy(&backup_accounts, &staged_accounts).map_err(|e| io(&staged_accounts, e))?;
+        let pool = super::accounts::open(&staged_accounts).await?;
+        let users = super::accounts::users(&pool).await?;
+        pool.close().await;
+        let mut archives = Vec::new();
+        for user in &users {
+            let archive = backup_dir.join(format!("{}.tar.gz", user.id));
+            if archive.is_file() {
+                validate_archive(&archive)?;
+                archives.push((user.id.clone(), archive));
+            }
+        }
+        Ok::<_, Error>(archives)
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(&staging);
+    let archives = validation?;
+
+    let target_accounts = root.join(super::accounts::ACCOUNTS_FILE_NAME);
+    let target_users = root.join("users");
+    if !force && (target_accounts.exists() || target_users.exists()) {
+        return Err(invalid(format!(
+            "{} already contains a host. Pass --force to replace it with the backup.",
+            root.display()
+        )));
+    }
+
+    std::fs::create_dir_all(root).map_err(|e| io(root, e))?;
+    for suffix in ["", "-wal", "-shm"] {
+        let p = PathBuf::from(format!("{}{suffix}", target_accounts.display()));
+        if p.exists() {
+            std::fs::remove_file(&p).map_err(|e| io(&p, e))?;
+        }
+    }
+    if target_users.exists() {
+        std::fs::remove_dir_all(&target_users).map_err(|e| io(&target_users, e))?;
+    }
+
+    std::fs::copy(&backup_accounts, &target_accounts).map_err(|e| io(&target_accounts, e))?;
+    let restored_host_toml = if backup_host_toml.is_file() {
+        let dest = root.join(super::config::HOST_CONFIG_FILE_NAME);
+        std::fs::copy(&backup_host_toml, &dest).map_err(|e| io(&dest, e))?;
+        true
+    } else {
+        false
+    };
+
+    let host = Host::open(root).await?;
+    let mut users_restored = Vec::with_capacity(archives.len());
+    for (user_id, archive) in archives {
+        let paths = host.paths(&user_id);
+        for dir in [&paths.root, &paths.cache] {
+            if dir.exists() {
+                std::fs::remove_dir_all(dir).map_err(|e| io(dir, e))?;
+            }
+        }
+        paths.create().map_err(|e| io(&paths.root, e))?;
+        run_tar(
+            Command::new("tar")
+                .arg("-xzf")
+                .arg(&archive)
+                .arg("-C")
+                .arg(&paths.root),
+        )?;
+        let _ = std::fs::remove_file(paths.root.join(EXPORT_MANIFEST_FILE_NAME));
+        // Open each collection to verify and run any migrations.
+        host.collection(&user_id).await?;
+        host.close(&user_id).await;
+        users_restored.push(user_id);
+    }
+    host.close_all().await;
+    host.accounts.close().await;
+    Ok(RestoreReport {
+        users_restored,
+        restored_host_toml,
+    })
 }
 
 /// Exports every user's directory into `dir`, and copies `accounts.sqlite` there. Returns what it
@@ -460,5 +582,81 @@ mod tests {
         assert!(err.contains("export format version 99"), "{err}");
         host.close_all().await;
         std::fs::remove_dir_all(&staging).unwrap();
+    }
+
+    #[tokio::test]
+    async fn backup_and_restore_round_trips_a_full_host() {
+        let (source, source_root) = test_host().await;
+        source
+            .create_user(NewUser {
+                id: Some("alice"),
+                name: "alice",
+                email: Some("alice@example.com"),
+                password: "password1",
+                admin: false,
+                email_verified: true,
+            })
+            .await
+            .unwrap();
+        let me_coll = source.collection("me").await.unwrap();
+        sqlx::query("INSERT INTO app_state (key, value) VALUES ('marker', 'me-val')")
+            .execute(&me_coll.db)
+            .await
+            .unwrap();
+        std::fs::create_dir_all(me_coll.paths.media.join("images")).unwrap();
+        std::fs::write(me_coll.paths.media.join("images/pic.png"), b"pngdata").unwrap();
+        drop(me_coll);
+        let alice_coll = source.collection("alice").await.unwrap();
+        sqlx::query("INSERT INTO app_state (key, value) VALUES ('marker', 'alice-val')")
+            .execute(&alice_coll.db)
+            .await
+            .unwrap();
+        drop(alice_coll);
+
+        let backup_dir = source_root.0.join("backup-out");
+        backup(&source, &backup_dir).await.unwrap();
+        source.close_all().await;
+
+        let dest_root =
+            std::env::temp_dir().join(format!("spares-restore-dest-{}", random_string(8)));
+        let report = restore(&backup_dir, &dest_root, false).await.unwrap();
+        assert!(report.restored_host_toml);
+        assert_eq!(report.users_restored.len(), 2);
+
+        // Restoring again into a non-empty root without --force is refused.
+        let err = restore(&backup_dir, &dest_root, false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--force"), "{err}");
+
+        // Verify restored accounts, data, and media.
+        let restored = Host::open(&dest_root).await.unwrap();
+        let users = super::super::accounts::users(&restored.accounts)
+            .await
+            .unwrap();
+        assert_eq!(users.len(), 2);
+        let me = restored.collection("me").await.unwrap();
+        let val: String = sqlx::query_scalar("SELECT value FROM app_state WHERE key = 'marker'")
+            .fetch_one(&me.db)
+            .await
+            .unwrap();
+        assert_eq!(val, "me-val");
+        assert!(me.paths.media.join("images/pic.png").is_file());
+        let alice = restored.collection("alice").await.unwrap();
+        let aval: String = sqlx::query_scalar("SELECT value FROM app_state WHERE key = 'marker'")
+            .fetch_one(&alice.db)
+            .await
+            .unwrap();
+        assert_eq!(aval, "alice-val");
+        drop(me);
+        drop(alice);
+        restored.close_all().await;
+        restored.accounts.close().await;
+
+        // Restoring with --force succeeds cleanly.
+        let report2 = restore(&backup_dir, &dest_root, true).await.unwrap();
+        assert_eq!(report2.users_restored.len(), 2);
+        std::fs::remove_dir_all(&dest_root).unwrap();
     }
 }
