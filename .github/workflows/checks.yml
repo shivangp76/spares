@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y bubblewrap libasound2-dev
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: Install the Typst CLI used by render tests
         run: |
           version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "typst"))')
@@ -83,15 +83,13 @@ jobs:
           version=$(sed -n 's/^PANDOC_VERSION="\(.*\)"/\1/p' ../../scripts/setup_vps.sh)
           curl -fsSL "https://github.com/jgm/pandoc/releases/download/$version/pandoc-$version-1-amd64.deb" -o "$RUNNER_TEMP/pandoc.deb"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/pandoc.deb" bubblewrap libasound2-dev latexmk texlive-latex-extra texlive-plain-generic texlive-fonts-recommended texlive-xetex texlive-fonts-extra lmodern inkscape llvm
+          sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/pandoc.deb" bubblewrap latexmk texlive-latex-extra texlive-plain-generic texlive-fonts-recommended texlive-xetex texlive-fonts-extra lmodern inkscape llvm
       - run: bun install --frozen-lockfile
       - run: bunx playwright-core install --with-deps ${{ matrix.browser == 'chromium' && 'chromium-headless-shell' || matrix.browser }}
       - run: bun run build
         env:
           # For pandoc-wasm.ts's request to GitHub's API, which runners' shared addresses exhaust
           GITHUB_TOKEN: ${{ github.token }}
-          CC_wasm32_unknown_unknown: clang
-          AR_wasm32_unknown_unknown: llvm-ar
       - name: Compare browser and server Markdown rendering
         if: matrix.browser == 'chromium'
         run: bun test ./src/local/pandocWasm.test.ts

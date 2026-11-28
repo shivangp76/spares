@@ -86,13 +86,16 @@ async fn test_kill_running_renders_stops_running_and_later_renders() {
 
 /// A render reads its collection and the system, writes its files and scratch directories, and
 /// nothing else: not another collection's files, not the network.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
 async fn renders_run_in_a_sandbox() {
+    use std::os::unix::fs::PermissionsExt;
+
     let base = std::env::temp_dir()
         .canonicalize()
         .unwrap()
         .join(format!("spares-sandbox-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
     let paths = |user: &str| {
         CollectionPaths::new(
             base.join("data/users").join(user),
@@ -105,6 +108,16 @@ async fn renders_run_in_a_sandbox() {
         std::fs::write(paths.root.join("secret.txt"), "secret").unwrap();
         std::fs::write(paths.cache.join("card.typ"), "card").unwrap();
     }
+    let outside_file = base.join("outside.txt");
+    std::fs::write(&outside_file, "outside").unwrap();
+    let user_bin = base.join("user-bin");
+    std::fs::create_dir_all(&user_bin).unwrap();
+    let user_tool = user_bin.join("tool");
+    std::fs::write(&user_tool, "#!/bin/sh\necho ok\n").unwrap();
+    std::fs::set_permissions(&user_tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let user_bin_secret = user_bin.join("secret.txt");
+    std::fs::write(&user_bin_secret, "sibling secret").unwrap();
+
     let db = sqlx::sqlite::SqlitePoolOptions::new()
         .connect("sqlite::memory:")
         .await
@@ -121,10 +134,18 @@ async fn renders_run_in_a_sandbox() {
     for other in [
         theirs.root.join("secret.txt"),
         theirs.cache.join("card.typ"),
+        outside_file,
+        user_bin_secret.clone(),
     ] {
         let read = run(format!("cat {}", other.display()));
         assert!(!read.status.success(), "{}: {read:?}", other.display());
     }
+    // An executable installed outside system dirs (like ~/.local/bin/pandoc) still runs, without
+    // exposing sibling files in its directory.
+    let tool_out = render_command_output(&mut Command::new(&user_tool), "tool").unwrap();
+    assert!(tool_out.status.success(), "{tool_out:?}");
+    assert_eq!(String::from_utf8_lossy(&tool_out.stdout).trim(), "ok");
+
     let home = std::env::var("HOME").unwrap();
     assert!(
         !run(format!("ls {home}/.ssh {home}/Documents"))
@@ -139,7 +160,12 @@ async fn renders_run_in_a_sandbox() {
         let write = run(format!("touch {}", outside.display()));
         assert!(!write.status.success(), "{}: {write:?}", outside.display());
     }
-    let network = run("/usr/bin/nc -z -G 3 1.1.1.1 443".to_string());
+    let network_cmd = if cfg!(target_os = "macos") {
+        "/usr/bin/nc -z -G 3 1.1.1.1 443"
+    } else {
+        "python3 -c 'import socket; socket.create_connection((\"1.1.1.1\", 443), 2)'"
+    };
+    let network = run(network_cmd.to_string());
     assert!(!network.status.success(), "{network:?}");
     std::fs::remove_dir_all(&base).unwrap();
 }
