@@ -176,8 +176,8 @@ fn get_parser_and_cards(
 ///   - Phase 2b + 3: inside a single transaction, write note rows, cards, tags, links, and
 ///     keywords atomically, then batch-fetch current tags/cards for the after-snapshots.
 ///
-/// The transaction makes the DB write atomic: a crash or error mid-update can no longer leave
-/// note data updated while keywords (or cards/tags/links) are stale. File generation,
+/// The transaction makes the DB write atomic: a crash or error mid-update can't leave note data
+/// updated while keywords (or cards/tags/links) are stale. File generation,
 /// filtered-tag rebuilds, and undo-event logging run after commit: they have side effects that
 /// cannot be rolled back, so a failure there returns an error even though the DB is committed.
 ///
@@ -673,8 +673,8 @@ async fn update_notes_uncommitted(
     }
 
     // ---- Phase 2b + Phase 3 run inside a single transaction so that note rows, cards, tags,
-    // links, and keywords commit atomically. A crash mid-update can no longer leave note data
-    // updated while keywords (or cards/tags/links) are stale. ----
+    // links, and keywords commit atomically. A crash mid-update can't leave note data updated
+    // while keywords (or cards/tags/links) are stale. ----
 
     let mut tx = db.begin().await.map_err(|e| Error::Sqlx { source: e })?;
 
