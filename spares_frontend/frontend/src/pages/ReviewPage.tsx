@@ -2411,6 +2411,8 @@ export default function ReviewPage() {
 
       {phase === "landing" && (
         <div style={{ marginTop: summary && sessionShowedCard ? 0 : 24 }}>
+          {/* At the top, where it is seen first, though arriving late it moves what is below */}
+          {!emptyCollection && <OptimizeNudge onChanged={refreshStatistics} />}
           {summary && sessionShowedCard && (
             <div style={{ marginBottom: 20 }}>{summary}</div>
           )}
@@ -2635,8 +2637,6 @@ export default function ReviewPage() {
           )}
           {noteLoading && <Skeleton lines={4} style={{ marginTop: 12 }} />}
           {notePanel}
-          {/* Below the controls, so its arriving late moves none of them */}
-          {!emptyCollection && <OptimizeNudge onChanged={refreshStatistics} />}
           {history && (
             <div style={{ marginTop: 40 }}>
               <ReviewHeatmap

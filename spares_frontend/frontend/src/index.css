@@ -182,9 +182,13 @@ a:visited {
 }
 
 :where(
-  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]):not(
-      .cm-panels *
-    ),
+  input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="color"],
+      [type="file"]
+    ):not(.cm-panels *),
   select,
   textarea
 ) {
@@ -202,9 +206,13 @@ a:visited {
 }
 
 :where(
-  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]):not(
-      .cm-panels *
-    ),
+  input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="color"],
+      [type="file"]
+    ):not(.cm-panels *),
   select,
   textarea
 ):focus-visible {
@@ -701,7 +709,6 @@ input[type="checkbox"] {
 
 /* Its search box takes the whole row, with the buttons below, as on phones */
 @container (max-width: 600px) {
-
   .search-row > input,
   .search-row > .search-input {
     flex-basis: 100% !important;
@@ -1906,13 +1913,35 @@ html:has(.review-answer-bar) {
   }
 }
 
-.conflict-edit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
-.conflict-passages { display: flex; flex-wrap: wrap; gap: 12px; }
-.conflict-passages del, .conflict-passages ins { display: block; }
-.conflict-passages del { color: var(--tone-red-fg); background: var(--tone-red-bg); }
-.conflict-passages ins { color: var(--tone-green-fg); background: var(--tone-green-bg); }
+.conflict-edit {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.conflict-passages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.conflict-passages del,
+.conflict-passages ins {
+  display: block;
+}
+.conflict-passages del {
+  color: var(--tone-red-fg);
+  background: var(--tone-red-bg);
+}
+.conflict-passages ins {
+  color: var(--tone-green-fg);
+  background: var(--tone-green-bg);
+}
 @media (max-width: 640px) {
-  .conflict-edit, .conflict-passages { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .conflict-edit,
+  .conflict-passages {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* A suggestion to optimize the scheduler's parameters, or parameters the host fitted to apply */
@@ -1931,8 +1960,15 @@ html:has(.review-answer-bar) {
 
 .optimize-nudge-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   margin-left: auto;
+}
+
+/* The link to the Statistics page, with its text in the middle of the buttons' height */
+.optimize-nudge-actions > a {
+  display: inline-flex;
+  align-items: center;
 }
 
 /* The import dialog's choice of files of notes or a table of cards */
