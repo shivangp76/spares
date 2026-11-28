@@ -313,13 +313,27 @@ impl Default for EasyDaysConfig {
 ///
 /// The cards of notes with some tags can have orders, limits and steps of their own, through
 /// [`Self::presets`]. See [`QueuePreset`].
+///
+/// # The order notes are learned in
+///
+/// Notes come in the order they were created, except that a note comes after the notes it builds
+/// on, by its links. Notes imported together, or a newer note written for an older one, are
+/// created in no particular order: a note on warps may be created a second before the note on the
+/// thread hierarchy it builds on, which still comes first. A note's prerequisites move forward to
+/// just before the first note that needs them, and every other note keeps its place, since notes
+/// added one after another often build on each other without linking. Notes that link to each
+/// other in a loop keep the created order between them; `in_link_cycle` searches list them. See
+/// [`crate::api::note_position`].
+///
+/// The order is used by [`Self::new_after_linked_notes`] and
+/// [`Self::reviews_after_linked_notes`] (a note waits only for notes before it),
+/// [`NewCardOrder::Created`], [`NewCardOrder::Unblocking`], `"unless_blocking"` sibling burying,
+/// goals' projections, and `sort_by_asc=position` searches. [`NewCardOrder::NewestFirst`] and
+/// [`ReviewOrder::NoteCreated`] still go by when notes were created. Links are matched on each
+/// machine, so the order is too, like the links that hold cards back.
 #[serde_with::serde_as]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "settings, each its own switch"
-)]
 pub struct QueueConfig {
     /// The order of review cards (cards that graduated from their learning steps). Defaults to
     /// [`ReviewOrder::Due`].
@@ -430,8 +444,9 @@ pub struct QueueConfig {
     ///
     /// This matters most when new cards are not shown in the order of their notes, as with
     /// [`NewCardOrder::Random`], [`NewCardOrder::RandomNote`], [`NewCardOrder::NewestFirst`] or
-    /// presets. With [`NewCardOrder::Created`], the derivative note already comes first, unless
-    /// its cards are still in learning.
+    /// presets. With [`NewCardOrder::Created`], the derivative note already comes first, but the
+    /// chain rule's cards can still come before the derivative note's are learned: while those
+    /// are in learning, or buried by [`Self::bury_new_siblings`].
     ///
     /// A note builds on the notes its links point to, and on the notes whose
     /// `#lin(rel: "dependent")[…]` links point to it. A `#lin(rel: "related")[…]` link holds
@@ -439,11 +454,10 @@ pub struct QueueConfig {
     ///
     /// So that no card waits for good:
     ///
-    /// - Only links to notes earlier in the order of [`Self::order_by_links`] hold cards back.
-    ///   With it on, that is every link but some of those in a loop of notes linking to each
-    ///   other, where only links to older notes count; with it off, only links to older notes
-    ///   hold cards back. Either way, two notes that link to each other cannot hold each other
-    ///   back.
+    /// - Only links to notes earlier in the order notes are learned in hold cards back (see
+    ///   [`QueueConfig`]). That is every link but some of those in a loop of notes
+    ///   linking to each other, where only links to older notes count, so two notes that link to
+    ///   each other cannot hold each other back.
     /// - Only links scoring within [`Self::linked_note_max_score`] count, and links that matched
     ///   no note never do.
     /// - Suspended and user buried cards hold nothing back. Cards buried by the scheduler, or
@@ -483,27 +497,9 @@ pub struct QueueConfig {
     /// leaves out the matches on a shared stem, which are the most likely to be links to a
     /// related note rather than to the note itself.
     ///
-    /// It also picks the links [`Self::order_by_links`] orders notes by.
+    /// It also picks the links that order notes (see "The order notes are learned in" on
+    /// [`QueueConfig`]).
     pub linked_note_max_score: f64,
-    /// Whether notes are put after the notes they build on, by their links, rather than only in
-    /// the order they were created. Defaults to `true`.
-    ///
-    /// Notes imported together, or a newer note written for an older one, are created in no
-    /// particular order: a note on warps may be created a second before the note on the thread
-    /// hierarchy it builds on. With this on, the thread hierarchy comes first: a note's
-    /// prerequisites move forward to just before the first note that needs them, and every other
-    /// note keeps its place, since notes added one after another often build on each other
-    /// without linking. Notes that link to each other in a loop keep the created order between
-    /// them; `in_link_cycle` searches list them. See [`crate::api::note_position`].
-    ///
-    /// The order is used by [`Self::new_after_linked_notes`] and
-    /// [`Self::reviews_after_linked_notes`] (a note waits only for notes before it),
-    /// [`NewCardOrder::Created`], [`NewCardOrder::Unblocking`], `"unless_blocking"` sibling
-    /// burying, goals' projections, and `sort_by_asc=position` searches.
-    /// [`NewCardOrder::NewestFirst`] and [`ReviewOrder::NoteCreated`] still go by when notes were
-    /// created. Links are matched on each machine, so the order is too, like the links that hold
-    /// cards back.
-    pub order_by_links: bool,
     /// Settings for the cards of notes with some tags, in place of the top-level ones, by name:
     /// `[queue.presets.<name>]`. Empty by default. See [`QueuePreset`].
     ///
@@ -587,7 +583,6 @@ impl Default for QueueConfig {
             new_after_linked_notes: false,
             reviews_after_linked_notes: false,
             linked_note_max_score: 1.5,
-            order_by_links: true,
             presets: IndexMap::new(),
         }
     }
@@ -849,8 +844,9 @@ pub enum ReviewOrder {
 #[serde(rename_all = "snake_case")]
 pub enum NewCardOrder {
     /// `"created"`: cards of the oldest notes first, and a note's cards in the order they appear
-    /// in it. Since newer notes may build on older ones, this learns them in that order. With
-    /// [`QueueConfig::order_by_links`], a note's prerequisites come before it even when newer.
+    /// in it. Since newer notes may build on older ones, this learns them in that order, and a
+    /// note's prerequisites come before it even when newer (see "The order notes are learned in"
+    /// on [`QueueConfig`]).
     #[default]
     Created,
     /// `"newest_first"`: cards of the newest notes first, and a note's cards in the order they

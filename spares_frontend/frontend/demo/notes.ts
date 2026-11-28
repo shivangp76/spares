@@ -21,7 +21,8 @@
 // Each note's `ago` is how many days before the build it was created, which its review history
 // starts from.
 
-export type ParserName = "markdown" | "typst" | "latex-note" | "markdown-language-tools";
+export type ParserName =
+  "markdown" | "typst" | "latex-note" | "markdown-language-tools";
 
 export interface DemoNote {
   parser: ParserName;
@@ -53,7 +54,12 @@ export interface DemoNote {
 /** An `ease` below this makes leeches (see build.ts) */
 export const LEECH_EASE = 0.2;
 
-const rust = (data: string, keywords: string[], ago: number, ease = 0.8): DemoNote => ({
+const rust = (
+  data: string,
+  keywords: string[],
+  ago: number,
+  ease = 0.8,
+): DemoNote => ({
   parser: "markdown",
   data,
   tags: ["programming:rust"],
@@ -62,7 +68,12 @@ const rust = (data: string, keywords: string[], ago: number, ease = 0.8): DemoNo
   ease,
 });
 
-const algorithms = (data: string, keywords: string[], ago: number, ease = 0.75): DemoNote => ({
+const algorithms = (
+  data: string,
+  keywords: string[],
+  ago: number,
+  ease = 0.75,
+): DemoNote => ({
   parser: "markdown",
   data,
   tags: ["cs:algorithms"],
@@ -71,7 +82,12 @@ const algorithms = (data: string, keywords: string[], ago: number, ease = 0.75):
   ease,
 });
 
-const linearAlgebra = (data: string, keywords: string[], ago: number, ease = 0.7): DemoNote => ({
+const linearAlgebra = (
+  data: string,
+  keywords: string[],
+  ago: number,
+  ease = 0.7,
+): DemoNote => ({
   parser: "typst",
   data,
   tags: ["math:linear-algebra"],
@@ -91,7 +107,13 @@ const calculus = (
 /** A note with readings (`漢字[かんじ]`), in `language` */
 const withReadings =
   (tag: string, language: string, tts: string) =>
-  (data: string, keywords: string[], ago: number, ease = 0.75, customData: Record<string, unknown> = {}): DemoNote => ({
+  (
+    data: string,
+    keywords: string[],
+    ago: number,
+    ease = 0.75,
+    customData: Record<string, unknown> = {},
+  ): DemoNote => ({
     parser: "markdown-language-tools",
     data,
     tags: [tag],
@@ -103,7 +125,12 @@ const withReadings =
 const japanese = withReadings("languages:japanese", "ja", "ja_JP");
 const chinese = withReadings("languages:chinese", "zh", "zh_CN");
 
-const spanish = (data: string, keywords: string[], ago: number, ease = 0.85): DemoNote => ({
+const spanish = (
+  data: string,
+  keywords: string[],
+  ago: number,
+  ease = 0.85,
+): DemoNote => ({
   parser: "markdown",
   data,
   tags: ["languages:spanish"],
@@ -115,7 +142,12 @@ const spanish = (data: string, keywords: string[], ago: number, ease = 0.85): De
 /** Notes of `parser` tagged `tag`, for topics with a parser of their own */
 const topic =
   (parser: ParserName, tag: string, defaultEase = 0.75) =>
-  (data: string, keywords: string[], ago: number, ease = defaultEase): DemoNote => ({
+  (
+    data: string,
+    keywords: string[],
+    ago: number,
+    ease = defaultEase,
+  ): DemoNote => ({
     parser,
     data,
     tags: [tag],
@@ -709,9 +741,8 @@ Since $h \\neq 0$ inside the limit, we may divide by it. Hence
     20,
     0.8,
   ),
-  // Created before the note it builds on, as notes written together often are: with
-  // `order_by_links`, Riemann sums is learned first, and `new_after_linked_notes` holds this back
-  // until it is
+  // Created before the note it builds on, as notes written together often are: Riemann sums is
+  // still learned first, and `new_after_linked_notes` holds this back until it is
   calculus(
     "typst",
     `= Arc length
@@ -1104,7 +1135,14 @@ export interface DemoOcclusion {
   width: number;
   height: number;
   /** The masks, each hiding a label of the image, with its cloze settings */
-  masks: { label: string; x: number; y: number; width: number; height: number; settings?: string }[];
+  masks: {
+    label: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    settings?: string;
+  }[];
   /** SVG elements drawn over the image on every card, as the editor's markup layer holds them */
   markup?: string;
   /** The note's text, where `@occlusion` stands for the image occlusion's snippet */
@@ -1139,10 +1177,38 @@ export const OCCLUSIONS: DemoOcclusion[] = [
     width: 640,
     height: 460,
     masks: [
-      { label: "Crust", x: 446, y: 62, width: 160, height: 36, settings: "h:thinnest" },
-      { label: "Mantle", x: 446, y: 152, width: 160, height: 36, settings: "g:mantle" },
-      { label: "Outer core", x: 446, y: 242, width: 160, height: 36, settings: "g:outer;h:liquid" },
-      { label: "Inner core", x: 446, y: 332, width: 160, height: 36, settings: "h:solid" },
+      {
+        label: "Crust",
+        x: 446,
+        y: 62,
+        width: 160,
+        height: 36,
+        settings: "h:thinnest",
+      },
+      {
+        label: "Mantle",
+        x: 446,
+        y: 152,
+        width: 160,
+        height: 36,
+        settings: "g:mantle",
+      },
+      {
+        label: "Outer core",
+        x: 446,
+        y: 242,
+        width: 160,
+        height: 36,
+        settings: "g:outer;h:liquid",
+      },
+      {
+        label: "Inner core",
+        x: 446,
+        y: 332,
+        width: 160,
+        height: 36,
+        settings: "h:solid",
+      },
     ],
     markup:
       '<line x1="220" y1="52" x2="220" y2="138" stroke="#0f172a" stroke-width="2" stroke-dasharray="6 4"/>' +
@@ -1195,10 +1261,23 @@ One resize takes O(n), but it happens rarely enough that inserts are still O(1) 
 /** Saved searches, synced with the collection */
 export const SAVED_SEARCHES = [
   { name: "Hard cards", query: "tag=hard" },
-  { name: "Rust, due this week", query: 'tag="programming:rust" and c.due<=today+7d' },
-  { name: "Linear algebra and what builds on it", query: 'tag="math:linear-algebra" or dependent_of=(tag="math:linear-algebra")' },
-  { name: "Leeches and cards I keep burying", query: "tag=leech or tag=buried" },
+  {
+    name: "Rust, due this week",
+    query: 'tag="programming:rust" and c.due<=today+7d',
+  },
+  {
+    name: "Linear algebra and what builds on it",
+    query:
+      'tag="math:linear-algebra" or dependent_of=(tag="math:linear-algebra")',
+  },
+  {
+    name: "Leeches and cards I keep burying",
+    query: "tag=leech or tag=buried",
+  },
   { name: "Forgotten this week", query: "c.rated[>=today-7d]=1" },
-  { name: "Least likely to recall", query: "sort_by_asc=c.retrievability limit=20" },
+  {
+    name: "Least likely to recall",
+    query: "sort_by_asc=c.retrievability limit=20",
+  },
   { name: "Links in a loop", query: "in_link_cycle" },
 ];
