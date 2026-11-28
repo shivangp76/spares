@@ -3563,7 +3563,7 @@ mod tests {
             "c.suspended>2", // Booleans do not have an order
             // String as field is not allowed
             "\"test\"=2",
-            // The old form of custom data paths
+            // A custom data path after a colon
             "custom_data:\"$.x.y[1]\"=1",
             // Malformed custom data paths
             "custom_data.x.=1",
