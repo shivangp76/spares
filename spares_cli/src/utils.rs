@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -143,8 +144,12 @@ pub(crate) fn compute_note_rendered_path(
     note_id: NoteId,
 ) -> Result<PathBuf, String> {
     let parser = find_parser(parser_name, &get_all_parsers()).map_err(|e| format!("{}", e))?;
+    let filename = parser.get_output_filename(RenderOutputType::Note, note_id);
+    if spares_core::collection::current().is_none() {
+        return Ok(PathBuf::from(filename));
+    }
     let mut path = parser.get_output_rendered_dir(RenderOutputDirectoryType::Note);
-    path.push(parser.get_output_filename(RenderOutputType::Note, note_id));
+    path.push(filename);
     Ok(path)
 }
 
@@ -154,11 +159,15 @@ pub(crate) fn compute_card_rendered_back_path(
     card_order: u32,
 ) -> Result<PathBuf, String> {
     let parser = find_parser(parser_name, &get_all_parsers()).map_err(|e| format!("{}", e))?;
-    let mut path = parser.get_output_rendered_dir(RenderOutputDirectoryType::Card);
-    path.push(parser.get_output_filename(
+    let card_filename = parser.get_output_filename(
         RenderOutputType::Card(card_order as usize, CardSide::Back),
         note_id,
-    ));
+    );
+    if spares_core::collection::current().is_none() {
+        return Ok(PathBuf::from(card_filename));
+    }
+    let mut path = parser.get_output_rendered_dir(RenderOutputDirectoryType::Card);
+    path.push(card_filename);
     if path.exists() {
         return Ok(path);
     }
@@ -188,6 +197,11 @@ pub(crate) fn local_timezone() -> Option<String> {
 /// without a terminal (scripts, agents, `ssh host cmd`), it fails with `skip_hint` (such as "pass
 /// --yes to go ahead") rather than doing nothing with exit status 0, which looks like success.
 pub(crate) fn confirm_or_fail(prompt: &str, skip_hint: &str) -> Result<bool, Error> {
+    if !std::io::stdin().is_terminal() {
+        return Err(miette!(
+            "can't ask for confirmation without a terminal; {skip_hint}"
+        ));
+    }
     let answer = inquire::Confirm::new(prompt).with_default(false).prompt();
     let confirmed = confirm_answer(answer, skip_hint)?;
     if !confirmed {

@@ -25,8 +25,9 @@ use anyhow::Result;
 use anyhow::bail;
 use wasm_bindgen_cli_support::Bindgen;
 
-/// Homebrew's LLVM, whose clang targets wasm. `spares deploy` checks for it too.
-const MACOS_LLVM: &str = "/opt/homebrew/opt/llvm/bin";
+/// Homebrew's LLVM (Apple Silicon and Intel paths), whose clang targets wasm.
+/// `spares deploy` checks for it too.
+const MACOS_LLVM_DIRS: &[&str] = &["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"];
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
@@ -71,10 +72,13 @@ fn build_wasm(out: Option<PathBuf>) -> Result<()> {
     ]);
     // SQLite's C needs a clang that targets wasm. Apple's doesn't, so on macOS use Homebrew's LLVM.
     if cfg!(target_os = "macos") && env::var_os("CC_wasm32_unknown_unknown").is_none() {
-        let llvm = Path::new(MACOS_LLVM);
-        if !llvm.join("clang").is_file() {
+        let Some(llvm) = MACOS_LLVM_DIRS
+            .iter()
+            .map(Path::new)
+            .find(|dir| dir.join("clang").is_file())
+        else {
             bail!("Building spares_wasm needs Homebrew's LLVM: brew install llvm");
-        }
+        };
         cargo
             .env("CC_wasm32_unknown_unknown", llvm.join("clang"))
             .env("AR_wasm32_unknown_unknown", llvm.join("llvm-ar"));

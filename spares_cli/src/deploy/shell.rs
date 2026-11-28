@@ -112,6 +112,9 @@ pub(super) struct Ssh {
 impl Ssh {
     pub(super) fn new() -> Self {
         let home = std::env::var("HOME").unwrap_or_default();
+        if !home.is_empty() {
+            let _ = std::fs::create_dir_all(Path::new(&home).join(".ssh"));
+        }
         Self {
             options: [
                 "-o",
@@ -145,10 +148,18 @@ impl Ssh {
         let mut source = source.as_os_str().to_owned();
         // Its contents, not the directory itself
         source.push("/");
+        let ssh_cmd = format!(
+            "ssh {}",
+            self.options
+                .iter()
+                .map(|o| quote(o))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
         let stats = output(
             Command::new("rsync")
                 .args(["-rlptz", "--checksum", "--delete", "--stats", "-e"])
-                .arg(format!("ssh {}", self.options.join(" ")))
+                .arg(ssh_cmd)
                 .arg("--rsync-path=mkdir -p .cache && rsync")
                 .arg(source)
                 .arg(destination),

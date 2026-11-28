@@ -135,7 +135,12 @@ impl Bundle {
         // wasm. Apple's doesn't, so `cargo xtask build-wasm` uses Homebrew's LLVM.
         if cfg!(target_os = "macos")
             && std::env::var_os("CC_wasm32_unknown_unknown").is_none()
-            && !Path::new("/opt/homebrew/opt/llvm/bin/clang").is_file()
+            && ![
+                "/opt/homebrew/opt/llvm/bin/clang",
+                "/usr/local/opt/llvm/bin/clang",
+            ]
+            .iter()
+            .any(|p| Path::new(p).is_file())
         {
             return Err(miette!(
                 "Homebrew's LLVM is needed to build spares for the server: brew install llvm"

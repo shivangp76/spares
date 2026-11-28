@@ -188,7 +188,7 @@ fn check_hooks() {
     let expected = repo.join(".git").join("hooks");
     match hooks {
         Ok(hooks) if same_path(&hooks, &expected) => {
-            for hook in ["pre-receive", "push-to-checkout", "post-receive"] {
+            for hook in ["pre-receive", "update", "push-to-checkout", "post-receive"] {
                 if !expected.join(hook).is_file() {
                     log::warn!(
                         "The `{hook}` hook is missing from {}; run `spares vcs init --repair-hooks`",

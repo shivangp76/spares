@@ -3,7 +3,7 @@ vim.g.loaded_spares_plugin = true
 
 vim.api.nvim_create_user_command('SparesKeyword', function()
   require('spares').open()
-end, { desc = 'Open spares note for #key[...] under cursor' })
+end, { desc = 'Open spares note for #lin[...] under cursor' })
 
 vim.api.nvim_create_user_command('SparesLinkRelation', function(args)
   require('spares').set_link_relation(args.args ~= '' and args.args or 'dependent')

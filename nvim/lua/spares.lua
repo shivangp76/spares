@@ -20,6 +20,14 @@ local parsers = {
       { prefix = '[', open = '[', close = ']', suffix = '^%[li' },
     },
   },
+  ['markdown-language-tools'] = {
+    ext = 'md',
+    filetypes = { 'markdown', 'pandoc' },
+    marker = '<!--- spares: start markdown-language-tools --->',
+    blocks = {
+      { prefix = '[', open = '[', close = ']', suffix = '^%[li' },
+    },
+  },
   ['latex-note'] = {
     ext = 'tex',
     filetypes = { 'tex', 'latex', 'plaintex' },
@@ -36,18 +44,19 @@ local parsers = {
     blocks = {
       { prefix = '#key[', open = '[', close = ']' },
       { prefix = '#lin[', open = '[', close = ']' },
-      { prefix = '#lin(rel: "dependent")[', open = '[', close = ']' },
-      { prefix = '#lin(rel: "related")[', open = '[', close = ']' },
+      { pattern = '#lin%b()%[', open = '[', close = ']' },
     },
   },
 }
 
-local parser_by_filetype = {}
-local parser_by_ext = {}
+local parsers_by_filetype = {}
+local parsers_by_ext = {}
 for name, parser in pairs(parsers) do
-  parser_by_ext[parser.ext] = name
+  parsers_by_ext[parser.ext] = parsers_by_ext[parser.ext] or {}
+  table.insert(parsers_by_ext[parser.ext], name)
   for _, ft in ipairs(parser.filetypes) do
-    parser_by_filetype[ft] = name
+    parsers_by_filetype[ft] = parsers_by_filetype[ft] or {}
+    table.insert(parsers_by_filetype[ft], name)
   end
 end
 
@@ -58,10 +67,6 @@ local function find_binary()
   end
   if vim.fn.executable('spares') == 1 then
     return 'spares'
-  end
-  local debug = '/Users/shivang/spares/target/debug/spares'
-  if vim.fn.filereadable(debug) == 1 then
-    return debug
   end
   return nil
 end
@@ -80,7 +85,7 @@ local function find_notes_dir()
   if #users == 1 then
     return users[1] .. '/notes'
   end
-  return (vim.env.HOME or vim.fn.expand('~')) .. '/.local/share/spares/notes'
+  return root .. '/notes'
 end
 
 -- Each `#lin[...]` in `bufstr`, also with arguments as in `#lin(rel: "dependent")[...]`: where
@@ -306,7 +311,7 @@ function M.open()
   end
   kw = kw:match('^%s*(.-)%s*$')
   if not kw or kw == '' then
-    vim.notify('spares: empty keyword in #key[]', vim.log.levels.WARN)
+    vim.notify('spares: empty keyword in #lin[]', vim.log.levels.WARN)
     return
   end
 
@@ -367,7 +372,7 @@ function M.complete_tags()
   -- replaces from here to the cursor.
   local start_col = cursor_col - #current_word + 1
 
-  local job = vim.fn.jobstart({ binary, 'tag', 'list', '--short' }, {
+  local job = vim.fn.jobstart({ binary, 'tag', 'list', '--short', '--limit', '10000' }, {
     stdout_buffered = true,
     on_stdout = function(_, data)
       if data then
@@ -476,10 +481,15 @@ local function get_keyword_block(parser)
   for _, block in ipairs(parser.blocks) do
     local i = 1
     while true do
-      local s = line:find(block.prefix, i, true)
+      local s, e
+      if block.pattern then
+        s, e = line:find(block.pattern, i)
+      else
+        s, e = line:find(block.prefix, i, true)
+      end
       if not s then break end
 
-      local content_start = s + #block.prefix
+      local content_start = e + 1
 
       local depth = 1
       local j = content_start
@@ -531,35 +541,38 @@ local function buffer_parser()
   return name and parsers[name] or nil
 end
 
-local function parser_name_for_buf(bufnr)
-  local name = parser_by_filetype[vim.bo[bufnr].filetype]
-  if name then return name end
+local function candidate_parsers_for_buf(bufnr)
+  local candidates = parsers_by_filetype[vim.bo[bufnr].filetype]
+  if candidates and #candidates > 0 then return candidates end
   local ext = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(bufnr), ':e')
-  return parser_by_ext[ext]
+  return parsers_by_ext[ext]
 end
 
 function M.detect_buffer(bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
   if not vim.api.nvim_buf_is_loaded(bufnr) then return end
 
-  local name = parser_name_for_buf(bufnr)
-  local enabled = false
-  if name then
-    local marker = parsers[name].marker
-    for _, line in ipairs(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)) do
-      if line:find(marker, 1, true) then
-        enabled = true
-        break
+  local candidates = candidate_parsers_for_buf(bufnr)
+  local matched_name = nil
+  if candidates then
+    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    for _, line in ipairs(lines) do
+      for _, name in ipairs(candidates) do
+        if line:find(parsers[name].marker, 1, true) then
+          matched_name = name
+          break
+        end
       end
+      if matched_name then break end
     end
   end
 
-  vim.b[bufnr].spares_parser = enabled and name or nil
+  vim.b[bufnr].spares_parser = matched_name
   vim.b[bufnr].spares_detected = true
 
   -- Warm the cache as soon as a participating file is opened, so the first
   -- keyword block typed in it completes immediately.
-  if enabled and not M._keywords then
+  if matched_name and not M._keywords then
     M.check_event_id()
   end
 end

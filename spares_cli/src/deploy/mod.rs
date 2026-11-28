@@ -138,7 +138,7 @@ async fn update() -> Result<(), Error> {
     let has_host = ssh.output(
         &remote_host,
         &format!(
-            "sudo -n sqlite3 {} \"SELECT COUNT(*) FROM user WHERE id = '{}'\" 2>/dev/null || true",
+            "sqlite3 {} \"SELECT COUNT(*) FROM user WHERE id = '{}'\" 2>/dev/null || true",
             quote(&root.join("accounts.sqlite").to_string_lossy()),
             account_id.replace('\'', "")
         ),
@@ -174,7 +174,7 @@ async fn update() -> Result<(), Error> {
     command.args([
         &remote_host,
         &format!(
-            "sudo -n bash {REMOTE_DIR}/setup_vps.sh --bundle \"$HOME/{REMOTE_DIR}\"{timezone} \
+            "sudo -n bash \"$HOME/{REMOTE_DIR}/setup_vps.sh\" --bundle \"$HOME/{REMOTE_DIR}\"{timezone} \
              --root {} --account {} --account-id {}",
             quote(&root.to_string_lossy()),
             quote(&account),
@@ -192,7 +192,7 @@ async fn update() -> Result<(), Error> {
         None => ssh.output(&remote_host, "cat /etc/spares/url")?,
     };
     if config.sync.token.is_none() {
-        let base_url = spares_core::config::host_client().base_url;
+        let base_url = crate::local::local_host(&root).map_err(|e| miette!("{e}"))?;
         let client = crate::local_client()?;
         println!("Logging this host in to {url}…");
         crate::sync::upstream_login(&base_url, &client, &url, &account, None)

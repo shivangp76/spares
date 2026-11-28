@@ -49,6 +49,7 @@ use clap::Subcommand;
 use spares_core::api::image_occlusion::get_image_occlusion_editor_config;
 
 #[derive(Parser)]
+#[command(version)]
 struct Args {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -65,18 +66,57 @@ enum Commands {
     },
 }
 
+fn find_frontend_dir() -> Result<PathBuf, String> {
+    if let Some(dir) = std::env::var_os("SPARES_FRONTEND_DIR") {
+        let path = PathBuf::from(dir);
+        if path.join("package.json").is_file() {
+            return Ok(path);
+        }
+        return Err(format!(
+            "SPARES_FRONTEND_DIR ({}) does not contain package.json",
+            path.display()
+        ));
+    }
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("frontend");
+    if manifest_dir.join("package.json").is_file() {
+        return Ok(manifest_dir);
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let local = cwd.join("spares_frontend").join("frontend");
+        if local.join("package.json").is_file() {
+            return Ok(local);
+        }
+    }
+    Err(
+        "Could not locate the spares frontend directory. Run from a spares source checkout or \
+         set SPARES_FRONTEND_DIR to the path of `spares_frontend/frontend`."
+            .to_string(),
+    )
+}
+
+fn find_runner() -> &'static str {
+    let has = |bin: &str| {
+        std::env::var_os("PATH")
+            .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(bin).is_file()))
+    };
+    if has("bun") { "bun" } else { "npm" }
+}
+
 fn main() {
     // Answers shell completion requests (COMPLETE=zsh) and exits.
     clap_complete::CompleteEnv::with_factory(Args::command).complete();
     let args = Args::parse();
-    let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let frontend_dir = project_root.join("frontend");
+    let frontend_dir = find_frontend_dir().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        exit(1);
+    });
     let script = match args.command {
         Some(Commands::ImageOcclusion { .. }) => "start-image-occlusion",
         None => "start-main",
     };
 
-    let mut command = Command::new("npm");
+    let runner = find_runner();
+    let mut command = Command::new(runner);
     command.args(["run", script]).current_dir(&frontend_dir);
     if let Some(Commands::ImageOcclusion { image }) = &args.command {
         // Served to the editor by the dev server. Each instance has its own.
@@ -101,10 +141,13 @@ fn main() {
             command.env("SPARES_IMAGE_OCCLUSION_BACKGROUND", image);
         }
     }
-    let status = command.status().expect("Failed to start npm process");
+    let status = command.status().unwrap_or_else(|e| {
+        eprintln!("Failed to start {runner}: {e}");
+        exit(1);
+    });
 
     if !status.success() {
-        eprintln!("npm run {} failed with status: {}", script, status);
+        eprintln!("{runner} run {script} failed with status: {status}");
         exit(1);
     }
 }

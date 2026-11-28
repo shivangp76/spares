@@ -104,7 +104,7 @@ pub enum HostCommand {
         /// Its id, name or email
         user: String,
         /// Don't ask first
-        #[arg(long)]
+        #[arg(short, long)]
         yes: bool,
     },
     /// Unpack another host's export (`spares host export`, or a user's download) into an account

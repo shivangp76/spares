@@ -151,12 +151,14 @@ if ! id "$SPARES_USER" >/dev/null 2>&1; then
     install -m 600 -o "$SPARES_USER" -g "$SPARES_USER" /root/.ssh/authorized_keys "/home/$SPARES_USER/.ssh/"
   fi
 fi
-# sudo without a password on this server, so `spares deploy update` runs unattended (root may not
-# be able to log in then). The file is named without a dot, as sudo skips those.
+USER_HOME="$(getent passwd "$SPARES_USER" | cut -d: -f6)"
+# sudo without a password for deploy/service operations only, so `spares deploy update` runs
+# unattended without granting unrestricted root access. Named without a dot, as sudo skips those.
 SUDOERS=/etc/sudoers.d/spares
-if [[ "$(cat "$SUDOERS" 2>/dev/null)" != "$SPARES_USER ALL=(ALL) NOPASSWD: ALL" ]]; then
-  echo "==> Letting $SPARES_USER use sudo without a password"
-  echo "$SPARES_USER ALL=(ALL) NOPASSWD: ALL" >"$SUDOERS.new"
+SUDOERS_RULE="$SPARES_USER ALL=(root) NOPASSWD: /usr/bin/bash $USER_HOME/.cache/spares-bundle/setup_vps.sh *, /bin/bash $USER_HOME/.cache/spares-bundle/setup_vps.sh *, /usr/bin/systemctl * spares*, /usr/sbin/reboot, /sbin/reboot, /usr/bin/true, /bin/true"
+if [[ "$(cat "$SUDOERS" 2>/dev/null)" != "$SUDOERS_RULE" ]]; then
+  echo "==> Letting $SPARES_USER run spares deploy and service commands with sudo"
+  echo "$SUDOERS_RULE" >"$SUDOERS.new"
   chmod 440 "$SUDOERS.new"
   visudo -cqf "$SUDOERS.new" && mv "$SUDOERS.new" "$SUDOERS"
 fi
@@ -174,8 +176,6 @@ mkdir -p /etc/spares
   printf 'NO_LATEX=%q\n' "$NO_LATEX"
   printf 'TIMEZONE=%q\n' "$TIMEZONE"
 } >"$SETUP_CONF"
-
-USER_HOME="$(getent passwd "$SPARES_USER" | cut -d: -f6)"
 # Checked before installing anything, and created before the data directory, which may be inside it
 if [[ -n "$LOCAL_HOME" && "$LOCAL_HOME" != "$USER_HOME" ]]; then
   if [[ -L "$LOCAL_HOME" ]]; then
@@ -267,8 +267,14 @@ if [[ "$PREBUILT" == true ]]; then
   echo "==> Installing the bundled spares"
   install -m 755 "$BUNDLE/spares_server" /usr/local/bin/
   FRONTEND_DIR=/opt/spares/frontend
-  rm -rf "$FRONTEND_DIR" && mkdir -p "$(dirname "$FRONTEND_DIR")"
-  cp -r "$BUNDLE/frontend" "$FRONTEND_DIR"
+  mkdir -p "$(dirname "$FRONTEND_DIR")"
+  rm -rf "$FRONTEND_DIR.new" "$FRONTEND_DIR.old"
+  cp -r "$BUNDLE/frontend" "$FRONTEND_DIR.new"
+  if [[ -e "$FRONTEND_DIR" ]]; then
+    mv "$FRONTEND_DIR" "$FRONTEND_DIR.old"
+  fi
+  mv "$FRONTEND_DIR.new" "$FRONTEND_DIR"
+  rm -rf "$FRONTEND_DIR.old"
   # Where `spares deploy update` uploads the next bundle, as the user, sending only what differs
   # from this one. The first deploy uploads it as root, into root's home.
   USER_BUNDLE="$USER_HOME/.cache/spares-bundle"
@@ -284,7 +290,6 @@ else
   as_user 'command -v bun >/dev/null || curl -fsSL https://bun.sh/install | bash'
 
   echo "==> Fetching the source"
-  # The svgedit submodule is listed with an SSH URL, which needs a GitHub key
   GIT_HTTPS="-c url.https://github.com/.insteadOf=git@github.com:"
   if [[ -d "$SRC_DIR/.git" ]]; then
     as_user "cd '$SRC_DIR' && git pull --ff-only && git $GIT_HTTPS submodule update --init --recursive"
@@ -331,8 +336,19 @@ if ! has_account; then
   }
 fi
 HOST_TOML="$ROOT/host.toml"
+# Update an existing (or commented) top-level key in host.toml, or prepend it if absent.
+set_host_toml_key() {
+  local key="$1"
+  local value="$2"
+  if grep -qE "^#? ?${key} = " "$HOST_TOML" 2>/dev/null; then
+    as_user "sed -i -E 's|^#? ?${key} = .*|${key} = \"${value}\"|' '$HOST_TOML'"
+  else
+    as_user "{ printf '%s = \"%s\"\n' '${key}' '${value}'; cat '$HOST_TOML' 2>/dev/null || true; } > '$HOST_TOML.new' && mv '$HOST_TOML.new' '$HOST_TOML'"
+  fi
+}
 # The settings this script manages; the rest of host.toml is the admin's
-as_user "sed -i -E -e 's|^#? ?bind = .*|bind = \"127.0.0.1:8080\"|' -e 's|^#? ?frontend_dir = .*|frontend_dir = \"$FRONTEND_DIR\"|' '$HOST_TOML'"
+set_host_toml_key bind "127.0.0.1:8080"
+set_host_toml_key frontend_dir "$FRONTEND_DIR"
 # This machine's settings; the collection's are in its database, and come with the sync
 CONFIG_FILE="$USER_DIR/config/config.toml"
 as_user "mkdir -p '$USER_DIR/config'"
@@ -436,7 +452,7 @@ fi
 
 # Browsers may only call the API from the web app's own address.
 if [[ "$URL" == https://* ]]; then
-  as_user "sed -i -E 's|^#? ?public_url = .*|public_url = \"$URL\"|' '$HOST_TOML'"
+  set_host_toml_key public_url "$URL"
   systemctl restart spares
 fi
 sleep 1
