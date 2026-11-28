@@ -39,7 +39,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install the Typst CLI used by render tests
+        run: |
+          version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "typst"))')
+          archive=typst-aarch64-apple-darwin
+          curl -fsSL "https://github.com/typst/typst/releases/download/v$version/$archive.tar.xz" -o "$RUNNER_TEMP/typst.tar.xz"
+          tar -xJf "$RUNNER_TEMP/typst.tar.xz" -C "$RUNNER_TEMP" "$archive/typst"
+          mkdir -p "$RUNNER_TEMP/bin"
+          install "$RUNNER_TEMP/$archive/typst" "$RUNNER_TEMP/bin/typst"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: cargo check --locked --workspace --exclude spares_wasm --all-targets
+      - run: cargo test --locked --workspace --exclude spares_wasm
   frontend:
     runs-on: ubuntu-latest
     steps:
