@@ -40,8 +40,7 @@ pub(super) fn pause(message: &str) -> Result<(), Error> {
 }
 
 pub(super) fn command_exists(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+    crate::utils::command_exists(name)
 }
 
 /// `s` quoted for a POSIX shell.

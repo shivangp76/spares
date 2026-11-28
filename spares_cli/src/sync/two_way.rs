@@ -289,12 +289,20 @@ fn show_diff(from: &std::path::Path, to: &std::path::Path) -> Result<(), String>
     Ok(())
 }
 
-/// Opens `contents` in `$EDITOR` until no conflict markers are left, and returns the result.
+/// Opens `contents` in `$VISUAL` or `$EDITOR` until no conflict markers are left, and returns the
+/// result.
 fn edit(path: &PathBuf, contents: &str) -> Result<String, String> {
     std::fs::write(path, contents).map_err(|e| e.to_string())?;
-    let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".to_string());
+    let editor = std::env::var("VISUAL")
+        .or_else(|_| std::env::var("EDITOR"))
+        .unwrap_or_else(|_| "vi".to_string());
+    // An editor given with arguments, such as `code --wait`
+    let mut parts = editor.split_whitespace();
+    let program = parts.next().unwrap_or("vi");
+    let args: Vec<&str> = parts.collect();
     loop {
-        let status = Command::new(&editor)
+        let status = Command::new(program)
+            .args(&args)
             .arg(path)
             .status()
             .map_err(|e| format!("Failed to run {editor}: {e}"))?;

@@ -182,14 +182,104 @@ pub(crate) fn open_file(path: &Path) {
     }
 }
 
+/// Whether an executable named `name` is on `PATH`.
+pub(crate) fn command_exists(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| is_executable_file(&dir.join(name)))
+    })
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    path.is_file()
+}
+
+/// This machine's short host name (e.g. `laptop`), or `None` if it cannot be told.
+pub(crate) fn machine_hostname() -> Option<String> {
+    if let Ok(output) = std::process::Command::new("hostname").arg("-s").output()
+        && output.status.success()
+        && let Some(name) = parse_short_hostname(&String::from_utf8_lossy(&output.stdout))
+    {
+        return Some(name);
+    }
+    #[cfg(target_os = "linux")]
+    for path in ["/etc/hostname", "/proc/sys/kernel/hostname"] {
+        if let Ok(contents) = std::fs::read_to_string(path)
+            && let Some(name) = parse_short_hostname(&contents)
+        {
+            return Some(name);
+        }
+    }
+    None
+}
+
+fn parse_short_hostname(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let short = trimmed.split('.').next().unwrap_or(trimmed).trim();
+    (!short.is_empty()).then(|| short.to_string())
+}
+
 /// This machine's time zone, e.g. `America/New_York`. `spares deploy` sets the server to it so
 /// that both count days the same, and statistics ask the server for days in it. `None` if it
 /// cannot be told.
 pub(crate) fn local_timezone() -> Option<String> {
-    let zone = std::fs::read_link("/etc/localtime").ok()?;
-    let zone = zone.to_str()?;
-    zone.split_once("/zoneinfo/")
-        .map(|(_, zone)| zone.to_string())
+    if let Ok(zone) = std::fs::read_link("/etc/localtime")
+        && let Some(name) = timezone_from_localtime_target(&zone)
+    {
+        return Some(name);
+    }
+    if let Ok(contents) = std::fs::read_to_string("/etc/timezone")
+        && let Some(name) = parse_timezone_name(&contents)
+    {
+        return Some(name);
+    }
+    if let Ok(tz) = std::env::var("TZ")
+        && let Some(name) = parse_timezone_name(&tz)
+    {
+        return Some(name);
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(output) = std::process::Command::new("timedatectl")
+        .args(["show", "-p", "Timezone", "--value"])
+        .output()
+        && output.status.success()
+        && let Some(name) = parse_timezone_name(&String::from_utf8_lossy(&output.stdout))
+    {
+        return Some(name);
+    }
+    None
+}
+
+fn timezone_from_localtime_target(target: &Path) -> Option<String> {
+    let zone = target.to_str()?;
+    let (_, name) = zone.split_once("/zoneinfo/")?;
+    parse_timezone_name(name)
+}
+
+fn parse_timezone_name(raw: &str) -> Option<String> {
+    let name = raw.trim().trim_start_matches(':');
+    if name.is_empty()
+        || name.contains("..")
+        || name.starts_with('/')
+        || name.ends_with('/')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'))
+    {
+        return None;
+    }
+    // Accept IANA names (`Area/Location`) and `UTC`; skip bare POSIX offset strings like `EST5EDT`.
+    if name == "UTC" || name.contains('/') {
+        Some(name.to_string())
+    } else {
+        None
+    }
 }
 
 /// Asks a yes or no question before a command changes data, no by default. `Ok(false)` when the
@@ -263,5 +353,34 @@ mod tests {
         let error = confirm_answer(Err(InquireError::IO(std::io::Error::other("closed"))), hint)
             .unwrap_err();
         assert!(error.to_string().contains("pass --yes"), "{error}");
+    }
+
+    #[test]
+    fn timezone_and_hostname_parsing() {
+        assert_eq!(
+            timezone_from_localtime_target(Path::new("/usr/share/zoneinfo/America/New_York")),
+            Some("America/New_York".to_string())
+        );
+        assert_eq!(
+            timezone_from_localtime_target(Path::new("../usr/share/zoneinfo/Europe/Berlin")),
+            Some("Europe/Berlin".to_string())
+        );
+        assert_eq!(
+            parse_timezone_name("America/Chicago\n"),
+            Some("America/Chicago".to_string())
+        );
+        assert_eq!(
+            parse_timezone_name(":Etc/GMT+5"),
+            Some("Etc/GMT+5".to_string())
+        );
+        assert_eq!(parse_timezone_name("UTC"), Some("UTC".to_string()));
+        assert_eq!(parse_timezone_name("XXX-1:47:30"), None);
+        assert_eq!(parse_timezone_name("../etc/passwd"), None);
+
+        assert_eq!(
+            parse_short_hostname("laptop.local\n"),
+            Some("laptop".to_string())
+        );
+        assert_eq!(parse_short_hostname("  \n"), None);
     }
 }
