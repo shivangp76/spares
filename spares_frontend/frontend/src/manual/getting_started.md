@@ -253,7 +253,7 @@ A link to an audio file is an audio clip. The card shows the link's text, and cl
 ```md
 How is "bonjour" pronounced? {{ [listen](/Users/me/media/bonjour.mp3) }}
 ```
-Which clips play on each side, and the other rules, are on `spares_core::parsers::audio`. To record a clip in the web app, click **Record audio** above a note's editor (see `spares_core::api::audio`).
+Which clips play on each side, and the other rules, are on `spares_core::parsers::audio`. To record a clip in the web app, click **Record audio** above a note's editor (see `spares_core::api::audio`). The web app, and `spares card review` with a host on another machine, download each clip from the host, so the host must have a copy: render the note on the machine that has the clip, then sync. The CLI keeps the clips it downloaded in the collection's cache (`audio-clips`), and downloads one again only when it changed on the host.
 
 ## Text to speech
 
