@@ -874,14 +874,11 @@ async function refreshFromCheckpoint(
     }
   }
   // The device can't look at its files, so it shows notes and cards with their HTML (`web_path`)
-  // only once it's here. Without one, or with an empty one, which servers wrote before, the
-  // rendered file.
+  // only once it's here. Without one, the rendered file.
   if (session === started) {
     const webRenders = files.filter(
       (file) =>
-        file.path.endsWith(".html") &&
-        file.size > 0 &&
-        knownFiles[file.path] === file.mtime,
+        file.path.endsWith(".html") && knownFiles[file.path] === file.mtime,
     );
     await call(
       "web_renders",
