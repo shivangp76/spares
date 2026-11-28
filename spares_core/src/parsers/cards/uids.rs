@@ -106,7 +106,7 @@ fn reapply_cloze_uid<T>(
                 note_settings_keys.settings_key_value_delim,
                 None,
                 note_settings_keys.groupings_all,
-                false,
+                true,
             );
 
             let (new_prefix, new_suffix) = parser.construct_cloze(&settings_string);
@@ -227,21 +227,21 @@ mod tests {
     fn sample(parser_name: &str, scenario: &str) -> Option<&'static str> {
         Some(match (parser_name, scenario) {
             ("markdown", "with_id") => "{{[id:abc123def456] hello }} world",
-            ("latex", "with_id") => "\\begin{cl}[id:abc123def456] hello \\end{cl} world",
+            ("latex-note", "with_id") => "\\begin{cl}[id:abc123def456] hello \\end{cl} world",
             ("typst", "with_id") => "#cl[hello][id:abc123def456] world",
 
             ("markdown", "no_id") => "{{[o:1] hello }} world",
-            ("latex", "no_id") => "\\begin{cl}[o:1] hello \\end{cl} world",
+            ("latex-note", "no_id") => "\\begin{cl}[o:1] hello \\end{cl} world",
             ("typst", "no_id") => "#cl[hello][o:1] world",
 
             ("markdown", "two_no_ids") => "{{[o:1] hello }} world {{[g:1] foo }}",
-            ("latex", "two_no_ids") => {
+            ("latex-note", "two_no_ids") => {
                 "\\begin{cl}[o:1] hello \\end{cl} world \\begin{cl}[g:1] foo \\end{cl}"
             }
             ("typst", "two_no_ids") => "#cl[hello][o:1] world #cl[foo][g:1]",
 
             ("markdown", "no_id_plus_other_keys") => "{{[o:1;g:1] hello }}",
-            ("latex", "no_id_plus_other_keys") => "\\begin{cl}[o:1;g:1] hello \\end{cl}",
+            ("latex-note", "no_id_plus_other_keys") => "\\begin{cl}[o:1;g:1] hello \\end{cl}",
             ("typst", "no_id_plus_other_keys") => "#cl[hello][o:1;g:1]",
 
             ("markdown", "has_id_plus_other_keys") => "{{[id:abc123def456;o:1;g:1] hello }}",

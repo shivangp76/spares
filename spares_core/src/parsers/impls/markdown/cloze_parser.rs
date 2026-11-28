@@ -1,10 +1,13 @@
 use unscanny::Scanner;
 
+use crate::DelimiterErrorKind;
+use crate::LibraryError;
 use crate::parsers::ClozeMatch;
 
 pub struct ClozeParser<'de> {
     s: Scanner<'de>,
     math_mode: bool,
+    input: &'de str,
 }
 
 impl<'a> ClozeParser<'a> {
@@ -12,25 +15,26 @@ impl<'a> ClozeParser<'a> {
         Self {
             s: Scanner::new(input),
             math_mode: false,
+            input,
         }
     }
 
     /// Returns clozes, ordered by their starting delim position. This means for nested clozes, the outer cloze will be returned first, then the inner cloze.
-    pub fn next_cloze(&mut self) -> Option<Vec<ClozeMatch>> {
-        let mut nesting_level = 0;
+    pub fn next_cloze(&mut self) -> Result<Option<Vec<ClozeMatch>>, LibraryError> {
         let mut all_clozes = Vec::new();
         let mut current_clozes = Vec::new();
 
         loop {
             let cursor_start = self.s.cursor();
             match self.s.eat() {
-                // Comment
-                Some('<') if self.s.eat_if("!---") => {
-                    self.s.eat_until("--->");
+                // HTML comment (`<!-- ... -->`, including `<!--- ... --->`)
+                Some('<') if self.s.eat_if("!--") => {
+                    self.s.eat_until("-->");
+                    self.s.eat_if("-->");
                 }
                 // Escaped character
                 Some('\\') => {
-                    self.s.eat(); // Consume backslash
+                    self.s.eat(); // Consume escaped character
                 }
                 // Handle math mode transitions
                 Some('$') if !self.math_mode => {
@@ -48,6 +52,16 @@ impl<'a> ClozeParser<'a> {
                 Some('`') if self.math_mode && self.s.eat_if("``") => {
                     self.math_mode = false;
                 }
+                // Skip non-math fenced code blocks
+                Some('`') if !self.math_mode && self.s.eat_if("``") => {
+                    self.s.eat_until("```");
+                    self.s.eat_if("```");
+                }
+                // Skip inline code spans (only outside math mode)
+                Some('`') if !self.math_mode => {
+                    self.s.eat_until(|c| c == '`' || c == '\n');
+                    self.s.eat_if('`');
+                }
                 // Handle cloze opening
                 Some('{') if self.s.eat_if('{') && !self.math_mode => {
                     let mut settings = None;
@@ -62,26 +76,27 @@ impl<'a> ClozeParser<'a> {
                                 self.s.eat();
                             }
                         }
-                        settings = Some(settings_start_idx..self.s.cursor());
+                        let settings_end_idx = self.s.cursor();
+                        self.s.eat_if(']');
+                        settings = Some(settings_start_idx..settings_end_idx);
                     }
                     let cursor_end = self.s.cursor();
                     current_clozes.push((
-                        cursor_start..settings.clone().map_or(cursor_end, |x| x.end + 1),
+                        cursor_start..cursor_end,
                         settings.filter(|x| !x.is_empty()).unwrap_or_default(),
                     ));
                 }
                 // Handle cloze closing
                 Some('}') if self.s.eat_if('}') && !self.math_mode => {
-                    nesting_level -= 1;
                     if let Some((opener_range, settings)) = current_clozes.pop() {
                         all_clozes.push(ClozeMatch {
                             start_match: opener_range,
                             end_match: cursor_start..self.s.cursor(),
-                            settings_match: settings.clone(),
+                            settings_match: settings,
                         });
-                    }
-                    if nesting_level == 0 {
-                        break;
+                        if current_clozes.is_empty() {
+                            break;
+                        }
                     }
                 }
                 Some(_) => {}
@@ -91,15 +106,18 @@ impl<'a> ClozeParser<'a> {
             }
         }
 
+        if !current_clozes.is_empty() {
+            return Err(LibraryError::Delimiter(
+                DelimiterErrorKind::EndMatchNotFound {
+                    src: self.input.to_string(),
+                },
+            ));
+        }
         if all_clozes.is_empty() {
-            None
+            Ok(None)
         } else {
-            assert!(
-                current_clozes.is_empty(),
-                "unclosed clozes: {current_clozes:?}"
-            );
             all_clozes.sort_by_key(|x| x.start_match.start);
-            Some(all_clozes)
+            Ok(Some(all_clozes))
         }
     }
 }
@@ -115,7 +133,7 @@ mod tests {
         let input = "Test {{basic}} cloze";
         let mut parser = ClozeParser::new(input);
         let mut all_clozes = Vec::new();
-        while let Some(cloze) = parser.next_cloze() {
+        while let Some(cloze) = parser.next_cloze().unwrap() {
             all_clozes.push(cloze);
         }
         assert_eq!(
@@ -133,7 +151,7 @@ mod tests {
         let input = "Test {{[] basic}} cloze";
         let mut parser = ClozeParser::new(input);
         let mut all_clozes = Vec::new();
-        while let Some(cloze) = parser.next_cloze() {
+        while let Some(cloze) = parser.next_cloze().unwrap() {
             all_clozes.push(cloze);
         }
         assert_eq!(
@@ -151,7 +169,7 @@ mod tests {
         let input = "Test <!--- {{[] basic}} cloze ---> word";
         let mut parser = ClozeParser::new(input);
         let mut all_clozes = Vec::new();
-        while let Some(cloze) = parser.next_cloze() {
+        while let Some(cloze) = parser.next_cloze().unwrap() {
             all_clozes.push(cloze);
         }
         let expected: Vec<Vec<ClozeMatch>> = vec![];
@@ -163,7 +181,7 @@ mod tests {
         let input = "Test \\{{[] basic}} cloze";
         let mut parser = ClozeParser::new(input);
         let mut all_clozes = Vec::new();
-        while let Some(cloze) = parser.next_cloze() {
+        while let Some(cloze) = parser.next_cloze().unwrap() {
             all_clozes.push(cloze);
         }
         let expected: Vec<Vec<ClozeMatch>> = vec![];
@@ -175,7 +193,7 @@ mod tests {
         let input = "Test \\{{ test";
         let mut parser = ClozeParser::new(input);
         let mut all_clozes = Vec::new();
-        while let Some(cloze) = parser.next_cloze() {
+        while let Some(cloze) = parser.next_cloze().unwrap() {
             all_clozes.push(cloze);
         }
         let expected: Vec<Vec<ClozeMatch>> = vec![];
@@ -187,7 +205,7 @@ mod tests {
         let input = "Test {{[o:1] $ \\$ 3^{2^{2}}$}} complex";
         let mut parser = ClozeParser::new(input);
         let mut all_clozes = Vec::new();
-        while let Some(cloze) = parser.next_cloze() {
+        while let Some(cloze) = parser.next_cloze().unwrap() {
             all_clozes.push(cloze);
         }
         assert_eq!(
@@ -205,7 +223,7 @@ mod tests {
         let input = "Test {{[o:1] outer {{inner}}}} complex";
         let mut parser = ClozeParser::new(input);
         let mut all_clozes = Vec::new();
-        while let Some(cloze) = parser.next_cloze() {
+        while let Some(cloze) = parser.next_cloze().unwrap() {
             all_clozes.push(cloze);
         }
         assert_eq!(
@@ -230,7 +248,7 @@ mod tests {
         let input = "Test {{[o:1] outer {{inner}} {{sibling}}}} complex";
         let mut parser = ClozeParser::new(input);
         let mut all_clozes = Vec::new();
-        while let Some(cloze) = parser.next_cloze() {
+        while let Some(cloze) = parser.next_cloze().unwrap() {
             all_clozes.push(cloze);
         }
         assert_eq!(
@@ -260,7 +278,7 @@ mod tests {
         let input = "Test $$\n  x = {{2}}\n$$ {{content}} end";
         let mut parser = ClozeParser::new(input);
         let mut all_clozes = Vec::new();
-        while let Some(cloze) = parser.next_cloze() {
+        while let Some(cloze) = parser.next_cloze().unwrap() {
             all_clozes.push(cloze);
         }
         assert_eq!(
@@ -278,7 +296,7 @@ mod tests {
         let input = "Test ```math\nx = {{2}}\n``` {{content}} end";
         let mut parser = ClozeParser::new(input);
         let mut all_clozes = Vec::new();
-        while let Some(cloze) = parser.next_cloze() {
+        while let Some(cloze) = parser.next_cloze().unwrap() {
             all_clozes.push(cloze);
         }
         assert_eq!(
@@ -296,7 +314,7 @@ mod tests {
         let input = "Test {{}} end";
         let mut parser = ClozeParser::new(input);
         let mut all_clozes = Vec::new();
-        while let Some(cloze) = parser.next_cloze() {
+        while let Some(cloze) = parser.next_cloze().unwrap() {
             all_clozes.push(cloze);
         }
         assert_eq!(
@@ -307,5 +325,28 @@ mod tests {
                 settings_match: Range::default(),
             },]]
         );
+    }
+
+    #[test]
+    fn test_unclosed_cloze_returns_err_instead_of_panicking() {
+        let mut parser = ClozeParser::new("{{valid}} {{unclosed");
+        assert!(parser.next_cloze().unwrap().is_some());
+        assert!(parser.next_cloze().is_err());
+
+        let mut parser = ClozeParser::new("{{[unclosed_settings");
+        assert!(parser.next_cloze().is_err());
+    }
+
+    #[test]
+    fn test_html_comment_and_code_skipped() {
+        let input = "<!-- {{a}} --> `{{b}}` ```rust\n{{c}}\n``` {{d}}";
+        let mut parser = ClozeParser::new(input);
+        let mut all_clozes = Vec::new();
+        while let Some(cloze) = parser.next_cloze().unwrap() {
+            all_clozes.push(cloze);
+        }
+        assert_eq!(all_clozes.len(), 1);
+        let m = &all_clozes[0][0];
+        assert_eq!(&input[m.start_match.end..m.end_match.start], "d");
     }
 }

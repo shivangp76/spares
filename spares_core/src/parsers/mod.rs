@@ -220,8 +220,10 @@ pub trait Parseable: Send + Sync {
     fn extract_comment<'a>(&self, data: &'a str) -> &'a str;
 
     fn get_image_occlusions(&self, data: &str) -> Result<Vec<ImageOcclusionMatch>, LibraryError> {
-        let start = self.construct_comment("spares: image occlusion start");
-        let end = self.construct_comment("spares: image occlusion end");
+        let start_comment = self.construct_comment("spares: image occlusion start");
+        let end_comment = self.construct_comment("spares: image occlusion end");
+        let start = fancy_regex::escape(&start_comment);
+        let end = fancy_regex::escape(&end_comment);
         let regex_string = format!("(?s){}(.*?)\n{}?", start, end);
         let image_occlusion_regex = get_or_compile_regex(&regex_string).unwrap();
         let image_occlusions = image_occlusion_regex

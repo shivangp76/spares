@@ -407,9 +407,7 @@
 //!   - Example: `-tag=history` or `not tag=history`
 //!   - `field!=value` is short for `-field=value`, as in `c.state!=0`.
 //! - **Logical Operators:** `and`, `or` (also `AND`, `OR`). `and`, whether written or implied by a
-//!   space, binds tighter than `or`, so `a or b c` means `a or (b and c)`. Before October 2026 they
-//!   bound equally from left to right, so a query mixing them without parentheses may now match
-//!   differently.
+//!   space, binds tighter than `or`, so `a or b c` means `a or (b and c)`.
 //! - **Grouping:** Use parentheses for grouping expressions.
 //! - **Spaces** may go around a comparison, so `c.due <= today` is the same as `c.due<=today`.
 //!

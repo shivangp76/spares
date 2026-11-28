@@ -87,25 +87,22 @@ fn test_reparse_matches_inherit() {
 }
 
 /// With an external overlapper config, `add_order_to_note_data` produces overlapper-grouped
-/// cards (what the DB stores), while re-parsing the rebuilt note data with *no* overlapper
-/// (what file generation did before this change) yields independent per-cloze cards. This is
-/// the inconsistency the precomputed-cards reuse fixes: file generation now matches the DB.
+/// cards (what the DB stores), and re-parsing the stored note data via `get_cards` reproduces
+/// those overlapper cards using the active overlapper config.
 #[test]
-fn test_ov_notes_diverge_without_overlapper_reparse() {
+fn test_ov_notes_reparse_preserves_overlapper_cards() {
     let data = "{{[ov:]a}}{{[ov:]b}}{{[ov:]c}}{{[ov:]d}}";
     let parser: Box<dyn Parseable> = Box::new(MarkdownParser::new());
     let (new_data, db_cards) =
         add_order_to_note_data(parser.as_ref(), data, Some(&OverlapperConfig::default())).unwrap();
 
-    // The stored note data keeps the ov: markers, so a plain re-parse regresses to independent
-    // cards — proving the DB cards cannot be reproduced without passing them explicitly.
     assert!(new_data.contains("ov:"));
-    let old_file_gen_cards = get_cards(parser.as_ref(), None, &new_data, false, true).unwrap();
+    let reparsed_cards = get_cards(parser.as_ref(), None, &new_data, false, true).unwrap();
 
-    assert_eq!(db_cards.len(), old_file_gen_cards.len());
-    assert_ne!(
-        db_cards[0].data, old_file_gen_cards[0].data,
-        "overlapper cards should group clozes; the no-overlapper re-parse must not match"
+    assert_eq!(db_cards.len(), reparsed_cards.len());
+    assert_eq!(
+        db_cards[0].data, reparsed_cards[0].data,
+        "re-parsing an overlapper note via get_cards must reproduce its overlapper cards"
     );
 }
 
