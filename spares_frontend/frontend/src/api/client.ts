@@ -81,7 +81,11 @@ import { loginPath } from "../login";
 import { DEMO, demoNeedsServer } from "../demo";
 import { isGatewayError, reportServerReachable } from "./reachability";
 
-import { credentialsKey as STORAGE_KEY, copyAccount, requireCopyAccount } from "../local/copyScope";
+import {
+  credentialsKey as STORAGE_KEY,
+  copyAccount,
+  requireCopyAccount,
+} from "../local/copyScope";
 
 /**
  * The host the web app talks to: the one that serves it. The host only takes requests from its
@@ -94,10 +98,7 @@ export function hostUrl(): string {
 export function getCredentials(): Credentials {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (!raw) throw new Error("Not authenticated");
-  const credentials = JSON.parse(raw) as Partial<Credentials>;
-  // A session from before account IDs logs in again, which records one
-  if (!credentials.accountId) throw new Error("Not authenticated");
-  return credentials as Credentials;
+  return JSON.parse(raw) as Credentials;
 }
 
 /**
@@ -121,7 +122,11 @@ export async function login(
     csrf_token: string;
     user: { id: string; name: string };
   };
-  return { csrfToken: body.csrf_token, user: body.user.name, accountId: body.user.id };
+  return {
+    csrfToken: body.csrf_token,
+    user: body.user.name,
+    accountId: body.user.id,
+  };
 }
 
 /** Ends the session on the host, then forgets the credentials. */
@@ -377,8 +382,10 @@ async function throwIfNotOk(res: Response, label: string): Promise<void> {
       diagnostics = {
         code: body.code,
         source: typeof body.source === "string" ? body.source : undefined,
-        spans: body.spans.filter((s): s is [number, number] =>
-          Array.isArray(s) && s.length === 2 && s.every(Number.isSafeInteger)),
+        spans: body.spans.filter(
+          (s): s is [number, number] =>
+            Array.isArray(s) && s.length === 2 && s.every(Number.isSafeInteger),
+        ),
       };
     }
     if (typeof body.message === "string") message = body.message;
@@ -940,7 +947,11 @@ export async function removeSyncDevice(replica: number): Promise<void> {
 
 /** A note a sync could not merge on its own (`spares_core::sync::conflicts`). Texts have card ids
     in place of card orders (`o:c40` is card 40), so the same card reads the same on both sides. */
-export interface ChangedPassage { line: number; removed: string; added: string }
+export interface ChangedPassage {
+  line: number;
+  removed: string;
+  added: string;
+}
 
 export interface SyncConflict {
   local_changes?: ChangedPassage[] | null;
@@ -1830,7 +1841,8 @@ export async function signUp(request: {
   password: string;
   invite?: string;
 }): Promise<
-  { csrfToken: string; user: string; accountId: string } | { verify: true; message: string }
+  | { csrfToken: string; user: string; accountId: string }
+  | { verify: true; message: string }
 > {
   const label = "Sign up";
   const res = await send(label, `${hostUrl()}/api/auth/signup`, {
@@ -1851,7 +1863,11 @@ export async function signUp(request: {
   };
   if (body.verify)
     return { verify: true, message: body.message ?? "Check your email." };
-  return { csrfToken: body.csrf_token!, user: body.user!.name, accountId: body.user!.id };
+  return {
+    csrfToken: body.csrf_token!,
+    user: body.user!.name,
+    accountId: body.user!.id,
+  };
 }
 
 /** Emails a link to reset the password of the account with this address, if there is one. */
