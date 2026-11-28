@@ -112,7 +112,7 @@ export default function SettingsPage() {
       <CollectionSettings />
 
       <h2 className="settings-heading">Web app</h2>
-      <p className="field-hint" style={{ marginTop: -8, marginBottom: 12 }}>
+      <p className="field-hint" style={{ marginBottom: 12 }}>
         Synced across your browsers in the collection&apos;s settings (
         <code>[web]</code>).
       </p>
@@ -262,7 +262,7 @@ export default function SettingsPage() {
       </fieldset>
 
       <h2 className="settings-heading">This browser</h2>
-      <p className="field-hint" style={{ marginTop: -8, marginBottom: 12 }}>
+      <p className="field-hint" style={{ marginBottom: 12 }}>
         Kept on this browser only.
       </p>
 
