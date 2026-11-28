@@ -200,6 +200,7 @@ function noteColumns(
     {
       id: "cards",
       label: "Cards",
+      sortField: "c.count",
       hideNarrow: true,
       render: (note) => note.card_count,
     },
@@ -1078,10 +1079,7 @@ export default function NotesPage() {
                   ))}
                   {displayedNotes.length === 0 && (
                     <tr>
-                      <td
-                        colSpan={columns.length + 1}
-                        className="empty-state"
-                      >
+                      <td colSpan={columns.length + 1} className="empty-state">
                         {searchResults === null && page === 1 ? (
                           <>
                             No notes yet.{" "}

@@ -26,8 +26,14 @@ import {
   listKeywords,
   searchNotesPage,
 } from "./api/client";
-import { keywordRanges, type KeywordRanges, visibleKeywordMarks, keywordOwners } from "./keywordDecorations";
+import {
+  keywordRanges,
+  type KeywordRanges,
+  visibleKeywordMarks,
+  keywordOwners,
+} from "./keywordDecorations";
 import { inheritAt, linkArgsAt, linkAt } from "./typstRefs";
+import { quoteSearchValue } from "./searchCompletion";
 import { formatNoteId, parseNoteId } from "./utils";
 
 /**
@@ -45,15 +51,20 @@ const KEYWORDS_MAX_AGE_MS = 30_000;
 function indexKeywords(list: [number, string][]) {
   return { list, owners: keywordOwners(list) };
 }
-let keywords: { at: number; list: Promise<ReturnType<typeof indexKeywords>> } | null = null;
+let keywords: {
+  at: number;
+  list: Promise<ReturnType<typeof indexKeywords>>;
+} | null = null;
 
 function allKeywords() {
   if (!keywords || Date.now() - keywords.at > KEYWORDS_MAX_AGE_MS) {
-    const list = listKeywords().then(indexKeywords).catch(() => {
-      // Offline or failed: none, and asked again next time
-      keywords = null;
-      return indexKeywords([]);
-    });
+    const list = listKeywords()
+      .then(indexKeywords)
+      .catch(() => {
+        // Offline or failed: none, and asked again next time
+        keywords = null;
+        return indexKeywords([]);
+      });
     keywords = { at: Date.now(), list };
   }
   return keywords.list;
@@ -92,7 +103,9 @@ const LINK_RELATIONS = [
   { rel: "related", detail: "neither builds on the other" },
 ];
 
-function linkRelationCompletions(context: CompletionContext): CompletionResult | null {
+function linkRelationCompletions(
+  context: CompletionContext,
+): CompletionResult | null {
   const line = context.state.doc.lineAt(context.pos);
   const at = linkArgsAt(line.text.slice(0, context.pos - line.from));
   if (!at) return null;
@@ -106,7 +119,12 @@ function linkRelationCompletions(context: CompletionContext): CompletionResult |
         type: "property",
         // Closes the arguments, taking the `)` the editor may have closed them with, and goes on
         // to the keyword inside the brackets
-        apply: (view: EditorView, _completion: Completion, from: number, to: number) => {
+        apply: (
+          view: EditorView,
+          _completion: Completion,
+          from: number,
+          to: number,
+        ) => {
           const end = view.state.sliceDoc(to, to + 1) === ")" ? to + 1 : to;
           view.dispatch({
             changes: { from, to: end, insert },
@@ -161,7 +179,14 @@ async function inheritCompletions(
   }
   // Nothing typed yet: wait for the id or some of the note's text
   if (at.text === "" && !context.explicit) return null;
-  const words = at.text.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  // Quote logical keywords (`and`, `or`, `not`) so free text typed after `inh:` never fails to parse.
+  const words = at.text
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(quoteSearchValue)
+    .join(" ");
   const [byId, found] = await Promise.all([
     /^[a-z]{1,6}$/i.test(at.text)
       ? getNote(parseNoteId(at.text) ?? -1).catch(() => null)
@@ -173,7 +198,10 @@ async function inheritCompletions(
       : Promise.resolve([]),
   ]);
   if (context.aborted) return null;
-  const notes = [...(byId ? [byId] : []), ...found.filter((n) => n.id !== byId?.id)];
+  const notes = [
+    ...(byId ? [byId] : []),
+    ...found.filter((n) => n.id !== byId?.id),
+  ];
   return {
     from,
     // Matched by id or text on the server, so not filtered again by the id typed
@@ -222,12 +250,23 @@ function duplicateKeywords(noteId: number | null): Extension {
       }
       update(update: ViewUpdate) {
         if (!this.owners) return;
-        const loaded = update.transactions.some(t => t.effects.some(e => e.is(keywordsLoaded)));
+        const loaded = update.transactions.some((t) =>
+          t.effects.some((e) => e.is(keywordsLoaded)),
+        );
         if (loaded || update.docChanged) {
-          this.ranges = keywordRanges(update.state.doc, this.owners, noteId,
-            loaded || !this.ranges ? undefined : { ranges: this.ranges, changes: update.changes });
+          this.ranges = keywordRanges(
+            update.state.doc,
+            this.owners,
+            noteId,
+            loaded || !this.ranges
+              ? undefined
+              : { ranges: this.ranges, changes: update.changes },
+          );
         }
-        if (this.ranges && (loaded || update.docChanged || update.viewportChanged)) {
+        if (
+          this.ranges &&
+          (loaded || update.docChanged || update.viewportChanged)
+        ) {
           const { from, to } = update.view.viewport;
           this.decorations = visibleKeywordMarks(this.ranges, from, to);
         }
@@ -248,7 +287,11 @@ function duplicateKeywords(noteId: number | null): Extension {
 function oursAt(context: CompletionContext): boolean {
   const line = context.state.doc.lineAt(context.pos);
   const before = line.text.slice(0, context.pos - line.from);
-  return linkAt(before) !== null || linkArgsAt(before) !== null || inheritAt(before) !== null;
+  return (
+    linkAt(before) !== null ||
+    linkArgsAt(before) !== null ||
+    inheritAt(before) !== null
+  );
 }
 
 /** The Typst language's own completion (its functions and names), everywhere else. */
@@ -270,7 +313,12 @@ async function typstCompletions(
 export function typstNoteCompletion(noteId: number | null): Extension {
   return [
     autocompletion({
-      override: [linkCompletions, linkRelationCompletions, inheritCompletions, typstCompletions],
+      override: [
+        linkCompletions,
+        linkRelationCompletions,
+        inheritCompletions,
+        typstCompletions,
+      ],
     }),
     vimCompletionKeys,
     duplicateKeywords(noteId),

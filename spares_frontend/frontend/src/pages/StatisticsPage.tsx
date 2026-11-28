@@ -30,11 +30,13 @@ import {
 } from "../components/charts/chartData";
 import Histogram from "../components/charts/Histogram";
 import RecentSearches from "../components/RecentSearches";
+import SavedSearches from "../components/SavedSearches";
 import SearchInput from "../components/SearchInput";
 import ReviewHeatmap from "../components/ReviewHeatmap";
 import { useAuth } from "../hooks/useAuth";
 import { useCardStates } from "../hooks/useCardStates";
 import { useRecentSearches } from "../hooks/useRecentSearches";
+import { useSavedSearches } from "../hooks/useSavedSearches";
 import { runOnServer, useLocalStatus } from "../local/copy";
 import {
   type AnswerGroup,
@@ -1846,6 +1848,7 @@ export default function StatisticsPage() {
     save: saveRecent,
     remove: removeRecent,
   } = useRecentSearches("spares_statistics_recent_searches");
+  const savedSearches = useSavedSearches();
 
   const [date, setDate] = useState(() => toDateInputValue(new Date()));
   const [queryInput, setQueryInput] = useState("");
@@ -1965,6 +1968,7 @@ export default function StatisticsPage() {
           </button>
         )}
       </div>
+      <SavedSearches searches={savedSearches} onSelect={applyQuery} />
       <RecentSearches
         recent={recent}
         onSelect={applyQuery}

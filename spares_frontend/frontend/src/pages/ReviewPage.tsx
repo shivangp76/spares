@@ -55,6 +55,7 @@ import { RedoIcon, UndoIcon } from "../components/Icons";
 import FindInQueue from "../components/QueuePositions";
 import RecentSearches from "../components/RecentSearches";
 import SearchInput, { type SearchInputError } from "../components/SearchInput";
+import { quoteSearchString } from "../searchCompletion";
 import {
   TypedAnswerInputs,
   TypedAnswerResult,
@@ -1863,7 +1864,9 @@ export default function ReviewPage() {
 
   async function browseKeyword(keyword: string) {
     try {
-      const notes = await searchNotes(`linked_to_keyword="${keyword}"`);
+      const notes = await searchNotes(
+        `linked_to_keyword=${quoteSearchString(keyword)}`,
+      );
       setKeywordResults({ keyword, notes });
     } catch (e) {
       setStatus(errorMessage(e));
