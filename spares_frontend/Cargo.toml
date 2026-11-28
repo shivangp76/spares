@@ -1,6 +1,7 @@
 [package]
 name = "spares_frontend"
 version = "0.0.1-alpha.1"
+publish = false
 description = "A utility to launch the spares frontend"
 authors.workspace = true
 edition.workspace = true

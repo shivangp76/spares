@@ -1,6 +1,7 @@
 [package]
 name = "spares_cli"
 version = "0.0.1-alpha.1"
+publish = false
 description = "A CLI to interface with spares"
 authors.workspace = true
 edition.workspace = true

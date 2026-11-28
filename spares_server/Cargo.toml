@@ -1,6 +1,7 @@
 [package]
 name = "spares_server"
 version = "0.0.1-alpha.1"
+publish = false
 description = "A server to facilitate interacting with spares"
 authors.workspace = true
 edition.workspace = true

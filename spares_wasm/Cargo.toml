@@ -1,6 +1,7 @@
 [package]
 name = "spares_wasm"
 version = "0.0.1-alpha.1"
+publish = false
 description = "spares in a browser: a copy of the collection that works offline and syncs"
 authors.workspace = true
 edition.workspace = true
