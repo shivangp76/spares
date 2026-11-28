@@ -254,7 +254,7 @@ impl ReviewLogKind {
 /// Whatever its relation, a link is shown with its note, matched to a keyword and found by
 /// `linked_to_note` and the other link searches. The relation only decides what builds on what:
 /// which cards wait for which in the queue (`new_after_linked_notes`,
-/// `reviews_after_linked_notes`, `new_order = "unblocking"`), the walks of `prerequisite_of` and
+/// `reviews_after_linked_notes`, the order notes are learned in), the walks of `prerequisite_of` and
 /// `dependent_of`, the note graph's arrows and a goal's projection. Those all read the
 /// `note_prerequisite` view, which turns every link into a (note, prerequisite) pair. New code
 /// that asks what a note builds on reads that view too, not `note_link`.
