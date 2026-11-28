@@ -48,34 +48,37 @@ pub struct YearRecap {
     pub top_tags: Vec<(String, u32)>,
 }
 
-/// A review: when, its rating, its card's state before it, and the seconds it took.
-type Row = (i64, Option<i64>, i64, i64);
+/// A review: when, its rating, its card's state before it, the seconds it took, and its scheduler.
+type Row = (i64, Option<i64>, i64, i64, String);
 
 /// The recap of `year` (or, if `None`, the latest year with reviews, else this one).
 pub async fn year_recap(
     db: &SqlitePool,
     year: Option<i32>,
+    tz: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<YearRecap, Error> {
     let config = read_external_config()?;
-    let zone = Zone::from_config(&config);
+    let zone = match tz {
+        Some(tz) => Zone::parse(Some(tz), config.day_starts_at)?,
+        None => Zone::from_config(&config),
+    };
     let sql_error = |e| Error::Sqlx { source: e };
     let review = ReviewLogKind::Review as u8;
 
-    let (first, last): (Option<i64>, Option<i64>) = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT MIN(reviewed_at), MAX(reviewed_at) FROM review_log WHERE kind = {review}"
+    let review_times: Vec<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT reviewed_at FROM review_log WHERE kind = {review}"
     )))
-    .fetch_one(db)
+    .fetch_all(db)
     .await
     .map_err(sql_error)?;
-    let year_of = |at: Option<i64>| {
-        at.and_then(|at| DateTime::from_timestamp(at, 0))
-            .map(|at| zone.date(at).year())
-    };
-    let years: Vec<i32> = match (year_of(first), year_of(last)) {
-        (Some(first), Some(last)) => (first..=last).rev().collect(),
-        _ => Vec::new(),
-    };
+    let mut year_set = BTreeSet::new();
+    for at in review_times {
+        if let Some(dt) = DateTime::from_timestamp(at, 0) {
+            year_set.insert(zone.date(dt).year());
+        }
+    }
+    let years: Vec<i32> = year_set.into_iter().rev().collect();
     let year = year
         .or_else(|| years.first().copied())
         .unwrap_or_else(|| zone.date(now).year());
@@ -86,7 +89,7 @@ pub async fn year_recap(
 
     let seconds = capped_answer_seconds("rl", config.maximum_answer_time.map(|d| d.num_seconds()));
     let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT rl.reviewed_at, rl.rating, rl.previous_state, {seconds}
+        "SELECT rl.reviewed_at, rl.rating, rl.previous_state, {seconds}, rl.scheduler_name
          FROM review_log rl
          WHERE rl.kind = {review} AND rl.reviewed_at >= ? AND rl.reviewed_at < ?"
     )))
@@ -131,20 +134,27 @@ fn summarize(rows: &[Row], zone: Zone) -> YearRecap {
     let mut days = BTreeSet::new();
     let mut seconds = 0i64;
     let (mut in_review, mut recalled) = (0u32, 0u32);
-    for &(at, rating, previous_state, answer_seconds) in rows {
+    let mut failing_by_scheduler = std::collections::HashMap::<&str, Vec<u32>>::new();
+    for (at, rating, previous_state, answer_seconds, scheduler_name) in rows {
         recap.reviews += 1;
-        seconds += answer_seconds.max(0);
-        let role = u32::try_from(previous_state).ok().and_then(state_role);
+        seconds += (*answer_seconds).max(0);
+        let role = u32::try_from(*previous_state).ok().and_then(state_role);
         if role == Some(StateRole::New) {
             recap.cards_learned += 1;
         }
         if role == Some(StateRole::Review) {
             in_review += 1;
-            if rating.is_some_and(|r| r > 1) {
+            let failing = failing_by_scheduler
+                .entry(scheduler_name.as_str())
+                .or_insert_with(|| {
+                    crate::schedulers::get_scheduler_from_string(scheduler_name)
+                        .map_or_else(|_| vec![1], |s| s.failing_ratings().clone())
+                });
+            if rating.is_some_and(|r| u32::try_from(r).is_ok_and(|r| !failing.contains(&r))) {
                 recalled += 1;
             }
         }
-        if let Some(at) = DateTime::from_timestamp(at, 0) {
+        if let Some(at) = DateTime::from_timestamp(*at, 0) {
             days.insert(zone.date(at));
         }
     }
@@ -193,12 +203,12 @@ mod tests {
         let zone = Zone::parse(Some("UTC"), 4).unwrap();
         let rows = [
             // A new card learned, then reviewed on three days in a row, then after a gap
-            (at("2026-03-01", 12), Some(3), 0, 30),
-            (at("2026-03-02", 12), Some(3), 2, 30),
-            (at("2026-03-03", 12), Some(1), 2, 30),
+            (at("2026-03-01", 12), Some(3), 0, 30, "fsrs".to_string()),
+            (at("2026-03-02", 12), Some(3), 2, 30, "fsrs".to_string()),
+            (at("2026-03-03", 12), Some(1), 2, 30, "fsrs".to_string()),
             // Before 4 AM, so still the 3rd's day of study
-            (at("2026-03-04", 3), Some(3), 3, 30),
-            (at("2026-03-10", 12), Some(4), 2, 60),
+            (at("2026-03-04", 3), Some(3), 3, 30, "fsrs".to_string()),
+            (at("2026-03-10", 12), Some(4), 2, 60, "fsrs".to_string()),
         ];
         let recap = summarize(&rows, zone);
         assert_eq!(recap.reviews, 5);
@@ -233,7 +243,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        let recap = year_recap(&pool, None, now).await.unwrap();
+        let recap = year_recap(&pool, None, None, now).await.unwrap();
         let reviewed: u32 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM review_log WHERE reviewed_at >= ? AND reviewed_at < ?",
         )
@@ -256,7 +266,7 @@ mod tests {
         assert_ne!(recap.years, Vec::<i32>::new());
         assert_eq!(by_name(&recap.top_tags).get("geo"), Some(&recap.reviews));
         assert_eq!(recap.top_tags.len(), 1);
-        let empty = year_recap(&pool, Some(1999), now).await.unwrap();
+        let empty = year_recap(&pool, Some(1999), None, now).await.unwrap();
         assert_eq!(
             (empty.reviews, empty.longest_streak, empty.retention),
             (0, 0, None)

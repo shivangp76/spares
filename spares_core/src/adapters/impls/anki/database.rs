@@ -210,6 +210,7 @@ pub struct AnkiNote {
     pub keywords: Vec<String>,
     pub custom_data: Map<String, Value>,
     pub tags: Vec<String>,
+    pub is_suspended: bool,
 }
 
 impl AnkiNote {
@@ -243,8 +244,7 @@ pub async fn db_row_to_request(
         .fetch_all(pool)
         .await
         .map_err(|e| Error::Sqlx { source: e })?;
-    assert!(!card_rows.is_empty());
-    let is_suspended = card_rows.into_iter().any(|c| c.queue == -1);
+    let is_suspended = !card_rows.is_empty() && card_rows.into_iter().any(|c| c.queue == -1);
     Ok(anki_note_from_fields(
         row.id,
         &row.flds,
@@ -341,12 +341,17 @@ pub fn anki_note_from_fields(
     }
 
     AnkiNote {
-        parser_name: spares_parser_name_string,
+        parser_name: if spares_parser_name_string.trim().is_empty() {
+            "markdown".to_string()
+        } else {
+            spares_parser_name_string
+        },
         spares_id,
         note_data,
         keywords,
         custom_data,
         tags,
+        is_suspended,
     }
 }
 

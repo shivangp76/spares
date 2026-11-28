@@ -53,7 +53,7 @@ pub use database::AnkiNote;
 mod types;
 mod utils;
 
-const SPARES_KEYWORDS_FIELD_NAME: &str = "KEYWORDS";
+const SPARES_KEYWORDS_FIELD_NAME: &str = "Keywords";
 const SPARES_ID_FIELD_NAME: &str = "SparesId";
 const SPARES_PARSER_NAME_FIELD_NAME: &str = "SparesParserName";
 const ANKI_ADAPTER_NAME: &str = "anki";
@@ -193,14 +193,18 @@ impl SrsAdapter for AnkiAdapter {
         ANKI_ADAPTER_NAME
     }
 
+    #[cfg(not(target_family = "wasm"))]
     async fn migrate(
         &mut self,
+        server_client: &Client,
         base_url: &str,
         spares_pool: &SqlitePool,
         migration_function: Option<MigrationFunc>,
         dry_run: bool,
     ) -> Result<(), Error> {
-        let client = Client::new();
+        // Local AnkiConnect uses its own unauthenticated client; spares_server calls use
+        // `server_client`, which carries the user's Bearer token.
+        let anki_client = Client::new();
 
         // Add the fields spares reads to Anki's `Basic` note type, if needed
         if !dry_run {
@@ -214,7 +218,7 @@ impl SrsAdapter for AnkiAdapter {
             params,
             version: 6,
         };
-        let model_field_names_value = execute_request(&api_request, &client).await?;
+        let model_field_names_value = execute_request(&api_request, &anki_client).await?;
         let model_field_names: Vec<String> =
             serde_json::from_value(model_field_names_value.clone()).map_err(|e| {
                 Error::Library(LibraryError::Adapter(AdapterErrorKind::Custom {
@@ -231,7 +235,7 @@ impl SrsAdapter for AnkiAdapter {
                 if dry_run {
                     println!("Would add the field {field} to Anki's Basic note type");
                 } else {
-                    create_field(field, &client).await?;
+                    create_field(field, &anki_client).await?;
                 }
             }
         }
@@ -247,7 +251,7 @@ impl SrsAdapter for AnkiAdapter {
             AnkiAdapter::database_to_requests(anki_db_path.as_path(), migration_function).await?;
         let row_count = parse_note_requests.len();
         println!("Row count: {}", row_count);
-        let notes_responses = create_notes(&client, base_url, parse_note_requests, dry_run)
+        let notes_responses = create_notes(server_client, base_url, parse_note_requests, dry_run)
             .await
             .map_err(|e| {
                 Error::Library(LibraryError::Adapter(AdapterErrorKind::Custom {
@@ -289,7 +293,7 @@ impl SrsAdapter for AnkiAdapter {
         let start = Instant::now();
         let mut adapter = AnkiAdapter::default();
         adapter
-            .add_spares_id(&notes_responses, &client, dry_run)
+            .add_spares_id(&notes_responses, &anki_client, dry_run)
             .await?;
         let duration = start.elapsed();
         println!("Add SparesId to Anki duration: {:?}", duration);

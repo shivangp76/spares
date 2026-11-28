@@ -17,6 +17,7 @@ use crate::Error;
 use crate::LibraryError;
 use crate::ParserErrorKind;
 use crate::adapters::SrsAdapter;
+#[cfg(not(target_family = "wasm"))]
 use crate::adapters::migration::MigrationFunc;
 use crate::api::note::create_notes;
 use crate::api::note::delete_notes;
@@ -277,8 +278,10 @@ impl SrsAdapter for SparesAdapter {
         "spares"
     }
 
+    #[cfg(not(target_family = "wasm"))]
     async fn migrate(
         &mut self,
+        _client: &reqwest::Client,
         _base_url: &str,
         _spares_pool: &SqlitePool,
         _migration_function: Option<MigrationFunc>,

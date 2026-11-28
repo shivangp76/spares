@@ -528,13 +528,26 @@ async fn affected_note_ids(db: &SqlitePool, events: &[Event]) -> Result<Vec<Note
             let payload: RelocateCardsPayload = parse_payload(event)?;
             ids.extend(payload.note_ids());
         }
-        let query = match event.kind {
-            EventType::UpdateTag => Some(r"SELECT note_id FROM note_tag WHERE tag_id = ?"),
-            EventType::UpdateParser => Some(r"SELECT id FROM note WHERE parser_id = ?"),
-            _ => None,
-        };
-        if let (Some(query), Some(id)) = (query, payload.get("id").and_then(|i| i.as_i64())) {
-            let rows: Vec<NoteId> = sqlx::query_scalar(query)
+        if matches!(
+            event.kind,
+            EventType::UpdateTag | EventType::DeleteTag | EventType::CreateTag
+        ) && let Some(id) = payload.get("id").and_then(|i| i.as_i64())
+        {
+            let rows: Vec<NoteId> = sqlx::query_scalar(
+                r"SELECT note_id FROM note_tag WHERE tag_id = ?
+                  UNION
+                  SELECT c.note_id FROM card_tag ct JOIN card c ON c.id = ct.card_id WHERE ct.tag_id = ?",
+            )
+            .bind(id)
+            .bind(id)
+            .fetch_all(db)
+            .await
+            .map_err(|e| Error::Sqlx { source: e })?;
+            ids.extend(rows);
+        } else if event.kind == EventType::UpdateParser
+            && let Some(id) = payload.get("id").and_then(|i| i.as_i64())
+        {
+            let rows: Vec<NoteId> = sqlx::query_scalar(r"SELECT id FROM note WHERE parser_id = ?")
                 .bind(id)
                 .fetch_all(db)
                 .await
