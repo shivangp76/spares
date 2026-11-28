@@ -5110,6 +5110,7 @@ name = "spares_cli"
 version = "0.0.1-alpha.1"
 dependencies = [
  "axum",
+ "blake3",
  "chrono",
  "clap",
  "clap_complete",

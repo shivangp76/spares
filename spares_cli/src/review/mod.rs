@@ -803,7 +803,19 @@ pub(crate) async fn review_cards(
     let mut typed_answers_asked = false;
     // The card rated last, for Previous Card Info
     let mut previous_card_id: Option<CardId> = None;
-    let mut audio_player = AudioPlayer::new(&config.audio_player, config.tts_command.as_deref());
+    // Clips are paths on the host's machine, so with another host they are downloaded from it
+    let clip_host = (!crate::local::is_local_host(base_url)).then(|| {
+        audio::ClipHost::new(
+            base_url,
+            client.clone(),
+            spares_core::config::get_cache_dir().join("audio-clips"),
+        )
+    });
+    let mut audio_player = AudioPlayer::new(
+        &config.audio_player,
+        config.tts_command.as_deref(),
+        clip_host,
+    );
     // The card and side whose audio clips were played last, so each is autoplayed once when shown
     let mut audio_played_for: Option<(CardId, bool)> = None;
 
