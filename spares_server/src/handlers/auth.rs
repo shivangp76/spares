@@ -67,9 +67,10 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .and_then(|v| v.strip_prefix("Bearer "))
 }
 
-/// Routes that a `Scope::Sync` token is permitted to call. Host-control routes such as
-/// `/api/sync/upstream`, `/api/sync/run`, `/api/sync/push-target`, `/api/sync/render`, and
-/// `/api/sync/conflicts` require a full (`Scope::All`) token or web session.
+/// Routes that a `Scope::Sync` token is permitted to call: the sync protocol, plus
+/// `/api/sync/push-target` and `/api/sync/render`, which `spares sync cloud` calls with the token
+/// `spares sync upstream login` mints. Host-control routes such as `/api/sync/upstream`,
+/// `/api/sync/run`, and `/api/sync/conflicts` require a full (`Scope::All`) token or web session.
 fn sync_scope_allowed(path: &str) -> bool {
     matches!(
         path,
@@ -77,6 +78,8 @@ fn sync_scope_allowed(path: &str) -> bool {
             | "/api/sync/pull"
             | "/api/sync/push"
             | "/api/sync/full"
+            | "/api/sync/push-target"
+            | "/api/sync/render"
             | "/api/sync/enroll"
             | "/api/sync/unenroll"
             | "/api/sync/devices"

@@ -1207,8 +1207,9 @@ mod tests {
         assert!(file.contains("spt_secret"), "{file}");
     }
 
-    /// `spares sync cloud` learns where to copy files with its token, and finds the check value
-    /// the answer names in the file it names. The web app's session can't ask.
+    /// `spares sync cloud` learns where to copy files with its token (a sync one, as
+    /// `spares sync upstream login` mints), and finds the check value the answer names in the file
+    /// it names. The web app's session can't ask.
     #[tokio::test]
     #[allow(clippy::too_many_lines, reason = "one scenario")]
     async fn the_push_target_and_render_are_for_device_tokens() {
@@ -1241,6 +1242,7 @@ mod tests {
 
         let mut request = credentials;
         request["name"] = "a CLI".into();
+        request["scope"] = "sync".into();
         let (_, _, body) = send(&router, post("/api/auth/token"), Some(request)).await;
         let token = format!("Bearer {}", body["token"].as_str().unwrap());
         let mut checks = Vec::new();
