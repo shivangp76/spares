@@ -38,6 +38,7 @@ use crate::review::forget_card;
 use crate::review::queue::print_queue_positions;
 use crate::review::review_cards;
 use crate::saved_search::saved_query;
+use crate::search::explain_query;
 use crate::search::print_examples;
 use crate::search::print_fields;
 use crate::search::search;
@@ -195,7 +196,7 @@ pub(crate) async fn handle(
             if explain {
                 print!(
                     "{}",
-                    spares_core::search::explain(&query, QueryReturnItemType::Cards)?
+                    explain_query(query, QueryReturnItemType::Cards, base_url, client).await?
                 );
                 return Ok(());
             }
