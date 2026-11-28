@@ -281,8 +281,6 @@
 //! - `custom_data.x`: the note has an `x`.
 //! - `custom_data.card_key="preflop-hand|SB|K5o|default"`
 //!
-//! Before October 2026, paths were written `custom_data:"$.x.y[1]"`. That form is now an error.
-//!
 //! ### Links
 //!
 //! `linked_to_note=gir` finds the notes that link to note `gir`, and `linked_from_note=gir` the
