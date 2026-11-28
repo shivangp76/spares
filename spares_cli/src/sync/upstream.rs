@@ -49,13 +49,7 @@ async fn answer(response: reqwest::Result<reqwest::Response>, what: &str) -> Res
 }
 
 fn host_name() -> String {
-    std::process::Command::new("hostname")
-        .arg("-s")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "a host".to_string())
+    crate::utils::machine_hostname().unwrap_or_else(|| "a host".to_string())
 }
 
 /// Gets a sync token at the upstream, enrolls this host's copy there (keeping its replica number

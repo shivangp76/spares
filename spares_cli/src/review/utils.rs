@@ -96,16 +96,46 @@ pub(crate) fn open_rendered_file(
             .spawn()
             .map_err(|e| format!("Failed to open rendered file: {}", e));
     }
-    Command::new("open")
-        .arg("--background") // to avoid stealing focus
-        // .arg("--new") // open in a new window instead of a tab
-        .arg(file_path)
+    default_open_command(file_path)
         .stdout(Stdio::null()) // Hide output from terminal
         .stderr(Stdio::null()) // Hide output from terminal
         .spawn()
         .map_err(|e| format!("Failed to open rendered file: {}", e))
     // This won't work because we need the Child to kill it after
     // open::that(file_path).map_err(|e| format!("{}", e))
+}
+
+fn default_open_command(file_path: &Path) -> Command {
+    if cfg!(target_os = "macos") {
+        let mut command = Command::new("open");
+        command.arg("--background").arg(file_path);
+        command
+    } else if cfg!(target_os = "linux") {
+        let program = linux_open_program(
+            std::env::var_os("WSL_DISTRO_NAME").is_some(),
+            crate::utils::command_exists,
+        );
+        let mut command = Command::new(program);
+        command.arg(file_path);
+        command
+    } else {
+        open::commands(file_path)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| {
+                let mut command = Command::new("xdg-open");
+                command.arg(file_path);
+                command
+            })
+    }
+}
+
+fn linux_open_program(is_wsl: bool, has_command: impl Fn(&str) -> bool) -> &'static str {
+    if is_wsl && has_command("wslview") {
+        "wslview"
+    } else {
+        "xdg-open"
+    }
 }
 
 pub(crate) fn close_rendered_file(
@@ -553,18 +583,50 @@ pub(crate) async fn browse_keyword_notes(
     Ok(())
 }
 
+fn linux_clipboard_command(
+    is_wsl: bool,
+    is_wayland: bool,
+    has_command: impl Fn(&str) -> bool,
+) -> Option<(&'static str, &'static [&'static str])> {
+    if is_wsl && has_command("clip.exe") {
+        return Some(("clip.exe", &[]));
+    }
+    if is_wayland && has_command("wl-copy") {
+        return Some(("wl-copy", &[]));
+    }
+    if has_command("xclip") {
+        return Some(("xclip", &["-selection", "clipboard"]));
+    }
+    if has_command("xsel") {
+        return Some(("xsel", &["--clipboard", "--input"]));
+    }
+    if has_command("wl-copy") {
+        return Some(("wl-copy", &[]));
+    }
+    None
+}
+
 fn copy_to_clipboard(text: &str) -> Result<(), String> {
-    let cmd = if cfg!(target_os = "macos") {
-        "pbcopy"
+    let (cmd, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
+        ("pbcopy", &[])
     } else if cfg!(target_os = "linux") {
-        "xclip"
+        linux_clipboard_command(
+            std::env::var_os("WSL_DISTRO_NAME").is_some(),
+            std::env::var_os("WAYLAND_DISPLAY").is_some(),
+            crate::utils::command_exists,
+        )
+        .ok_or_else(|| {
+            "No clipboard tool found (install wl-clipboard for Wayland, or xclip/xsel for X11)"
+                .to_string()
+        })?
     } else if cfg!(target_os = "windows") {
-        "clip"
+        ("clip", &[])
     } else {
         return Err("Clipboard not supported on this platform".to_string());
     };
 
     let mut child = Command::new(cmd)
+        .args(args)
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Failed to run {}: {}", cmd, e))?;
@@ -576,7 +638,10 @@ fn copy_to_clipboard(text: &str) -> Result<(), String> {
             .map_err(|e| format!("Failed to write to clipboard: {}", e))?;
     }
 
-    child.wait().map_err(|e| format!("{}", e))?;
+    let status = child.wait().map_err(|e| format!("{}", e))?;
+    if !status.success() {
+        return Err(format!("{} exited with {}", cmd, status));
+    }
     Ok(())
 }
 
@@ -980,5 +1045,33 @@ mod tests {
         let path = Path::new("/tmp/file.pdf");
         let cmd = substitute_placeholders("sioyek", path, None).unwrap();
         assert_eq!(cmd, "sioyek");
+    }
+
+    #[test]
+    fn linux_clipboard_and_open_selection() {
+        use super::linux_clipboard_command;
+        use super::linux_open_program;
+
+        assert_eq!(
+            linux_clipboard_command(true, false, |c| c == "clip.exe" || c == "xclip"),
+            Some(("clip.exe", &[][..]))
+        );
+        assert_eq!(
+            linux_clipboard_command(false, true, |c| c == "wl-copy" || c == "xclip"),
+            Some(("wl-copy", &[][..]))
+        );
+        assert_eq!(
+            linux_clipboard_command(false, false, |c| c == "xclip" || c == "xsel"),
+            Some(("xclip", &["-selection", "clipboard"][..]))
+        );
+        assert_eq!(
+            linux_clipboard_command(false, false, |c| c == "xsel"),
+            Some(("xsel", &["--clipboard", "--input"][..]))
+        );
+        assert_eq!(linux_clipboard_command(false, false, |_| false), None);
+
+        assert_eq!(linux_open_program(true, |c| c == "wslview"), "wslview");
+        assert_eq!(linux_open_program(true, |_| false), "xdg-open");
+        assert_eq!(linux_open_program(false, |c| c == "wslview"), "xdg-open");
     }
 }

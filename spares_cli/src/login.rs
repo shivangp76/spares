@@ -187,13 +187,7 @@ async fn error_message(response: reqwest::Response) -> String {
 }
 
 fn device_name() -> String {
-    let machine = std::process::Command::new("hostname")
-        .arg("-s")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "this machine".to_string());
+    let machine = crate::utils::machine_hostname().unwrap_or_else(|| "this machine".to_string());
     format!("spares CLI on {machine}")
 }
 
