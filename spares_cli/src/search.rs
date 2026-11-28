@@ -111,6 +111,30 @@ pub(crate) async fn search_cards(
     }
 }
 
+/// Explains `query` via the server so the SQL reflects the server's collection settings (time
+/// zone, day boundary, scheduler weights, etc.).
+pub(crate) async fn explain_query(
+    query: String,
+    item: QueryReturnItemType,
+    base_url: &str,
+    client: &Client,
+) -> Result<String, Error> {
+    #[derive(serde::Deserialize)]
+    struct ExplainResponse {
+        explanation: String,
+    }
+    let url = format!("{base_url}/api/search/explain");
+    let response = client
+        .post(url)
+        .json(&serde_json::json!({ "query": query, "item": item }))
+        .send()
+        .await
+        .map_err(|e| miette!("{e}"))?;
+    let response = ensure_ok(response).await?;
+    let body: ExplainResponse = response.json().await.map_err(|e| miette!("{e}"))?;
+    Ok(body.explanation)
+}
+
 pub(crate) async fn search(
     query: String,
     output_type: QueryReturnItemType,

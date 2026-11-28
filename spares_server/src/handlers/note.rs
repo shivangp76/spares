@@ -192,8 +192,10 @@ pub(crate) struct ExplainRequest {
 }
 
 /// `POST /api/search/explain`: how `query` was parsed and the SQL it runs, as `spares note search
-/// --explain` prints them.
+/// --explain` prints them. Uses the active collection's settings (timezone, day start, leech
+/// threshold, scheduler weights).
 pub(crate) async fn search_explain_handler(
+    Coll(_data): Coll,
     Json(body): Json<ExplainRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     let explanation =
