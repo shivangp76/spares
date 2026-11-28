@@ -2215,6 +2215,8 @@ export default function ReviewPage() {
 
       {phase === "landing" && (
         <div style={{ marginTop: summary && sessionShowedCard ? 0 : 24 }}>
+          {/* At the top, where it is seen first, though arriving late it moves what is below */}
+          {!emptyCollection && <OptimizeNudge onChanged={refreshStatistics} />}
           {summary && sessionShowedCard && <div style={{ marginBottom: 20 }}>{summary}</div>}
           {/* Rendered before the statistics load, at the height of one row of cards, so the search bar below does not shift.
               The cards share one width, the widest card's, in a grid of equal columns that shrink together when the row is too narrow (as on phones). */}
@@ -2434,8 +2436,6 @@ export default function ReviewPage() {
             />
           )}
           {notePanel}
-          {/* Below the controls, so its arriving late moves none of them */}
-          {!emptyCollection && <OptimizeNudge onChanged={refreshStatistics} />}
           {history && (
             <div style={{ marginTop: 40 }}>
               <ReviewHeatmap

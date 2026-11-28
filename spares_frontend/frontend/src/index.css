@@ -1946,8 +1946,15 @@ html:has(.review-answer-bar) {
 
 .optimize-nudge-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   margin-left: auto;
+}
+
+/* The link to the Statistics page, with its text in the middle of the buttons' height */
+.optimize-nudge-actions > a {
+  display: inline-flex;
+  align-items: center;
 }
 
 /* The import dialog's choice of files of notes or a table of cards */
