@@ -67,6 +67,45 @@ pub async fn snapshot(database: &Path, to: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// Current collection export archive format version written to `export.json`.
+pub const EXPORT_FORMAT_VERSION: u32 = 1;
+const EXPORT_MANIFEST_FILE_NAME: &str = "export.json";
+
+#[derive(serde::Deserialize)]
+struct ExportManifest {
+    format_version: u32,
+}
+
+fn validate_export_manifest(archive: &Path, member: &str) -> Result<(), Error> {
+    let output = Command::new("tar")
+        .arg("-xOzf")
+        .arg(archive)
+        .arg(member)
+        .output()
+        .map_err(|e| io(archive, e))?;
+    if !output.status.success() {
+        return Err(invalid(format!(
+            "Failed to read {EXPORT_MANIFEST_FILE_NAME} from {}",
+            archive.display()
+        )));
+    }
+    let manifest: ExportManifest = serde_json::from_slice(&output.stdout).map_err(|e| {
+        invalid(format!(
+            "{} has an invalid {EXPORT_MANIFEST_FILE_NAME}: {e}",
+            archive.display()
+        ))
+    })?;
+    if manifest.format_version == 0 || manifest.format_version > EXPORT_FORMAT_VERSION {
+        return Err(invalid(format!(
+            "{} uses export format version {}, which this version of spares does not support \
+             (supported: 1..={EXPORT_FORMAT_VERSION}). Update spares before importing it.",
+            archive.display(),
+            manifest.format_version
+        )));
+    }
+    Ok(())
+}
+
 /// Writes user `id`'s directory to `out`, a `.tar.gz`.
 pub async fn export(host: &Host, id: &str, out: &Path) -> Result<(), Error> {
     let paths = host.paths(id);
@@ -84,14 +123,14 @@ pub async fn export(host: &Host, id: &str, out: &Path) -> Result<(), Error> {
         // Strip host-specific `[sync]` credentials/replica from exported `config.toml`, exclude
         // host-specific git hooks, and include a versioned export manifest.
         let export_manifest = serde_json::json!({
-            "format_version": 1,
+            "format_version": EXPORT_FORMAT_VERSION,
             "spares_version": env!("CARGO_PKG_VERSION"),
         });
         std::fs::write(
-            staging.join("export.json"),
+            staging.join(EXPORT_MANIFEST_FILE_NAME),
             serde_json::to_string_pretty(&export_manifest).expect("manifest serializes"),
         )
-        .map_err(|e| io(&staging.join("export.json"), e))?;
+        .map_err(|e| io(&staging.join(EXPORT_MANIFEST_FILE_NAME), e))?;
 
         let raw_config_path = paths.config.join("config.toml");
         let has_sanitized_config = if raw_config_path.is_file() {
@@ -255,6 +294,12 @@ pub async fn import_archive(host: &Host, id: &str, archive: &Path) -> Result<(),
             spares_core::collection::DATABASE_FILE_NAME
         )));
     }
+    if let Some(manifest_member) = names
+        .lines()
+        .find(|name| name.trim_start_matches("./") == EXPORT_MANIFEST_FILE_NAME)
+    {
+        validate_export_manifest(archive, manifest_member)?;
+    }
     ensure_empty_collection(host, id, &paths).await?;
     run_tar(
         Command::new("tar")
@@ -263,6 +308,7 @@ pub async fn import_archive(host: &Host, id: &str, archive: &Path) -> Result<(),
             .arg("-C")
             .arg(&paths.root),
     )?;
+    let _ = std::fs::remove_file(paths.root.join(EXPORT_MANIFEST_FILE_NAME));
     if !paths.database().is_file() {
         return Err(invalid(format!(
             "{} has no {}",
@@ -347,6 +393,8 @@ mod tests {
             .unwrap();
         assert_eq!(value, "yes");
         assert!(moved.paths.media.join("images/a.png").is_file());
+        // `export.json` is validated and not left behind in the user's directory.
+        assert!(!moved.paths.root.join(EXPORT_MANIFEST_FILE_NAME).exists());
         // Its cache isn't moved.
         assert!(!moved.paths.files.join("a.pdf").exists());
         assert!(!moved.paths.render.join("scratch").exists());
@@ -369,5 +417,48 @@ mod tests {
         to.close_all().await;
         from.close_all().await;
         std::fs::remove_file(out).unwrap();
+    }
+
+    #[tokio::test]
+    async fn import_archive_rejects_unsupported_format_version() {
+        let (host, _root) = test_host().await;
+        host.create_user(NewUser {
+            id: Some("future"),
+            name: "future",
+            email: None,
+            password: "password1",
+            admin: false,
+            email_verified: false,
+        })
+        .await
+        .unwrap();
+        let staging =
+            std::env::temp_dir().join(format!("spares-future-export-{}", random_string(6)));
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("collection.sqlite"), b"dummy").unwrap();
+        std::fs::write(
+            staging.join(EXPORT_MANIFEST_FILE_NAME),
+            r#"{"format_version": 99, "spares_version": "9.0.0"}"#,
+        )
+        .unwrap();
+        let archive = staging.join("future.tar.gz");
+        run_tar(
+            Command::new("tar")
+                .arg("-czf")
+                .arg(&archive)
+                .arg("-C")
+                .arg(&staging)
+                .arg("collection.sqlite")
+                .arg(EXPORT_MANIFEST_FILE_NAME),
+        )
+        .unwrap();
+
+        let err = import_archive(&host, "future", &archive)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("export format version 99"), "{err}");
+        host.close_all().await;
+        std::fs::remove_dir_all(&staging).unwrap();
     }
 }
