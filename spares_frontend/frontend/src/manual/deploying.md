@@ -10,11 +10,15 @@ The server never builds anything or downloads from GitHub, so it needs neither t
 
 ## What you need first
 
-On the laptop:
+On the laptop (macOS, Linux, or Windows via WSL2):
 0. **A spares host with your account**, running: `spares host init --user <you>`, then `spares_server`, and `spares login` (see Getting Started).
-1. **Tailscale**, logged in: `brew install tailscale && sudo brew services start tailscale && sudo tailscale up`, then open the link it prints.
-2. **The cross-compiling tools:** `brew install zig && cargo install --locked cargo-zigbuild`. `spares deploy` adds the Rust target itself.
-3. **bun**, which builds the web app (already needed for development).
+1. **Tailscale**, logged in:
+   - macOS: `brew install tailscale && sudo brew services start tailscale && sudo tailscale up`, then open the link it prints.
+   - Linux: `curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`, then open the link it prints.
+   - Windows (WSL2): install Tailscale on Windows (with WSL2 mirrored networking) or inside WSL2, logged in to the same tailnet, so `ssh root@spares` works from WSL2.
+2. **The cross-compiling tools:** `zig` (`brew install zig` on macOS, or from <https://ziglang.org/download/> / your Linux package manager) and `cargo install --locked cargo-zigbuild`. `spares deploy` adds the Rust target itself and pins glibc 2.31 so builds from newer Linux distros run on Debian/Ubuntu VPSs too.
+3. **Web app build tools:** `bun` (already needed for development), `unzip`, and LLVM with WebAssembly support (`brew install llvm` on macOS; `sudo apt install clang llvm unzip` on Debian/Ubuntu).
+4. **SSH and rsync:** `ssh` and `rsync` (`sudo apt install openssh-client rsync` on Debian/Ubuntu if missing).
 
 On the phone: the Tailscale app, logged in to the same account.
 
@@ -110,7 +114,7 @@ To use spares on the phone without a connection, add the page to the home screen
 |---|---|
 | spares | `/usr/local/bin/spares_server`, service `spares` |
 | Web app | `/opt/spares/frontend` |
-| The host's root (`SPARES_ROOT`) | `/etc/spares/spares.env`; the same path as on the laptop (`/Users/<you>` links to `/home/<you>`) |
+| The host's root (`SPARES_ROOT`) | `/etc/spares/spares.env`; the same path as on the laptop (`/Users/<you>` or a different `/home/<local>` links to `/home/<you>`) |
 | Its settings and accounts | `host.toml` and `accounts.sqlite` in the root; manage with `SPARES_ROOT=<root> spares_server host --help` |
 | Your collection | `users/<you>/` in the root |
 | `setup_vps.sh`'s arguments, the URL | `/etc/spares/setup.conf`, `/etc/spares/url` |
@@ -133,6 +137,6 @@ A single `spares_server` host can serve multiple isolated accounts, each with it
 - **The first `update` is slower**: it compiles only after connecting, as it doesn't know the server's architecture yet. `spares deploy` keeps that, the pandoc package and the time of each step in `~/.cache/spares-deploy`. If `~/.cache/spares-bundle` on the server is gone, the next deploy uploads everything again.
 - **"No spares host answers at 127.0.0.1:8080"**: the local host isn't running yet (it compiles first), or listens elsewhere (`bind` in its `host.toml`).
 - **The phone shows other streaks, or reviews on the wrong day of the heatmap, than the laptop**: the server is in another time zone (VPSs start in UTC), and spares counts days in the server's. Run `spares deploy update` to set it to the laptop's; `timedatectl` on the server shows it.
-- **The local server can't reach the VPS**: check that `tailscale status` on the laptop lists `spares`, and that Tailscale is running (`sudo brew services start tailscale`).
+- **The local server can't reach the VPS**: check that `tailscale status` on the laptop lists `spares`, and that Tailscale is running (`sudo brew services start tailscale` on macOS, `sudo systemctl status tailscaled` on Linux).
 - **`spares sync cloud` is refused (401) by your local host**: the CLI has no token for it; run `spares login`.
 - **The sync is refused (401) by the server**: the laptop host's token there was revoked; run `spares sync logout`, then `spares sync login` again.

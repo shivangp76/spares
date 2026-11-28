@@ -19,6 +19,10 @@ What rendering notes needs depends on the parser:
 - "markdown": pandoc (3.12.1 or later for the web app's HTML cards) and LaTeX.
 - "latex-note": LaTeX.
 
+Platform notes:
+- **Linux:** rendering runs in `bubblewrap` (`sudo apt install bubblewrap` on Debian/Ubuntu; on Ubuntu 24.04+, ensure AppArmor allows unprivileged user namespaces for `bwrap`, or set `sandbox = "none"` under `[render]` in `host.toml` on a trusted single-user machine). Building the web app needs Bun, `clang`, `llvm` (for `llvm-ar`), and `unzip`. For CLI review, install `mpv` for audio clips and `wl-clipboard` (Wayland) or `xclip`/`xsel` (X11) for copying file paths.
+- **Windows:** native Windows is not supported (rendering relies on Unix sandboxing, and notes embed POSIX paths shared with a Linux sync server). Run spares in **WSL2** (e.g. Ubuntu or Debian) following the Linux steps; clipboard copying automatically uses `clip.exe`, and installing `wslu` (`wslview`) lets CLI review open PDFs and pages in Windows.
+
 To update, run the same `cargo install` command again, which rebuilds the programs if the repository changed. Then run `git pull --recurse-submodules` in the clone and rebuild the web app.
 
 ## Reference documentation
@@ -40,7 +44,7 @@ spares runs as a *host*: one `spares_server` with a root directory (`SPARES_ROOT
 spares host init --user your-name
 ```
 
-For the web app, build its files in your clone of the repository. This requires Bun and LLVM with WebAssembly support (Homebrew LLVM on macOS).
+For the web app, build its files in your clone of the repository. This requires Bun, `unzip`, and LLVM with WebAssembly support (Homebrew LLVM on macOS; `clang` and `llvm` on Linux).
 
 ```sh
 (cd spares_frontend/frontend && bun install --frozen-lockfile && bun run build)
@@ -58,7 +62,7 @@ Then open the web app at the host's address (`http://127.0.0.1:8080`, or `bind` 
 
 On a Debian/Ubuntu VPS, `scripts/setup_vps.sh` does all of the following, and also sets up the service, the web app and HTTPS. Run `sudo bash setup_vps.sh --root <your local SPARES_ROOT> --account <your name> --local-home <your local home dir> --domain <domain>` on the server (or `--tailscale` instead of `--domain`, to reach it only over your tailnet), then follow the steps it prints. It creates a host at the same root as yours, so the paths notes name images by work on both, with your account (asking for its password). Re-running it with no arguments updates the server.
 
-On macOS, `spares deploy init <server>` does it all from your machine instead: it builds spares here and installs it on a fresh VPS (`setup_vps.sh --bundle`, so the server needs neither the memory to build it nor GitHub), sets up your machine for two-way sync (below), uploads your database and closes the server's public ports, leaving Tailscale. A 512 MB server is enough with `--no-latex`, if you have no markdown or LaTeX notes. Install Tailscale on your machine and phone, and zig and cargo-zigbuild (`brew install zig && cargo install --locked cargo-zigbuild`), first. If your machine can't reach the server's address (an IPv6-only server), `spares deploy cloud-init` prints a script for the provider's cloud-init field that puts the server on your tailnet, and `init` then takes its Tailscale name. `spares deploy update` updates the server. [Deploying a sync server](./deploying.md) goes through it step by step, including creating the server on Vultr.
+On macOS and Linux (including WSL2 on Windows), `spares deploy init <server>` does it all from your machine instead: it builds spares here and installs it on a fresh VPS (`setup_vps.sh --bundle`, so the server needs neither the memory to build it nor GitHub), sets up your machine for two-way sync (below), uploads your database and closes the server's public ports, leaving Tailscale. A 512 MB server is enough with `--no-latex`, if you have no markdown or LaTeX notes. Install Tailscale on your machine and phone, and zig and cargo-zigbuild (`brew install zig` on macOS, or from [ziglang.org](https://ziglang.org/download/) / your package manager on Linux, plus `cargo install --locked cargo-zigbuild`), first. If your machine can't reach the server's address (an IPv6-only server), `spares deploy cloud-init` prints a script for the provider's cloud-init field that puts the server on your tailnet, and `init` then takes its Tailscale name. `spares deploy update` updates the server. [Deploying a sync server](./deploying.md) goes through it step by step, including creating the server on Vultr.
 
 #### Two-way sync
 

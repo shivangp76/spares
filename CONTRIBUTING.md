@@ -43,14 +43,16 @@ What an older version of spares wrote keeps working in newer ones, so updating n
 
 ```sh
 rustup target add wasm32-unknown-unknown
-# SQLite's C needs a clang that targets wasm. On macOS, Apple's doesn't: use Homebrew's LLVM.
+# SQLite's C needs a clang that targets wasm and llvm-ar.
+# On macOS, Apple's doesn't: use Homebrew's LLVM (`brew install llvm`):
 export CC_wasm32_unknown_unknown=/opt/homebrew/opt/llvm/bin/clang AR_wasm32_unknown_unknown=/opt/homebrew/opt/llvm/bin/llvm-ar
+# On Linux, install clang and llvm (`sudo apt install clang llvm`) and export clang / llvm-ar.
 cargo clippy -p spares_wasm --target wasm32-unknown-unknown  # spares_core and spares_server's library too
 ```
 
 There, sqlx is the patched copy in `vendor/` (see `vendor/README.md`).
 
-The web app runs `spares_wasm` (spares in a browser, see its crate docs) in a worker, for a device that keeps a copy of the collection (`src/local`). `bun run build` builds it first, with the command below. On macOS, it needs Homebrew's LLVM (`brew install llvm`).
+The web app runs `spares_wasm` (spares in a browser, see its crate docs) in a worker, for a device that keeps a copy of the collection (`src/local`). `bun run build` builds it first, with the command below, which sets `CC_wasm32_unknown_unknown` and `AR_wasm32_unknown_unknown` automatically on macOS (Homebrew LLVM: `brew install llvm`) and Linux (`clang` and `llvm`).
 
 ```sh
 cargo xtask build-wasm

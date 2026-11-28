@@ -9,10 +9,8 @@ on:
   schedule:
     - cron: '41 4 * * 1'
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   build:
     # A newer run cancels the build of an older one, so two runs in a row publish once.
@@ -36,7 +34,7 @@ jobs:
           version=$(sed -n 's/^PANDOC_VERSION="\(.*\)"/\1/p' ../../scripts/setup_vps.sh)
           curl -fsSL "https://github.com/jgm/pandoc/releases/download/$version/pandoc-$version-1-amd64.deb" -o "$RUNNER_TEMP/pandoc.deb"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/pandoc.deb" bubblewrap libasound2-dev latexmk texlive-latex-extra texlive-plain-generic texlive-fonts-recommended lmodern texlive-luatex texlive-lang-japanese texlive-lang-chinese llvm
+          sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/pandoc.deb" bubblewrap latexmk texlive-latex-extra texlive-plain-generic texlive-fonts-recommended lmodern texlive-luatex texlive-lang-japanese texlive-lang-chinese llvm
       # LuaTeX's first run builds its font caches, which took the first Japanese render past the
       # 60 seconds a render gets. Renders have a TEXMFVAR of their own (spares_core/src/render.rs)
       # but read the system's, so this builds them there, with the packages and CJK fonts of
@@ -70,7 +68,6 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: spares_frontend/frontend/dist-demo
-
   deploy:
     needs: build
     # A deploy that has started always finishes; a newer one waits for it.
