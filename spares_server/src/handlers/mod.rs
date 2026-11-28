@@ -102,11 +102,11 @@ fn error_to_response(e: Error) -> (StatusCode, Json<Value>) {
     if let Some(status) = status {
         return (status, Json(json!({ "message": e.to_string() })));
     }
-    // The message is for the user, as everywhere else, and the details for the log
+    // Details go to the server log; clients get a generic 500 message without internal paths.
     log::error!("{e:?}");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
-        Json(json!({ "message": e.to_string() })),
+        Json(json!({ "message": "Internal server error" })),
     )
 }
 
@@ -167,6 +167,34 @@ pub(crate) async fn health_check_handler() -> impl IntoResponse {
     });
 
     Json(json_response)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) async fn server_health_check_handler(
+    axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::AppState>>,
+) -> impl IntoResponse {
+    match sqlx::query_scalar::<_, i64>("SELECT 1")
+        .fetch_one(&state.host.accounts)
+        .await
+    {
+        Ok(_) => (
+            StatusCode::OK,
+            Json(json!({
+                "status": "ok",
+                "message": "API Services"
+            })),
+        ),
+        Err(e) => {
+            log::error!("Healthcheck database check failed: {e:?}");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({
+                    "status": "error",
+                    "message": "database unavailable"
+                })),
+            )
+        }
+    }
 }
 
 #[cfg(test)]

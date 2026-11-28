@@ -19,6 +19,7 @@ use spares_server::route::create_router;
 use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 
+#[allow(clippy::too_many_lines)]
 async fn start_server(args: Args) -> Result<(), String> {
     let root = args.root.unwrap_or_else(spares_server::host::default_root);
     let _lock = HostLock::take(&root).map_err(|e| e.to_string())?;
@@ -101,6 +102,8 @@ async fn start_server(args: Args) -> Result<(), String> {
             CONTENT_TYPE,
             AUTHORIZATION,
             axum::http::HeaderName::from_static(spares_server::host::auth::CSRF_HEADER),
+            axum::http::HeaderName::from_static(spares_core::sync::protocol::SYNC_PROTOCOL_HEADER),
+            axum::http::HeaderName::from_static(spares_core::sync::protocol::SYNC_VIA_HEADER),
         ]);
     let bind = host.config.bind.clone();
     let frontend_dir: Option<PathBuf> = host.config.frontend_dir.clone();
@@ -110,12 +113,12 @@ async fn start_server(args: Args) -> Result<(), String> {
         }),
         frontend_dir,
     )
+    .layer(axum::middleware::from_fn(security_headers))
     .layer(cors);
     let listener = match TcpListener::bind(&bind).await {
         Ok(l) => l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            warn!("Server is already running at {bind:?}. Exiting.");
-            return Ok(());
+            return Err(format!("Address {bind} is already in use: {e}"));
         }
         Err(e) => {
             return Err(format!("Failed to bind to {bind}: {e}"));
@@ -130,6 +133,25 @@ async fn start_server(args: Args) -> Result<(), String> {
     host.sync.stop_all();
     host.close_all().await;
     Ok(())
+}
+
+/// Adds baseline browser security headers to every server response.
+async fn security_headers(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers
+        .entry(axum::http::header::X_CONTENT_TYPE_OPTIONS)
+        .or_insert(axum::http::HeaderValue::from_static("nosniff"));
+    headers
+        .entry(axum::http::header::REFERRER_POLICY)
+        .or_insert(axum::http::HeaderValue::from_static("same-origin"));
+    headers
+        .entry(axum::http::header::X_FRAME_OPTIONS)
+        .or_insert(axum::http::HeaderValue::from_static("SAMEORIGIN"));
+    response
 }
 
 /// Closes collections nothing has used for a while.

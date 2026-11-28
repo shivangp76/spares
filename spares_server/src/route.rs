@@ -505,7 +505,7 @@ fn shared_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/api/tags/retention",
             get(crate::handlers::tag::tag_retention_handler),
         )
-        .route("/api/tags/{id}/rebuild", get(rebuild_tag_handler))
+        .route("/api/tags/{id}/rebuild", post(rebuild_tag_handler))
         // Note
         .route("/api/notes", post(create_notes_handler))
         .route(
@@ -627,7 +627,10 @@ pub fn create_router(app_state: Arc<AppState>, frontend_dir: Option<PathBuf>) ->
         ));
     // Before logging in
     let public = Router::new()
-        .route("/api/healthcheck", get(health_check_handler))
+        .route(
+            "/api/healthcheck",
+            get(crate::handlers::server_health_check_handler),
+        )
         .route(
             "/api/version",
             get(move || crate::version::version_handler(served_frontend)),
@@ -705,8 +708,8 @@ async fn not_stored(mut response: axum::response::Response) -> axum::response::R
 ///
 /// A few requests act on the server's files or devices rather than on the collection. They are
 /// answered with [`needs_server`], so the web app sends them to the server instead. So are
-/// optimizing and rescheduling, which use (and optimizing writes) the scheduler settings in the
-/// server's `config.toml`: the cards they change reach the copy at its next sync. Every other
+/// optimizing and rescheduling, which use (and optimizing writes) the collection's scheduler
+/// settings: the cards they change reach the copy at its next sync. Every other
 /// request is refused ([`not_on_device`]) rather than sent on, so a server route added later never
 /// changes the server's database behind the copy's back. Of those, rendering and live notes stay
 /// on the server.

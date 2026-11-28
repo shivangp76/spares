@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use axum::Json;
+use axum::body::HttpBody as _;
 use axum::extract::Path;
 use axum::extract::Request;
 use axum::extract::State;
@@ -66,11 +67,33 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .and_then(|v| v.strip_prefix("Bearer "))
 }
 
+/// Routes that a `Scope::Sync` token is permitted to call. Host-control routes such as
+/// `/api/sync/upstream`, `/api/sync/run`, `/api/sync/push-target`, `/api/sync/render`, and
+/// `/api/sync/conflicts` require a full (`Scope::All`) token or web session.
+fn sync_scope_allowed(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/sync/meta"
+            | "/api/sync/pull"
+            | "/api/sync/push"
+            | "/api/sync/full"
+            | "/api/sync/enroll"
+            | "/api/sync/unenroll"
+            | "/api/sync/devices"
+            | "/api/sync/config"
+            | "/api/sync/files"
+            | "/api/sync/files/changed"
+            | "/api/sync/status"
+    ) || path.starts_with("/api/sync/media/")
+        || path.starts_with("/api/sync/optimize/")
+}
+
 /// Lets in a request with a valid device token or session, and runs it in its user's collection:
 /// the collection always comes from the token or session, never from the request.
 ///
-/// - A `sync` token only reaches `/api/sync/*`.
+/// - A `sync` token only reaches sync protocol, media, and relayed optimize endpoints.
 /// - With a session, a request that changes something must send its CSRF token.
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn authenticate(
     State(state): State<Arc<AppState>>,
     mut request: Request,
@@ -81,7 +104,7 @@ pub(crate) async fn authenticate(
     let auth = if let Some(token) = bearer(headers) {
         match auth::check_token(&host.accounts, token).await {
             Ok(Some((user, device))) => {
-                if device.scope == Scope::Sync && !request.uri().path().starts_with("/api/sync/") {
+                if device.scope == Scope::Sync && !sync_scope_allowed(request.uri().path()) {
                     return forbidden("this device's token can only sync");
                 }
                 Auth {
@@ -122,9 +145,23 @@ pub(crate) async fn authenticate(
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(0);
+        .or_else(|| request.body().size_hint().exact());
     let path = request.uri().path().to_string();
     let method = request.method().clone();
+    let needs_length = method != Method::GET
+        && (limits.body_limit(&path).is_some()
+            || (Limits::stores(&path, &method) && limits.storage_bytes().is_some()));
+    let length = match length {
+        Some(len) => len,
+        None if needs_length => {
+            return (
+                StatusCode::LENGTH_REQUIRED,
+                Json(json!({ "message": "Content-Length header is required for uploads" })),
+            )
+                .into_response();
+        }
+        None => 0,
+    };
     if let Some(refused) = over_limits(host, &auth.user.id, &limits, &path, &method, length).await {
         return refused;
     }
@@ -440,12 +477,22 @@ pub(crate) async fn password_handler(
     headers: HeaderMap,
     Json(request): Json<PasswordRequest>,
 ) -> Result<Json<serde_json::Value>, HandlerError> {
-    let db = &state.host.accounts;
+    let host = &state.host;
+    let db = &host.accounts;
+    if !host.counters.may_log_in(&auth.user.id) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(
+                json!({ "message": "too many failed password attempts; try again in a few minutes" }),
+            ),
+        ));
+    }
     if accounts::check_password(db, &auth.user.id, &request.current)
         .await
         .map_err(error_to_response)?
         .is_none()
     {
+        host.counters.failed_login(&auth.user.id);
         return Err((
             StatusCode::FORBIDDEN,
             Json(json!({ "message": "the current password is wrong" })),
@@ -500,6 +547,12 @@ pub(crate) async fn signup_handler(
     use crate::host::Signups;
     use crate::host::signup;
     let host = &state.host;
+    if !host.counters.allow_auth_action("signup", 20) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "message": "too many signup attempts; try again later" })),
+        ));
+    }
     let email = request
         .email
         .as_deref()
@@ -555,15 +608,16 @@ pub(crate) async fn signup_handler(
         .await
         .map_err(error_to_response)?;
     let link = format!("{}/api/auth/verify?token={token}", host.config.web_origin());
-    let sent = signup::send_email(
-        &host.config.email,
-        email.unwrap_or_default(),
-        "Verify your email for spares",
-        &format!(
+    let sent = signup::send_email_async(
+        host.config.email.clone(),
+        email.unwrap_or_default().to_string(),
+        "Verify your email for spares".to_string(),
+        format!(
             "Open this link to start using your account {}:\n\n{link}\n",
             user.name
         ),
-    );
+    )
+    .await;
     if let Err(e) = sent {
         let _ = host.delete_user(&user.id).await;
         return Err(error_to_response(e));
@@ -643,6 +697,15 @@ pub(crate) async fn reset_request_handler(
     use crate::host::signup;
     let host = &state.host;
     let answer = Json(json!({ "message": "If an account has that address, it got an email." }));
+    if !host
+        .counters
+        .allow_auth_action(&format!("reset:{}", request.email.trim()), 5)
+    {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "message": "too many reset requests; try again later" })),
+        ));
+    }
     let Some(user) = accounts::find_user(&host.accounts, &request.email)
         .await
         .map_err(error_to_response)?
@@ -658,15 +721,17 @@ pub(crate) async fn reset_request_handler(
         .await
         .map_err(error_to_response)?;
     let link = format!("{}/reset-password?token={token}", host.config.web_origin());
-    if let Err(e) = signup::send_email(
-        &host.config.email,
-        user.email.as_deref().unwrap_or_default(),
-        "Reset your spares password",
-        &format!(
+    if let Err(e) = signup::send_email_async(
+        host.config.email.clone(),
+        user.email.as_deref().unwrap_or_default().to_string(),
+        "Reset your spares password".to_string(),
+        format!(
             "Open this link to choose a new password for {}:\n\n{link}\n\nIt works for a day.\n",
             user.name
         ),
-    ) {
+    )
+    .await
+    {
         log::warn!("Failed to send a password reset: {e}");
     }
     Ok(answer)
@@ -686,7 +751,9 @@ pub(crate) async fn reset_handler(
     use crate::host::signup;
     let db = &state.host.accounts;
     // Checked before the token is used up
-    accounts::hash_password(&request.password).map_err(error_to_response)?;
+    accounts::hash_password_async(request.password.clone())
+        .await
+        .map_err(error_to_response)?;
     let Some(user) = signup::use_email_token(db, &request.token, signup::Purpose::Reset)
         .await
         .map_err(error_to_response)?

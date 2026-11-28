@@ -80,6 +80,18 @@ pub fn send_email(config: &EmailConfig, to: &str, subject: &str, body: &str) -> 
     }
 }
 
+/// Runs [`send_email`] on a blocking thread so it never stalls the async runtime.
+pub async fn send_email_async(
+    config: EmailConfig,
+    to: String,
+    subject: String,
+    body: String,
+) -> Result<(), Error> {
+    tokio::task::spawn_blocking(move || send_email(&config, &to, &subject, &body))
+        .await
+        .map_err(|e| invalid(format!("Email task failed: {e}")))?
+}
+
 /// Makes an invite, valid for `days`, and returns its code.
 pub async fn create_invite(db: &SqlitePool, days: i64) -> Result<String, Error> {
     let code = random_string(20);

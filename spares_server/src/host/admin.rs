@@ -304,6 +304,7 @@ pub async fn run(args: HostArgs) -> Result<(), Error> {
             let user = find(&host, &user).await?;
             let password = read_password(&password, &format!("New password for {}:", user.name))?;
             accounts::set_password(&host.accounts, &user.id, &password).await?;
+            super::auth::delete_sessions(&host.accounts, &user.id, None).await?;
             println!("Set the password of {} ({}).", user.name, user.id);
         }
         HostCommand::DeleteUser { user, yes } => {
@@ -347,6 +348,7 @@ pub async fn run(args: HostArgs) -> Result<(), Error> {
             println!("{token}");
         }
         HostCommand::Revoke { user, device } => {
+            let _lock = HostLock::take(&root)?;
             let host = Host::open(&root).await?;
             let user = find(&host, &user).await?;
             let Some(revoked) = super::auth::revoke_token(&host.accounts, &user.id, device).await?

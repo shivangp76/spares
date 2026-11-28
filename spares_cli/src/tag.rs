@@ -62,12 +62,16 @@ pub(crate) async fn handle(
                 } else {
                     let tag_name =
                         tag_name_opt.ok_or_else(|| miette!("--id or --tag-name is required"))?;
-                    let url = format!("{}/api/tags/name/{}", base_url, tag_name);
-                    let response = client
-                        .get(&url)
-                        .send()
-                        .await
-                        .map_err(|e| miette!("{}", e))?;
+                    let url = {
+                        let mut parsed =
+                            reqwest::Url::parse(base_url).map_err(|e| miette!("{}", e))?;
+                        parsed
+                            .path_segments_mut()
+                            .map_err(|()| miette!("Invalid base URL: {base_url}"))?
+                            .extend(["api", "tags", "name", tag_name.as_str()]);
+                        parsed
+                    };
+                    let response = client.get(url).send().await.map_err(|e| miette!("{}", e))?;
                     let response = ensure_ok(response).await?;
                     let tag_response: TagResponse =
                         response.json().await.map_err(|e| miette!("{}", e))?;
@@ -75,7 +79,11 @@ pub(crate) async fn handle(
                 };
                 let url = format!("{}/api/tags/{}/rebuild", base_url, tag_id);
                 with_spinner("Rebuilding the tag", async {
-                    let response = client.get(url).send().await.map_err(|e| miette!("{}", e))?;
+                    let response = client
+                        .post(url)
+                        .send()
+                        .await
+                        .map_err(|e| miette!("{}", e))?;
                     ensure_ok(response).await
                 })
                 .await?;

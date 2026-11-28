@@ -141,6 +141,78 @@ fn downloaded_image_filename(url: &reqwest::Url, content_type: Option<&str>) -> 
     format!("{stem}.{extension}")
 }
 
+/// Whether `ip` is globally routable (not loopback, private, link-local, CGNAT, multicast, etc.).
+#[cfg(not(target_family = "wasm"))]
+fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            let is_cgnat = a == 100 && (b & 0xc0) == 64;
+            let is_reserved = a >= 240 || a == 0;
+            !v4.is_loopback()
+                && !v4.is_private()
+                && !v4.is_link_local()
+                && !v4.is_broadcast()
+                && !v4.is_documentation()
+                && !v4.is_unspecified()
+                && !v4.is_multicast()
+                && !is_cgnat
+                && !is_reserved
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_ip(std::net::IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && !is_unique_local
+                && !is_link_local
+        }
+    }
+}
+
+/// Resolves `url`'s host and rejects any non-public IP address (SSRF protection).
+#[cfg(not(target_family = "wasm"))]
+async fn check_url_public(url: &reqwest::Url) -> Result<(), Error> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| other_error(format!("URL has no host: {url}")))?;
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| other_error(format!("URL has no known port: {url}")))?;
+    // Trim IPv6 brackets if present
+    let bare_host = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare_host.parse::<std::net::IpAddr>() {
+        if !is_public_ip(ip) {
+            return Err(other_error(format!(
+                "Refusing to download from non-public address {ip}"
+            )));
+        }
+        return Ok(());
+    }
+    let addrs = tokio::net::lookup_host((bare_host, port))
+        .await
+        .map_err(|e| other_error(format!("Could not resolve host {host}: {e}")))?;
+    let mut resolved = false;
+    for addr in addrs {
+        resolved = true;
+        if !is_public_ip(addr.ip()) {
+            return Err(other_error(format!(
+                "Refusing to download from {host}: resolves to non-public address {}",
+                addr.ip()
+            )));
+        }
+    }
+    if !resolved {
+        return Err(other_error(format!("Could not resolve host {host}")));
+    }
+    Ok(())
+}
+
 /// Downloads the image at `url`, an http or https URL, and stores it as [`create_image`] does.
 pub async fn create_image_from_url(
     db: &SqlitePool,
@@ -148,11 +220,12 @@ pub async fn create_image_from_url(
     url: &str,
     all_parsers: &[fn() -> Box<dyn Parseable>],
 ) -> Result<CreateImageResponse, Error> {
-    let url =
+    #[cfg_attr(target_family = "wasm", allow(unused_mut))]
+    let mut current_url =
         reqwest::Url::parse(url).map_err(|e| other_error(format!("Invalid URL {url}: {e}")))?;
-    if !matches!(url.scheme(), "http" | "https") {
+    if !matches!(current_url.scheme(), "http" | "https") {
         return Err(other_error(format!(
-            "Only http and https images can be downloaded, not {url}"
+            "Only http and https images can be downloaded, not {current_url}"
         )));
     }
     let too_large = || {
@@ -162,25 +235,67 @@ pub async fn create_image_from_url(
         ))
     };
     let client = reqwest::Client::builder();
-    // The browser's `fetch` has no timeout to set.
+    // The browser's `fetch` has no timeout or custom redirect policy to set.
     #[cfg(not(target_family = "wasm"))]
-    let client = client.timeout(DOWNLOAD_TIMEOUT);
+    let client = client
+        .timeout(DOWNLOAD_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none());
     let client = client.build()?;
-    let response = client.get(url.clone()).send().await?.error_for_status()?;
+
+    #[cfg(not(target_family = "wasm"))]
+    let response = {
+        const MAX_REDIRECTS: usize = 5;
+        let mut hops = 0;
+        loop {
+            check_url_public(&current_url).await?;
+            let resp = client.get(current_url.clone()).send().await?;
+            if resp.status().is_redirection()
+                && let Some(location) = resp
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+            {
+                if hops >= MAX_REDIRECTS {
+                    return Err(other_error(format!("Too many redirects fetching {url}")));
+                }
+                let next = current_url
+                    .join(location)
+                    .map_err(|e| other_error(format!("Invalid redirect URL {location}: {e}")))?;
+                if !matches!(next.scheme(), "http" | "https") {
+                    return Err(other_error(format!(
+                        "Refusing redirect to unsupported scheme: {next}"
+                    )));
+                }
+                current_url = next;
+                hops += 1;
+                continue;
+            }
+            break resp.error_for_status()?;
+        }
+    };
+    #[cfg(target_family = "wasm")]
+    let response = client
+        .get(current_url.clone())
+        .send()
+        .await?
+        .error_for_status()?;
+
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string);
-    // Not an error page or other file named like an image
-    if content_type
-        .as_deref()
-        .is_some_and(|t| !t.trim_start().to_lowercase().starts_with("image/"))
-    {
-        return Err(other_error(format!(
-            "{url} is not an image, but {}",
-            content_type.unwrap_or_default()
-        )));
+    // Require an explicit image/* Content-Type so error pages or non-image endpoints aren't stored.
+    match content_type.as_deref() {
+        Some(t) if t.trim_start().to_ascii_lowercase().starts_with("image/") => {}
+        Some(t) => {
+            return Err(other_error(format!("{url} is not an image, but {t}")));
+        }
+        None => {
+            return Err(other_error(format!(
+                "{url} did not return an image Content-Type"
+            )));
+        }
     }
     if response
         .content_length()
@@ -189,7 +304,7 @@ pub async fn create_image_from_url(
         return Err(too_large());
     }
     let image = read_image(response, too_large).await?;
-    let filename = downloaded_image_filename(&url, content_type.as_deref());
+    let filename = downloaded_image_filename(&current_url, content_type.as_deref());
     create_image(db, parser_id, &image, &filename, all_parsers).await
 }
 

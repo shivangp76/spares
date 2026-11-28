@@ -156,9 +156,13 @@ pub async fn local_state(db: &SqlitePool) -> Result<LocalSyncState, Error> {
 async fn check_meta(db: &SqlitePool, meta: &MetaResponse) -> Result<(), Error> {
     let replica = get_replica()?.number();
     if meta.protocol_version != SYNC_PROTOCOL_VERSION {
+        let action = if meta.protocol_version > SYNC_PROTOCOL_VERSION {
+            "Update spares on this device (or reload the web app)."
+        } else {
+            "Update spares on the host."
+        };
         return Err(Error::Sync(format!(
-            "the host speaks sync protocol {}, and this device {SYNC_PROTOCOL_VERSION}. Update \
-             spares on the older side.",
+            "the host speaks sync protocol {}, and this device {SYNC_PROTOCOL_VERSION}. {action}",
             meta.protocol_version
         )));
     }
@@ -176,9 +180,13 @@ async fn check_meta(db: &SqlitePool, meta: &MetaResponse) -> Result<(), Error> {
     let mut conn = db.acquire().await.map_err(sqlx_error)?;
     let version = schema_version(&mut conn).await?;
     if meta.schema_version != version {
+        let action = if meta.schema_version > version {
+            "Update spares on this device (or reload the web app)."
+        } else {
+            "Update spares on the host."
+        };
         return Err(Error::Sync(format!(
-            "the server's database is at migration {} and this one at {version}. Update spares \
-             on both sides first.",
+            "the server's database is at migration {} and this one at {version}. {action}",
             meta.schema_version
         )));
     }

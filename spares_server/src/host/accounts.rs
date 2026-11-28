@@ -119,6 +119,18 @@ fn verify_password(password: &str, hash: &str) -> bool {
     })
 }
 
+pub async fn hash_password_async(password: String) -> Result<String, Error> {
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|e| invalid(format!("Password hashing task failed: {e}")))?
+}
+
+async fn verify_password_async(password: String, hash: String) -> bool {
+    tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+        .await
+        .unwrap_or(false)
+}
+
 /// What [`create_user`] needs.
 #[derive(Clone, Debug)]
 pub struct NewUser<'a> {
@@ -150,7 +162,7 @@ pub async fn create_user(db: &SqlitePool, new: NewUser<'_>) -> Result<User, Erro
     if email.is_some_and(|e| !e.contains('@')) {
         return Err(invalid("that isn't an email address"));
     }
-    let hash = hash_password(new.password)?;
+    let hash = hash_password_async(new.password.to_string()).await?;
     let now = Utc::now().timestamp();
     let result = sqlx::query(
         "INSERT INTO user (id, name, email, password_hash, admin, created_at, email_verified_at)
@@ -168,10 +180,9 @@ pub async fn create_user(db: &SqlitePool, new: NewUser<'_>) -> Result<User, Erro
     match result {
         Ok(_) => {}
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return Err(invalid(format!(
-                "there is already an account with that id, name or email ({})",
-                e.message()
-            )));
+            return Err(invalid(
+                "there is already an account with that id, name or email",
+            ));
         }
         Err(e) => return Err(sqlx_error(e)),
     }
@@ -220,7 +231,7 @@ pub async fn check_password(
 ) -> Result<Option<User>, Error> {
     let Some(user) = find_user(db, who).await? else {
         // As long as checking a real one, so timing doesn't tell which names exist
-        let _ = verify_password(password, DUMMY_HASH);
+        let _ = verify_password_async(password.to_string(), DUMMY_HASH.to_string()).await;
         return Ok(None);
     };
     let hash: String = sqlx::query_scalar("SELECT password_hash FROM user WHERE id = ?")
@@ -228,7 +239,7 @@ pub async fn check_password(
         .fetch_one(db)
         .await
         .map_err(sqlx_error)?;
-    let ok = verify_password(password, &hash) && user.disabled_at.is_none();
+    let ok = verify_password_async(password.to_string(), hash).await && user.disabled_at.is_none();
     Ok(ok.then_some(user))
 }
 
@@ -237,7 +248,7 @@ const DUMMY_HASH: &str =
     "$argon2id$v=19$m=19456,t=2,p=1$c3BhcmVzc3BhcmVz$MvTd8bm8w3W6kQ2a1i0K9jQ1C1n3+3l0x6o2mI8dZ3c";
 
 pub async fn set_password(db: &SqlitePool, id: &str, password: &str) -> Result<(), Error> {
-    let hash = hash_password(password)?;
+    let hash = hash_password_async(password.to_string()).await?;
     let changed = sqlx::query("UPDATE user SET password_hash = ? WHERE id = ?")
         .bind(hash)
         .bind(id)
