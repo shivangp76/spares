@@ -13,11 +13,15 @@
       have, are written up instead (the move-in). */
 import { getSettings, updateWebSettings } from "./api/client";
 import { valueAt } from "./collectionSettings";
+import { accountKey } from "./local/copyScope";
 import { CHANGE_EVENT, onRoamingChange, roamingPreferences } from "./preferences";
 
 const PENDING_KEY = "spares_web_preferences_pending";
 const MOVED_IN_KEY = "spares_web_preferences_moved_in";
 const FLUSH_AFTER_MS = 1000;
+
+const pendingKey = () => accountKey(PENDING_KEY);
+const movedInKey = () => accountKey(MOVED_IN_KEY);
 
 /** A value to write at `key` in `[web]`; `null` removes it. */
 export interface WebValue {
@@ -45,7 +49,7 @@ const samePath = (a: string[], b: string[]) =>
 
 function readPending(): WebValue[] {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(PENDING_KEY) ?? "[]");
+    const value: unknown = JSON.parse(localStorage.getItem(pendingKey()) ?? "[]");
     return Array.isArray(value)
       ? value.filter(
           (v): v is WebValue =>
@@ -58,9 +62,10 @@ function readPending(): WebValue[] {
 }
 
 function writePending(pending: WebValue[]): void {
+  const key = pendingKey();
   try {
-    if (pending.length === 0) localStorage.removeItem(PENDING_KEY);
-    else localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+    if (pending.length === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(pending));
   } catch {
     // Without storage, nothing is remembered to write up
   }
@@ -85,7 +90,7 @@ export async function flush(api: WebPreferencesApi): Promise<void> {
 
 function movedIn(): boolean {
   try {
-    return localStorage.getItem(MOVED_IN_KEY) !== null;
+    return localStorage.getItem(movedInKey()) !== null;
   } catch {
     return true;
   }
@@ -125,7 +130,7 @@ export async function sync(api: WebPreferencesApi): Promise<void> {
   }
   if (firstTime) {
     queue(moveIn);
-    localStorage.setItem(MOVED_IN_KEY, "true");
+    localStorage.setItem(movedInKey(), "true");
     await flush(api).catch(() => {});
   }
   if (changed) window.dispatchEvent(new Event(CHANGE_EVENT));

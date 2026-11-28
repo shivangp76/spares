@@ -397,8 +397,9 @@ export default function LocalCopySettings() {
           when the app opens, when it is closed or idle, and with the Sync button.
         </p>
         <p style={muted}>
-          Typst cards compile here. Other notes changed here are rendered by the server after the
-          next sync; until then they show as they were, or as their text.
+          Typst cards, Markdown cards (with pandoc), and image occlusions render here. LaTeX notes
+          changed here are rendered by the server after the next sync; until then they show as they
+          were, or as their text.
         </p>
         {needsHomeScreen() && (
           <p style={{ ...muted, color: "var(--warning)" }}>

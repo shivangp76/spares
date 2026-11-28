@@ -149,7 +149,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       "Force pulls linked notes together, as in Obsidian. Layered puts each note below the notes it builds on. Point at a note to light up what it builds on and what builds on it, and click it to edit it.",
       "Built on limits how many links up to follow. Building on them also shows the notes that build on those found, a number of links down, which shows what a weak note holds back. Link score leaves out links that only match a keyword loosely; by default it is the queue's `linked_note_max_score`.",
       "Color by How learned shows which notes a topic builds on have not been studied yet. Groups color the notes a query finds, such as `tag=exam`, over the other colors. Unmatched links shows, dashed, the keywords notes link to that no note has yet.",
-      "Display and forces sets how notes are drawn and, in the Force layout, how they pull and push, as in Obsidian. They are kept in this browser. The arrow keys move around the graph, faster with Shift.",
+      "Display and forces sets how notes are drawn and, in the Force layout, how they pull and push, as in Obsidian. They sync across your browsers under `[web.graph]`. The arrow keys move around the graph, faster with Shift.",
       "What do these mean?, under the settings on the page, explains each of them in full.",
     ],
     shortcuts: [...SEARCH_BOX_SHORTCUTS],
@@ -231,7 +231,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     title: "Settings",
     about: [
       "Collection holds the settings every device shares, which sync: scheduling, the daily limits, the review order and its presets, goals and more, as a form for the common ones or as TOML for all of them. Each save can be undone. `spares config` changes the same settings.",
-      "The rest are kept in this browser.",
+      "Web app preferences (editor options, the review timer, reading aloud, table columns and graph display) sync across your browsers under `[web]`. Theme, layout, scheduler and swiping to rate stay in this browser.",
       "This Device can keep a copy of the whole collection in this browser, so every page works offline. It syncs with the server like the laptop does.",
       "Account lists the devices logged in with `spares login`, and logs out one you lost.",
     ],

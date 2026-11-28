@@ -48,7 +48,7 @@ export default function SignupPage() {
           csrfToken: result.csrfToken,
           user: result.user,
           accountId: result.accountId,
-          schedulerName: schedulerToUse(schedulers),
+          schedulerName: schedulerToUse(schedulers, result.accountId),
         });
         window.location.replace("/review");
       }

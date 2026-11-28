@@ -41,8 +41,8 @@ self.addEventListener("install", (event) => {
     (async () => {
       const page = await caches.open(PAGE_CACHE);
       await page.add(new Request(PAGE_URL, { cache: "reload" }));
-      const localCopy = (await caches.keys()).some(
-        (name) => name === LOCAL_COPY_MARKER || name.startsWith(LOCAL_COPY_MARKER + ":"),
+      const localCopy = (await caches.keys()).some((name) =>
+        name.startsWith(LOCAL_COPY_MARKER + ":"),
       );
       if (localCopy) await cacheEditor(page);
       const assets = await caches.open(ASSETS_CACHE);
@@ -143,7 +143,7 @@ async function navigate(request) {
     });
     if (cached) return cached;
     if (!editor) {
-      const page = await caches.match(PAGE_URL);
+      const page = await caches.match(PAGE_URL, { cacheName: PAGE_CACHE });
       if (page) return page;
     }
     throw error;

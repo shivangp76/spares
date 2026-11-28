@@ -523,10 +523,7 @@ async function dropCopy(): Promise<void> {
   }
   // The versioned compiler is public and identical for every account on this host.
   const remaining = await globalThis.caches?.keys();
-  if (
-    remaining
-    && !remaining.some((key) => key === "spares-local-copy" || key.startsWith("spares-local-copy:"))
-  )
+  if (remaining && !remaining.some((key) => key.startsWith("spares-local-copy:")))
     await caches.delete(COPY_PANDOC_CACHE).catch(console.error);
   clearCaches();
   status = OFF;

@@ -191,6 +191,41 @@ function listFiles(dir: string): string[] {
   });
 }
 
+/** Rewrites `manifest.webmanifest` paths with Vite's `base` so sub-path deployments (such as the
+    `/spares/` demo) have a valid PWA manifest. */
+function manifestBase(): Plugin {
+  let outDir: string;
+  let base = "/";
+  return {
+    name: "manifest-base",
+    apply: "build",
+    configResolved(config) {
+      outDir = outDirOf(config);
+      base = config.base.endsWith("/") ? config.base : `${config.base}/`;
+    },
+    closeBundle() {
+      if (base === "/") return;
+      const file = join(outDir, "manifest.webmanifest");
+      if (!existsSync(file)) return;
+      const manifest = JSON.parse(readFileSync(file, "utf8")) as {
+        start_url?: string;
+        scope?: string;
+        icons?: { src: string; [key: string]: unknown }[];
+      };
+      const withBase = (p: string) => (p.startsWith("/") ? `${base}${p.slice(1)}` : p);
+      if (manifest.start_url) manifest.start_url = withBase(manifest.start_url);
+      if (manifest.scope) manifest.scope = withBase(manifest.scope);
+      if (Array.isArray(manifest.icons)) {
+        manifest.icons = manifest.icons.map((icon) => ({
+          ...icon,
+          src: withBase(icon.src),
+        }));
+      }
+      writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+    },
+  };
+}
+
 /** Writes `sw.js` in the build from service-worker.js, with the files to cache for offline use. These are
     the page and everything it may load except the image occlusion editor and WebAssembly modules,
     which are large and only cached once used. The modules, having hashed names, are kept across
@@ -330,7 +365,9 @@ export default defineConfig({
   // The demo's dev server keeps its own prebundled dependencies, so that it doesn't rebuild those
   // of a dev server of the app running beside it
   cacheDir: DEMO ? "node_modules/.vite-demo" : undefined,
-  define: { __TYPST_COMPILER_CDN_URL__: JSON.stringify(TYPST_COMPILER_CDN_URL) },
+  define: {
+    __TYPST_COMPILER_CDN_URL__: JSON.stringify(TYPST_COMPILER_CDN_URL),
+  },
   optimizeDeps: {
     exclude: ["@myriaddreamin/typst.ts", "@myriaddreamin/typst-ts-renderer"],
   },
@@ -376,6 +413,7 @@ export default defineConfig({
     wasm(),
     copySvgeditAssets(),
     pandocWasmFile(),
+    manifestBase(),
     buildId(),
     serviceWorker(),
     precompress(),

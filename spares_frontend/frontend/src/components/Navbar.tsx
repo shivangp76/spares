@@ -270,7 +270,7 @@ export default function Navbar({
             {/* The demo has no host to update from, be offline from or sync with */}
             {!DEMO && <UpdateIndicator />}
             {!DEMO && <OfflineIndicator />}
-            <SavedCopiesNotice />
+            {!DEMO && <SavedCopiesNotice />}
             <button
               onClick={() => setPaletteOpen(true)}
               className="navbar-button"
