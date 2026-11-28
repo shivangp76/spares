@@ -37,6 +37,7 @@
 //! | `linked_to_note`      | i64      |
 //! | `linked_to_keyword`   | String   |
 //! | `linked_from_note`    | i64      |
+//! | `link_relation`       | String   |
 //! | `prerequisite_of`     | i64      |
 //! | `dependent_of`        | i64      |
 //! | position            | i64      |
@@ -301,8 +302,10 @@
 //! builds on. `dependent_of=(X)` goes the other way, to every note that builds on `X`. Like
 //! `linked_to_note`, either takes a note id or a query in parentheses, and two options can go in
 //! the parentheses with the query:
-//! - `depth<=N` follows at most `N` links (`depth<N` and `depth=N` work too). `depth<=1` is the
-//!   same as `linked_from_note`, for `prerequisite_of`.
+//! - `depth<=N` follows at most `N` links (`depth<N` follows at most `N - 1`, and `depth=N`
+//!   matches notes reached in `N` steps). For prerequisite-only links, `depth<=1` is the same as
+//!   `linked_from_note`, for `prerequisite_of`, except `prerequisite_of` follows link directions
+//!   and ignores `related` links.
 //! - `via=(query)` steps only onto notes matching that query, so the chain goes through them alone.
 //!
 //! For example:
@@ -467,10 +470,6 @@ use std::fmt;
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use chrono::DateTime;
-use chrono::NaiveDate;
-use chrono::NaiveDateTime;
-use chrono::Utc;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -496,16 +495,54 @@ pub(crate) struct Token {
 }
 
 impl Token {
+    /// Unescapes a quoted string literal (`\\`, `\"`, `\“`, `\”`).
     pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
-        if s.contains('\\') {
-            Cow::Owned(
-                s.replace("\\\"", "\"")
-                    .replace("\\\u{201C}", "\u{201C}")
-                    .replace("\\\u{201D}", "\u{201D}"),
-            )
-        } else {
-            Cow::Borrowed(s)
+        if !s.contains('\\') {
+            return Cow::Borrowed(s);
         }
+        let mut out = String::with_capacity(s.len());
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('\\') | None => out.push('\\'),
+                    Some(q @ ('"' | '\u{201C}' | '\u{201D}')) => out.push(q),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        Cow::Owned(out)
+    }
+
+    /// Unescapes only escaped quotes in a `re:"..."` regex literal, keeping `\\` intact for the
+    /// regex engine.
+    pub(crate) fn unescape_regex(s: &str) -> Cow<'_, str> {
+        if !s.contains('\\') {
+            return Cow::Borrowed(s);
+        }
+        let mut out = String::with_capacity(s.len());
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('\\') => out.push_str("\\\\"),
+                    Some(q @ ('"' | '\u{201C}' | '\u{201D}')) => out.push(q),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => out.push('\\'),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        Cow::Owned(out)
     }
 }
 
@@ -514,7 +551,12 @@ pub(crate) enum TokenKind {
     // Field identifiers
     Field,
     // Literals
+    /// Unquoted word.
     String,
+    /// Double-quoted string (`"..."` or curly quotes), supporting `\"` and `\\` escapes.
+    QuotedString,
+    /// Raw hash-quoted string (`#"..."#`), where backslashes are literal.
+    RawString,
     Integer(i64),
     Float(f64),
     True,
@@ -547,6 +589,7 @@ impl TokenKind {
         match self {
             TokenKind::Field => "a field",
             TokenKind::String => "a word",
+            TokenKind::QuotedString | TokenKind::RawString => "a quoted string",
             TokenKind::Integer(_) | TokenKind::Float(_) => "a number",
             TokenKind::True => "`true`",
             TokenKind::False => "`false`",
@@ -716,11 +759,9 @@ pub(crate) enum Atom<'de> {
     Integer(i64),
     Float(f64),
     Boolean(bool),
-    DateTime(DateTime<Utc>),
-    /// A date without a time, like `2026-10-17`, which stands for that whole local day.
-    Date(NaiveDate),
-    /// A time without a zone, like `2026-10-17T14:30`, in local time.
-    LocalDateTime(NaiveDateTime),
+    /// A date-shaped literal like `2026-10-17` or `2026-10-17T14:30:00Z`. Parsed as a date only
+    /// when compared against a date field; against text or JSON fields it stays its raw text.
+    DateLiteral(Cow<'de, str>),
     RelativeDate(RelativeDate),
     Regex(Cow<'de, str>),
     Nil,
@@ -729,14 +770,11 @@ pub(crate) enum Atom<'de> {
 impl fmt::Display for Atom<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Atom::Field(s) | Atom::Word(s) => write!(f, "{s}"),
+            Atom::Field(s) | Atom::Word(s) | Atom::DateLiteral(s) => write!(f, "{s}"),
             Atom::String(s) => write!(f, "\"{s}\""),
             Atom::Integer(n) => write!(f, "{n}"),
             Atom::Float(n) => write!(f, "{n}"),
             Atom::Boolean(b) => write!(f, "{b:?}"),
-            Atom::DateTime(d) => write!(f, "{d:?}"),
-            Atom::Date(d) => write!(f, "{d}"),
-            Atom::LocalDateTime(d) => write!(f, "{}", d.format("%Y-%m-%dT%H:%M:%S")),
             Atom::RelativeDate(d) => write!(f, "{d}"),
             Atom::Regex(s) => write!(f, "re:\"{s}\""),
             Atom::Nil => write!(f, "nil"),

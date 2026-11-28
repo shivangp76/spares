@@ -2349,4 +2349,22 @@ mod tests {
         let workload = &config.easy_days.days_to_workload_percentage;
         assert!((workload[&Weekday::Sun] * 2.0 - workload[&Weekday::Mon]).abs() < 1e-9);
     }
+
+    #[test]
+    fn preset_and_goal_queries_using_config_dependent_fields_do_not_recurse() {
+        let toml = indoc::indoc! {r#"
+            day_starts_at = 4
+            time_zone = "UTC"
+
+            [queue.presets.recent]
+            query = "c.rated[today]=1 or c.postponed[today] or c.retrievability[today+7d]<0.8 or linked_to_note=(created_at>=today)"
+
+            [goals.exam]
+            date = "2027-05-01"
+            query = "c.rated[>=today-7d] and c.retrievability[today+14d]<0.9 and linked_to_note=(updated_at>=today-30d)"
+        "#};
+        let config = parse_external_config(toml).unwrap();
+        assert!(config.queue.presets["recent"].query_sql.is_some());
+        assert_ne!(config.goals["exam"].query_sql, "");
+    }
 }

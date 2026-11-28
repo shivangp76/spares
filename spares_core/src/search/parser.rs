@@ -18,23 +18,32 @@ use crate::search::TokenKind;
 use crate::search::TokenTree;
 use crate::search::label_error;
 use crate::search::lexer::Lexer;
-use crate::search::lexer::is_quote;
 
-fn parse_date(date_str: &str) -> Result<Atom<'static>, Error> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParsedDate {
+    /// A date without a time, like `2026-10-17`, which stands for that whole local day.
+    Date(NaiveDate),
+    /// An exact UTC instant, like `2026-10-17T14:30:00Z`.
+    DateTime(DateTime<Utc>),
+    /// A time without a zone, like `2026-10-17T14:30`, in local time.
+    LocalDateTime(NaiveDateTime),
+}
+
+pub(crate) fn parse_date(date_str: &str) -> Result<ParsedDate, Error> {
     // A day (YYYY-MM-DD), in local time
     if let Ok(naive_date) = NaiveDate::parse_from_str(date_str, "%Y-%m-%d") {
-        return Ok(Atom::Date(naive_date));
+        return Ok(ParsedDate::Date(naive_date));
     }
 
     // Try parsing as DateTime<Utc> (YYYY-MM-DDTHH:MM:SSZ)
     if let Ok(datetime) = DateTime::parse_from_rfc3339(date_str) {
-        return Ok(Atom::DateTime(datetime.with_timezone(&Utc)));
+        return Ok(ParsedDate::DateTime(datetime.with_timezone(&Utc)));
     }
 
     // A time without a zone (YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS), in local time
     for format in ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"] {
         if let Ok(datetime) = NaiveDateTime::parse_from_str(date_str, format) {
-            return Ok(Atom::LocalDateTime(datetime));
+            return Ok(ParsedDate::LocalDateTime(datetime));
         }
     }
 
@@ -103,15 +112,14 @@ impl<'de> Parser<'de> {
         let span = Span::from(lhs.span.clone());
         let mut lhs = match lhs {
             // atoms
-            // The lexer leaves the quotes out of a string's span.
             Token {
-                kind: TokenKind::String,
+                kind: TokenKind::QuotedString,
                 span: range,
-            } if self.whole[..range.start].ends_with(is_quote)
-                && self.whole[range.end..].starts_with(is_quote) =>
-            {
-                TokenTree::Atom(Atom::String(Token::unescape(&self.whole[range])), span)
-            }
+            } => TokenTree::Atom(Atom::String(Token::unescape(&self.whole[range])), span),
+            Token {
+                kind: TokenKind::RawString,
+                span: range,
+            } => TokenTree::Atom(Atom::String(Cow::Borrowed(&self.whole[range])), span),
             Token {
                 kind: TokenKind::String,
                 span: range,
@@ -139,12 +147,7 @@ impl<'de> Parser<'de> {
             Token {
                 kind: TokenKind::Date,
                 span: range,
-            } => TokenTree::Atom(
-                parse_date(&self.whole[range.clone()]).map_err(|e| {
-                    label_error(e, span, "this date").with_source_code(self.whole.to_string())
-                })?,
-                span,
-            ),
+            } => TokenTree::Atom(Atom::DateLiteral(Cow::Borrowed(&self.whole[range])), span),
             Token {
                 kind: TokenKind::RelativeDate,
                 span: range,
@@ -158,13 +161,27 @@ impl<'de> Parser<'de> {
             Token {
                 kind: TokenKind::Regex,
                 span: range,
-            } => TokenTree::Atom(Atom::Regex(Token::unescape(&self.whole[range])), span),
+            } => TokenTree::Atom(Atom::Regex(Token::unescape_regex(&self.whole[range])), span),
 
             // groups
             Token {
                 kind: TokenKind::LeftParen,
                 span: open,
             } => {
+                if let Some(Ok(Token {
+                    kind: TokenKind::RightParen,
+                    span: close,
+                })) = self.lexer.peek()
+                {
+                    let close_end = close.end;
+                    self.lexer.next();
+                    return Err(error_at(
+                        self.whole,
+                        open.start..close_end,
+                        "nothing inside these parentheses",
+                        "Empty parentheses",
+                    ));
+                }
                 let lhs = self
                     .parse_expression_within(0)
                     .wrap_err("in bracketed expression")?;
