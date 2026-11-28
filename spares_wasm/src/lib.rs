@@ -391,7 +391,7 @@ pub async fn pandoc_config() -> Result<JsValue, JsValue> {
     to_js(&serde_json::json!({ "version": version, "web_defaults": web_defaults }))
 }
 
-/// Records `paths`, relative to the files directory, as the non-empty HTML files for web clients
+/// Records `paths`, relative to the files directory, as the HTML files for web clients
 /// the web app has downloaded (`GET /api/sync/files` lists them next to each rendered file). Notes
 /// and cards are shown with them (`web_path`) only then, since the device can't look at the files.
 #[wasm_bindgen]

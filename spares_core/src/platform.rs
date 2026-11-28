@@ -28,7 +28,7 @@
 //! of a 4000×3000 image occlusion took 2.9–3.4 s the first time and 0.7–0.8 s after, and one of a
 //! 254 KB JPEG 1.1–1.2 s. If that is too slow on a phone, keep the images made in `device.sqlite`.
 //! The web app downloads the rendered files, and tells the device
-//! which non-empty HTML files for web clients it has (`load_web_renders`, wasm only), which
+//! which HTML files for web clients it has (`load_web_renders`, wasm only), which
 //! [`has_web_render`] answers from. Apart from that, only the code that reads config and templates,
 //! and that stores and parses those files, goes through this module. Everything else uses `std::fs`,
 //! which fails in a browser.
@@ -112,11 +112,11 @@ pub fn image_size(path: &Path) -> Option<Result<(u32, u32), String>> {
     Some(image::image_dimensions(path).map_err(|e| e.to_string()))
 }
 
-/// Whether `path`, the HTML for web clients next to a rendered file, is there and not empty, as an
-/// old empty one isn't (see [`crate::parsers::web_render_filepath`]).
+/// Whether `path`, the HTML for web clients next to a rendered file, is there (see
+/// [`crate::parsers::web_render_filepath`]).
 #[cfg(not(target_family = "wasm"))]
 pub fn has_web_render(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| m.len() > 0)
+    path.is_file()
 }
 
 /// The in-memory directory of a browser. It's compiled natively under tests, to test it.
@@ -141,7 +141,7 @@ mod memory {
     static STORED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
     /// The files [`write`] changed since [`take_written`]
     static WRITTEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-    /// The non-empty HTML files for web clients the web app has downloaded, by absolute path
+    /// The HTML files for web clients the web app has downloaded, by absolute path
     static WEB_RENDERS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
     static LOADER: Mutex<Option<Loader>> = Mutex::new(None);
     static MEDIA_DIRS: Mutex<Option<MediaDirs>> = Mutex::new(None);

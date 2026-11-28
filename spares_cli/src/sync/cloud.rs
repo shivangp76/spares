@@ -1350,7 +1350,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The server's HTML of a PDF that has none here is removed, as is an old empty one.
+    /// The server's HTML of a PDF that has none here is removed.
     #[test]
     fn web_renders_the_pdfs_have_no_longer_are_stale() {
         let dir =
@@ -1362,7 +1362,6 @@ mod tests {
             ("aab.html", "<p>x</p>"),
             ("aab-1-front.pdf", "x"),
             ("aab-1-back.pdf", "x"),
-            ("aab-1-back.html", ""),
             ("aac.pdf", "x"),
         ] {
             std::fs::write(dir.join(name), contents).unwrap();
