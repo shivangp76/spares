@@ -30,8 +30,45 @@ impl<'a> LatexDataParser<'a> {
     }
 
     pub fn next_linked_note(&mut self) -> Option<Range<usize>> {
-        self.find_command(LINKED_NOTE_CMD)
-            .map(|(_, capture)| capture)
+        self.next_linked_note_with_relation()
+            .map(|(capture, _)| capture)
+    }
+
+    /// Finds the next `\li{keyword}` or `\li[relation]{keyword}`, returning
+    /// `(keyword_range, optional_relation_range)`.
+    pub fn next_linked_note_with_relation(
+        &mut self,
+    ) -> Option<(Range<usize>, Option<Range<usize>>)> {
+        loop {
+            match self.s.eat() {
+                Some('%') => {
+                    self.s.eat_until('\n');
+                }
+                Some('\\') => {
+                    if self.s.peek().is_some_and(|c| c.is_alphabetic()) {
+                        let cmd = self.s.eat_while(char::is_alphabetic);
+                        if cmd == LINKED_NOTE_CMD {
+                            let relation = if self.s.peek() == Some('[') {
+                                let (rel_range, _) = self.eat_optional_bracketed_settings();
+                                Some(rel_range)
+                            } else {
+                                None
+                            };
+                            if self.s.eat_if('{') {
+                                if let Some(capture) = self.eat_braced_content() {
+                                    return Some((capture, relation));
+                                }
+                                return None;
+                            }
+                        }
+                    } else {
+                        self.s.eat();
+                    }
+                }
+                Some(_) => {}
+                None => return None,
+            }
+        }
     }
 
     pub fn next_setting(&mut self) -> Option<Range<usize>> {
@@ -361,6 +398,34 @@ mod tests {
         assert_eq!(&input[parser.next_linked_note().unwrap()], "a");
         assert_eq!(&input[parser.next_linked_note().unwrap()], "b");
         assert!(parser.next_linked_note().is_none());
+    }
+
+    #[test]
+    fn test_latex_link_relations() {
+        use crate::model::LinkRelation;
+        use crate::parsers::Parseable;
+        let parser = super::super::LatexParserNote::new();
+        let input =
+            r"by \li{A}, used in \li[dependent]{B}, see \li[related]{C}, and \li[prerequisite]{D}";
+        let links = parser.get_linked_notes_with_relations(input).unwrap();
+        let pairs: Vec<(&str, LinkRelation)> = links
+            .into_iter()
+            .map(|m| (&input[m.range], m.relation))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("A", LinkRelation::Prerequisite),
+                ("B", LinkRelation::Dependent),
+                ("C", LinkRelation::Related),
+                ("D", LinkRelation::Prerequisite),
+            ]
+        );
+        assert!(
+            parser
+                .get_linked_notes_with_relations(r"\li[bogus]{X}")
+                .is_err()
+        );
     }
 
     // ── keywords ──────────────────────────────────────────────────────────────

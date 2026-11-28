@@ -35,6 +35,7 @@ local parsers = {
     blocks = {
       { prefix = '\\key{', open = '{', close = '}' },
       { prefix = '\\li{', open = '{', close = '}' },
+      { pattern = '\\li%b[]{', open = '{', close = '}' },
     },
   },
   typst = {
@@ -88,11 +89,12 @@ local function find_notes_dir()
   return root .. '/notes'
 end
 
--- Each `#lin[...]` in `bufstr`, also with arguments as in `#lin(rel: "dependent")[...]`: where
--- `#lin` starts, where its arguments are (`args_s`/`args_e`, the parentheses, or nil without
--- any) and where its keyword is (`kw_s`/`kw_e`, inside the brackets), all 1-indexed.
+-- Links in `bufstr` across Typst (`#lin[...]`), Markdown (`[...][li...]`), and LaTeX
+-- (`\li[...]{...}`): each entry records `kind`, `s`/`e` (outer bounds), `kw_s`/`kw_e` (keyword),
+-- and syntax-specific bounds for editing the relation.
 local function links_in(bufstr)
   local links = {}
+  -- Typst: #lin[...] and #lin(...)[...]
   local search = 1
   while true do
     local s = bufstr:find('#lin', search, true)
@@ -119,12 +121,75 @@ local function links_in(bufstr)
         j = j + 1
       end
       if depth > 0 then break end
-      table.insert(links, { s = s, args_s = args_s, args_e = args_e, kw_s = i + 1, kw_e = j - 2 })
+      table.insert(links, {
+        kind = 'typst',
+        s = s,
+        e = j - 1,
+        args_s = args_s,
+        args_e = args_e,
+        kw_s = i + 1,
+        kw_e = j - 2,
+      })
       search = j
     else
       search = s + 4
     end
   end
+
+  -- Markdown: [keyword][li...]
+  search = 1
+  while true do
+    local s, e, kw, suffix = bufstr:find('%[([^%[%]]-)%]%[li([^%[%]]-)%]', search)
+    if not s then break end
+    local kw_s = s + 1
+    local kw_e = kw_s + #kw - 1
+    local label_s = kw_e + 3 -- right after `][`
+    local label_e = e - 1 -- right before `]`
+    table.insert(links, {
+      kind = 'markdown',
+      s = s,
+      e = e,
+      kw_s = kw_s,
+      kw_e = kw_e,
+      label_s = label_s,
+      label_e = label_e,
+      suffix = suffix,
+    })
+    search = e + 1
+  end
+
+  -- LaTeX: \li{keyword} and \li[relation]{keyword}
+  search = 1
+  while true do
+    local s = bufstr:find('\\li', search, true)
+    if not s then break end
+    local i = s + 3
+    local opt_s, opt_e
+    if bufstr:sub(i, i) == '[' then
+      local _, e = bufstr:find('^%b[]', i)
+      if e and bufstr:sub(e + 1, e + 1) == '{' then
+        opt_s, opt_e = i, e
+        i = e + 1
+      end
+    end
+    if bufstr:sub(i, i) == '{' then
+      local _, brace_e = bufstr:find('^%b{}', i)
+      if not brace_e then break end
+      table.insert(links, {
+        kind = 'latex',
+        s = s,
+        e = brace_e,
+        opt_s = opt_s,
+        opt_e = opt_e,
+        kw_s = i + 1,
+        kw_e = brace_e - 1,
+      })
+      search = brace_e + 1
+    else
+      search = s + 3
+    end
+  end
+
   return links
 end
 
@@ -141,12 +206,12 @@ local function buffer_and_cursor()
   return table.concat(lines, '\n'), pos + cur_1col
 end
 
--- The `#lin` the cursor is in, from `#lin` to its closing bracket.
+-- The link (`#lin[...]`, `[...][li...]`, or `\li{...}`) the cursor is in.
 local function link_under_cursor()
   local bufstr, cur = buffer_and_cursor()
   if not bufstr then return nil end
   for _, link in ipairs(links_in(bufstr)) do
-    if cur >= link.s and cur <= link.kw_e + 1 then
+    if cur >= link.s and cur <= link.e then
       return link, bufstr
     end
   end
@@ -174,9 +239,9 @@ end
 
 local relations = { prerequisite = true, dependent = true, related = true }
 
--- Sets which way the `#lin` under the cursor points: `dependent` (the linked note builds on
--- this one), `related` (neither builds on the other) or `prerequisite`, the default, which
--- writes no argument.
+-- Sets which way the link under the cursor points (`#lin[...]`, `[...][li...]`, or `\li{...}`):
+-- `dependent` (the linked note builds on this one), `related` (neither builds on the other),
+-- or `prerequisite`, the default.
 function M.set_link_relation(rel)
   if not relations[rel] then
     vim.notify('spares: rel must be prerequisite, dependent or related', vim.log.levels.ERROR)
@@ -184,27 +249,42 @@ function M.set_link_relation(rel)
   end
   local link, bufstr = link_under_cursor()
   if not link then
-    vim.notify('spares: no #lin[...] enclosing cursor', vim.log.levels.WARN)
+    vim.notify('spares: no spares link enclosing cursor', vim.log.levels.WARN)
     return
   end
-  local args = link.args_s and bufstr:sub(link.args_s + 1, link.args_e - 1) or ''
-  -- Keep any other arguments, and replace or drop `rel:`
-  local others = {}
-  for arg in (args .. ','):gmatch('([^,]*),') do
-    local trimmed = arg:match('^%s*(.-)%s*$')
-    if trimmed ~= '' and not trimmed:match('^rel%s*:') then
-      table.insert(others, trimmed)
+  if link.kind == 'typst' then
+    local args = link.args_s and bufstr:sub(link.args_s + 1, link.args_e - 1) or ''
+    -- Keep any other arguments, and replace or drop `rel:`
+    local others = {}
+    for arg in (args .. ','):gmatch('([^,]*),') do
+      local trimmed = arg:match('^%s*(.-)%s*$')
+      if trimmed ~= '' and not trimmed:match('^rel%s*:') then
+        table.insert(others, trimmed)
+      end
     end
+    if rel ~= 'prerequisite' then
+      table.insert(others, 'rel: "' .. rel .. '"')
+    end
+    local new_args = #others > 0 and ('(' .. table.concat(others, ', ') .. ')') or ''
+    local from = link.s + 4
+    local to = (link.args_e or (link.s + 3)) + 1
+    local sr, sc = offset_to_pos(from)
+    local er, ec = offset_to_pos(to)
+    vim.api.nvim_buf_set_text(0, sr, sc, er, ec, { new_args })
+  elseif link.kind == 'markdown' then
+    local digits = (link.suffix or ''):match('^(%d*)') or ''
+    local new_label = rel == 'prerequisite' and ('li' .. digits) or ('li' .. digits .. ':' .. rel)
+    local sr, sc = offset_to_pos(link.label_s)
+    local er, ec = offset_to_pos(link.label_e + 1)
+    vim.api.nvim_buf_set_text(0, sr, sc, er, ec, { new_label })
+  elseif link.kind == 'latex' then
+    local new_opt = rel == 'prerequisite' and '' or ('[' .. rel .. ']')
+    local from = link.s + 3
+    local to = (link.opt_e or (link.s + 2)) + 1
+    local sr, sc = offset_to_pos(from)
+    local er, ec = offset_to_pos(to)
+    vim.api.nvim_buf_set_text(0, sr, sc, er, ec, { new_opt })
   end
-  if rel ~= 'prerequisite' then
-    table.insert(others, 'rel: "' .. rel .. '"')
-  end
-  local new_args = #others > 0 and ('(' .. table.concat(others, ', ') .. ')') or ''
-  local from = link.s + 4
-  local to = (link.args_e or (link.s + 3)) + 1
-  local sr, sc = offset_to_pos(from)
-  local er, ec = offset_to_pos(to)
-  vim.api.nvim_buf_set_text(0, sr, sc, er, ec, { new_args })
 end
 
 local function run(args)
@@ -306,12 +386,12 @@ function M.open()
 
   local kw = get_keyword_under_cursor()
   if not kw then
-    vim.notify('spares: no #lin[...] enclosing cursor', vim.log.levels.WARN)
+    vim.notify('spares: no spares link enclosing cursor', vim.log.levels.WARN)
     return
   end
   kw = kw:match('^%s*(.-)%s*$')
   if not kw or kw == '' then
-    vim.notify('spares: empty keyword in #lin[]', vim.log.levels.WARN)
+    vim.notify('spares: empty keyword in link', vim.log.levels.WARN)
     return
   end
 

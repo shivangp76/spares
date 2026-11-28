@@ -248,8 +248,12 @@ impl ReviewLogKind {
 
 /// Which way a link between two notes points: which of them builds on the other.
 ///
-/// In a Typst note, `#lin[X]` is a [`Self::Prerequisite`], and `#lin(rel: "dependent")[X]` and
-/// `#lin(rel: "related")[X]` are the other two. Other parsers only have prerequisites.
+/// - Typst: `#lin[X]` is a [`Self::Prerequisite`], `#lin(rel: "dependent")[X]` is
+///   [`Self::Dependent`], and `#lin(rel: "related")[X]` is [`Self::Related`].
+/// - Markdown (and `markdown-language-tools`): `[X][li]` is a [`Self::Prerequisite`],
+///   `[X][li:dependent]` is [`Self::Dependent`], and `[X][li:related]` is [`Self::Related`].
+/// - LaTeX (`latex-note`): `\li{X}` is a [`Self::Prerequisite`], `\li[dependent]{X}` is
+///   [`Self::Dependent`], and `\li[related]{X}` is [`Self::Related`].
 ///
 /// Whatever its relation, a link is shown with its note, matched to a keyword and found by
 /// `linked_to_note` and the other link searches. The relation only decides what builds on what:
