@@ -131,6 +131,8 @@ pub struct CardSnapshot {
     pub id: CardId,
     pub order: u32,
     pub back_type: BackType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<DateTime<Utc>>,
     pub due: DateTime<Utc>,
     pub stability: f64,
     #[serde(default)]
@@ -148,6 +150,7 @@ impl CardSnapshot {
             id: card.id,
             order: card.order,
             back_type: card.back_type,
+            created_at: Some(card.created_at),
             due: card.due,
             stability: card.stability,
             stability_fast: card.stability_fast,

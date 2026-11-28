@@ -2233,7 +2233,7 @@ pub(crate) async fn insert_review(
 }
 
 /// [`insert_review`] on the caller's connection, such as inside its transaction
-async fn insert_review_on(
+pub(crate) async fn insert_review_on(
     db: &mut SqliteConnection,
     review_log: &ReviewLog,
     tag_id: Option<TagId>,
@@ -2291,7 +2291,7 @@ async fn bury_card_on(
     validate_bury_target(before_card.special_state)?;
 
     let mut buried_card = scheduler.bury(&before_card)?;
-    let config = read_external_config().unwrap_or_default();
+    let config = read_external_config()?;
     let tag_as_buried = buried_card.special_state == Some(SpecialState::UserBuried)
         && count_bury(&mut buried_card.custom_data, at, &config);
 
@@ -2440,14 +2440,16 @@ pub async fn submit_study_action(
             .await;
         }
         StudyAction::Advance { .. } | StudyAction::Postpone { .. } if action_id.is_some() => {
-            return Err(Error::Library(LibraryError::InvalidStudyAction(
+            Err(Error::Library(LibraryError::InvalidStudyAction(
                 "Advancing and postponing cards don't take an action_id".to_string(),
-            )));
+            )))
         }
         StudyAction::Advance { count, query } => {
             let config = read_external_config()?;
             let move_cards_result = scheduler.advance(db, &config, count, query, at).await?;
-            if !move_cards_result.card_payloads.is_empty() {
+            let event_id = if move_cards_result.card_payloads.is_empty() {
+                None
+            } else {
                 insert_events(
                     db,
                     &[(
@@ -2457,13 +2459,18 @@ pub async fn submit_study_action(
                     at,
                     None,
                 )
-                .await?;
-            }
+                .await?
+                .first()
+                .copied()
+            };
+            Ok(SubmitStudyActionResponse { event_id })
         }
         StudyAction::Postpone { count, query } => {
             let config = read_external_config()?;
             let move_cards_result = scheduler.postpone(db, &config, count, query, at).await?;
-            if !move_cards_result.card_payloads.is_empty() {
+            let event_id = if move_cards_result.card_payloads.is_empty() {
+                None
+            } else {
                 insert_events(
                     db,
                     &[(
@@ -2473,11 +2480,13 @@ pub async fn submit_study_action(
                     at,
                     None,
                 )
-                .await?;
-            }
+                .await?
+                .first()
+                .copied()
+            };
+            Ok(SubmitStudyActionResponse { event_id })
         }
     }
-    Ok(SubmitStudyActionResponse { event_id: None })
 }
 
 /// A rating or bury, carried out at most once per `action_id` (see [`submit_study_action`])

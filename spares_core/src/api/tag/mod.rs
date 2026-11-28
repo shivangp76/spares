@@ -359,13 +359,18 @@ async fn merge_tag_into(
     Ok((get_tag(db, target_id).await?, event_id))
 }
 
-/// Notes with tag `id`, whose files list the tag.
+/// Notes with tag `id` (on the note or any of its cards), whose files list the tag.
 async fn notes_with_tag(db: &SqlitePool, id: TagId) -> Result<Vec<NoteId>, Error> {
-    sqlx::query_scalar(r"SELECT note_id FROM note_tag WHERE tag_id = ?")
-        .bind(id)
-        .fetch_all(db)
-        .await
-        .map_err(|e| Error::Sqlx { source: e })
+    sqlx::query_scalar(
+        r"SELECT note_id FROM note_tag WHERE tag_id = ?
+          UNION
+          SELECT c.note_id FROM card_tag ct JOIN card c ON c.id = ct.card_id WHERE ct.tag_id = ?",
+    )
+    .bind(id)
+    .bind(id)
+    .fetch_all(db)
+    .await
+    .map_err(|e| Error::Sqlx { source: e })
 }
 
 /// Updates a tag. Renaming it renames the tags under it too, as [`rename_tags`] does, so renaming
@@ -552,18 +557,22 @@ async fn update_tag_inner(
         }
     }
 
-    if let Some(Some(ref query)) = body.query {
-        verify_filtered_tag_query(db, query.as_str()).await?;
+    if let Some(ref query_opt) = body.query {
+        if let Some(query) = query_opt {
+            verify_filtered_tag_query(db, query.as_str()).await?;
+        }
 
-        // Delete existing card tags with this tag
+        // Delete existing card tags with this tag (also clears stale rows when clearing the query)
         let _delete_card_tag_result = sqlx::query(r"DELETE FROM card_tag WHERE tag_id = ?")
             .bind(existing_tag.id)
             .execute(db)
             .await
             .map_err(|e| Error::Sqlx { source: e })?;
 
-        // Execute query and add tag to all notes that match query
-        tag_cards_from_query(db, query.as_str(), existing_tag.id).await?;
+        if let Some(query) = query_opt {
+            // Execute query and add tag to all cards that match query
+            tag_cards_from_query(db, query.as_str(), existing_tag.id).await?;
+        }
     }
 
     let updated_tag: Tag = sqlx::query_as(

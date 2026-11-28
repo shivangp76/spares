@@ -19,7 +19,7 @@ use super::utils::Curve;
 use crate::Error;
 use crate::LibraryError;
 use crate::SchedulerErrorKind;
-use crate::api::review::insert_review;
+use crate::api::review::insert_review_on;
 use crate::api::statistics::local_time::Zone;
 use crate::api::undo::payloads::Transition;
 use crate::api::undo::payloads::UpdateCardPayload;
@@ -302,6 +302,7 @@ pub async fn move_cards(
     let mut card_changes = Vec::new();
     let mut prev_target_retentions = Vec::new();
     let mut new_target_retentions = Vec::new();
+    let mut tx = db.begin().await.map_err(|e| Error::Sqlx { source: e })?;
     for card_internal in cards_internal.into_iter().take(count as usize) {
         // Set card's due date
         let (new_due, new_scheduled_time) = match action {
@@ -337,9 +338,9 @@ pub async fn move_cards(
         let _update_card_result =
             sqlx::query(r"UPDATE card SET due = ?, updated_at = ? WHERE id = ?")
                 .bind(new_due.timestamp())
-                .bind(requested_date.timestamp())
+                .bind(moved_at.timestamp())
                 .bind(card_internal.card.id)
-                .execute(db)
+                .execute(&mut *tx)
                 .await
                 .map_err(|e| Error::Sqlx { source: e })?;
         let data = RescheduleData {
@@ -350,8 +351,8 @@ pub async fn move_cards(
                 MoveCardAction::Postpone => RescheduleOrigin::Postpone,
             },
         };
-        insert_review(
-            db,
+        insert_review_on(
+            &mut tx,
             &ReviewLog {
                 card_id: Some(card_internal.card.id),
                 reviewed_at: moved_at,
@@ -396,10 +397,11 @@ pub async fn move_cards(
         );
         new_target_retentions.push(new_target_retention);
     }
+    tx.commit().await.map_err(|e| Error::Sqlx { source: e })?;
 
     let message = if !prev_target_retentions.is_empty() && !new_target_retentions.is_empty() {
         format!(
-            "Mean target retention of moved cards: {:?} -> {:?}",
+            "Mean target retention of moved cards: {:.3} -> {:.3}",
             mean(&prev_target_retentions).unwrap(),
             mean(&new_target_retentions).unwrap()
         )
@@ -454,7 +456,7 @@ async fn cards_due_in_break(
 
 /// Moves `card` to `due`, logged as a [`ReviewLogKind::Reschedule`] row of a break.
 async fn move_past_break(
-    db: &SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     card: &Card,
     due: DateTime<Utc>,
     at: DateTime<Utc>,
@@ -463,7 +465,7 @@ async fn move_past_break(
         .bind(due.timestamp())
         .bind(at.timestamp())
         .bind(card.id)
-        .execute(db)
+        .execute(&mut *conn)
         .await
         .map_err(|e| Error::Sqlx { source: e })?;
     let data = RescheduleData {
@@ -471,8 +473,8 @@ async fn move_past_break(
         due,
         origin: RescheduleOrigin::Break,
     };
-    insert_review(
-        db,
+    insert_review_on(
+        conn,
         &ReviewLog {
             card_id: Some(card.id),
             reviewed_at: at,
@@ -500,6 +502,7 @@ async fn move_past_break(
 /// `i` of `n` may only take the first `⌈(i + 1)·spread / n⌉ + 1` days, so the cards with the most
 /// to lose fill the first days, and the others the days left. This is fsrs4anki-helper's
 /// "minimise the deviation from the original due date", in the terms postpone already uses.
+#[allow(clippy::too_many_lines)]
 pub async fn schedule_break(
     db: &SqlitePool,
     config: &SparesExternalConfig,
@@ -584,10 +587,14 @@ pub async fn schedule_break(
     let mean_retrievability = mean(&before).zip(mean(&after));
 
     let mut card_payloads = Vec::new();
-    for (card, due) in moves {
-        if !dry_run {
-            move_past_break(db, card, due, at).await?;
+    if !dry_run && !moves.is_empty() {
+        let mut tx = db.begin().await.map_err(|e| Error::Sqlx { source: e })?;
+        for &(card, due) in &moves {
+            move_past_break(&mut tx, card, due, at).await?;
         }
+        tx.commit().await.map_err(|e| Error::Sqlx { source: e })?;
+    }
+    for (card, due) in moves {
         card_payloads.push(UpdateCardPayload {
             card_id: card.id,
             order: None,

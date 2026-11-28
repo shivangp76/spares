@@ -38,7 +38,14 @@ fn migration_func(
     let new_front = front;
     let new_back = back;
 
-    let parser = find_parser(&parser_name, &get_all_parsers()).unwrap();
+    let effective_parser = if parser_name.trim().is_empty() {
+        "markdown"
+    } else {
+        parser_name.as_str()
+    };
+    let parser = find_parser(effective_parser, &get_all_parsers())
+        .or_else(|_| find_parser("markdown", &get_all_parsers()))
+        .unwrap();
 
     if new_back.is_empty() {
         return (new_front, new_back);
@@ -47,7 +54,7 @@ fn migration_func(
     // Try to parse note by joining front and back
     let temp_note_data = format!("{}{}", new_front, new_back);
     let mut cards =
-        get_cards(parser.as_ref(), None, temp_note_data.as_str(), false, false).unwrap();
+        get_cards(parser.as_ref(), None, temp_note_data.as_str(), false, false).unwrap_or_default();
     if cards.is_empty() {
         let note_settings_keys = parser.note_settings_keys();
         let cloze_settings_keys = parser.cloze_settings_keys();
@@ -64,15 +71,16 @@ fn migration_func(
         let (cloze_prefix, cloze_suffix) = parser.construct_cloze(cloze_settings_string.as_str());
         let note_data = format!("{}{}{}{}", new_front, cloze_prefix, new_back, cloze_suffix);
         // Get cards again, adding the order as well
-        cards = get_cards(parser.as_ref(), None, &note_data, true, false).unwrap();
+        cards = get_cards(parser.as_ref(), None, &note_data, true, false).unwrap_or_default();
     }
-    assert_ne!(cards, [] as [spares_core::parsers::CardData; 0]);
-    let card = cards.first().unwrap();
+    let Some(card) = cards.first() else {
+        return (new_front, new_back);
+    };
     let first_cloze_index = card
         .data
         .iter()
         .position(|p| matches!(*p, NotePart::ClozeStart(_)))
-        .unwrap_or(cards.len());
+        .unwrap_or(card.data.len());
     let new_front =
         AnkiAdapter::note_parts_to_data(&card.data[..first_cloze_index], parser.as_ref());
     let new_back =
@@ -118,7 +126,7 @@ pub(crate) async fn migrate_from_adapter(
 ) -> Result<(), String> {
     let start = Instant::now();
     adapter
-        .migrate(base_url, spares_pool, Some(migration_func), dry_run)
+        .migrate(client, base_url, spares_pool, Some(migration_func), dry_run)
         .await
         .map_err(|e| format!("{}", e))?;
 

@@ -90,6 +90,7 @@ pub async fn create_notes(
                  tags,
                  custom_data,
                  spares_id: _,
+                 is_suspended,
              }| {
                 (
                     parser_name,
@@ -97,7 +98,7 @@ pub async fn create_notes(
                         data: note_data,
                         keywords,
                         tags,
-                        is_suspended: false,
+                        is_suspended,
                         custom_data,
                     },
                 )

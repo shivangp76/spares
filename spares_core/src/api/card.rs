@@ -30,7 +30,6 @@ use crate::config::SparesExternalConfig;
 use crate::config::add_specific_easy_dates;
 use crate::config::read_external_config;
 use crate::ids::IdTable;
-use crate::ids::next_id_in;
 use crate::model::Card;
 use crate::model::CardId;
 use crate::model::EventType;
@@ -301,12 +300,25 @@ pub async fn update_cards(
     let mut set_due = false;
     // Cards buried on enough days to be tagged (see `crate::api::buried_tag`)
     let mut buried_card_ids: Vec<CardId> = Vec::new();
-    for card_id in card_ids {
+    // Pre-fetch and validate all targets before mutating any card so a failure on card N never
+    // leaves cards 0..N-1 partially updated.
+    let mut existing_cards: Vec<Card> = Vec::with_capacity(card_ids.len());
+    for card_id in &card_ids {
         let existing_card: Card = sqlx::query_as(r"SELECT * FROM card WHERE id = ?")
             .bind(card_id)
             .fetch_one(db)
             .await
             .map_err(|e| Error::Sqlx { source: e })?;
+        if let Some(Some(SpecialState::UserBuried)) = requested_special_state {
+            validate_bury_target(existing_card.special_state)?;
+        }
+        existing_cards.push(existing_card);
+    }
+    if let Some(Some(SpecialState::UserBuried)) = requested_special_state {
+        config = Some(read_external_config()?);
+    }
+    for existing_card in existing_cards {
+        let card_id = existing_card.id;
         // Update (if empty, use old value)
         let new_desired_retention = body
             .desired_retention
@@ -317,10 +329,6 @@ pub async fn update_cards(
             DateTime::from_timestamp(due.timestamp(), 0).expect("from a valid date")
         });
         if let Some(Some(SpecialState::UserBuried)) = requested_special_state {
-            validate_bury_target(existing_card.special_state)?;
-            if config.is_none() {
-                config = Some(read_external_config()?);
-            }
             let config = config.as_ref().expect("read above");
             let mut custom_data = existing_card.custom_data.clone();
             if count_bury(&mut custom_data, at, config) {
@@ -594,6 +602,7 @@ pub async fn get_leeches(
 // NOTE: Anki also has the option to "Reset reviews and lapses" when forgetting a card. This is
 // never used since past reviews are always needed to keep track of how many cards were reviewed in
 // the past on any given day.
+#[allow(clippy::too_many_lines)]
 pub async fn forget_card(
     db: &SqlitePool,
     card_id: CardId,
@@ -626,14 +635,9 @@ pub async fn forget_card(
     .map_err(|e| Error::Sqlx { source: e })?;
     let scheduler_name = scheduler_name.unwrap_or_else(|| get_default_scheduler_name().to_string());
 
-    // The marker is written before the card is updated. Neither statement is transactional (the
-    // same is true of `rate_card`), and this order fails safe: an interrupted forget leaves a
-    // marker for a card that was not reset, so replay treats the card as newer than it is, rather
-    // than resetting a card whose reset leaves no trace and is later undone by a reschedule.
-    //
-    // `rating`, `scheduled_time`, `recall_duration` and `rate_duration` are NULL: a forget is not
-    // a review. `previous_state` is the state the card was in immediately before the forget.
-    let review_log_id = next_id_in(db, IdTable::ReviewLog).await?;
+    // Perform the forget marker insert, card reset, and undo event atomically in one transaction.
+    let mut tx = db.begin().await.map_err(|e| Error::Sqlx { source: e })?;
+    let review_log_id = crate::ids::next_id(&mut tx, IdTable::ReviewLog).await?;
     sqlx::query(
         r"INSERT INTO review_log
             (id, card_id, reviewed_at, kind, rating, scheduler_name, scheduled_time,
@@ -647,7 +651,7 @@ pub async fn forget_card(
     .bind(&scheduler_name)
     .bind(before_card.state)
     .bind(Value::Object(Map::new()))
-    .execute(db)
+    .execute(&mut *tx)
     .await
     .map_err(|e| Error::Sqlx { source: e })?;
 
@@ -659,10 +663,10 @@ pub async fn forget_card(
         .bind(card.state)
         .bind(card.updated_at.timestamp())
         .bind(card_id)
-        .execute(db)
+        .execute(&mut *tx)
         .await
         .map_err(|e| Error::Sqlx { source: e })?;
-    if log {
+    let event_id = if log {
         let payload = UpdateCardPayload {
             card_id,
             order: None,
@@ -691,8 +695,8 @@ pub async fn forget_card(
             }),
             custom_data: None,
         };
-        let event_ids = insert_events(
-            db,
+        let event_ids = crate::api::undo::insert_events_on(
+            &mut tx,
             &[(
                 EventType::ForgetCard,
                 to_value(&ForgetCardPayload {
@@ -705,14 +709,14 @@ pub async fn forget_card(
             None,
         )
         .await?;
-        return Ok(ForgetCardResponse {
-            card: CardResponse::new(&card),
-            event_id: Some(*event_ids.first().unwrap()),
-        });
-    }
+        Some(*event_ids.first().unwrap())
+    } else {
+        None
+    };
+    tx.commit().await.map_err(|e| Error::Sqlx { source: e })?;
     Ok(ForgetCardResponse {
         card: CardResponse::new(&card),
-        event_id: None,
+        event_id,
     })
 }
 
@@ -748,6 +752,7 @@ pub(crate) async fn unbury_cards_logged_as(
         String::new()
     };
     if let Some(kind) = kind {
+        let mut tx = db.begin().await.map_err(|e| Error::Sqlx { source: e })?;
         let select_query = format!(
             "SELECT * FROM card WHERE special_state IN (?, ?, ?){}",
             card_id_filter
@@ -756,7 +761,7 @@ pub(crate) async fn unbury_cards_logged_as(
             .bind(SpecialState::UserBuried)
             .bind(SpecialState::SchedulerBuried)
             .bind(SpecialState::BuriedUntilLaterToday)
-            .fetch_all(db)
+            .fetch_all(&mut *tx)
             .await
             .map_err(|e| Error::Sqlx { source: e })?;
         let update_query = format!(
@@ -768,7 +773,7 @@ pub(crate) async fn unbury_cards_logged_as(
             .bind(SpecialState::UserBuried)
             .bind(SpecialState::SchedulerBuried)
             .bind(SpecialState::BuriedUntilLaterToday)
-            .execute(db)
+            .execute(&mut *tx)
             .await
             .map_err(|e| Error::Sqlx { source: e })?;
         if !cards_to_unbury.is_empty() {
@@ -791,8 +796,15 @@ pub(crate) async fn unbury_cards_logged_as(
                     custom_data: None,
                 })
                 .collect();
-            insert_events(db, &[(kind, to_value(&payloads).unwrap())], now, None).await?;
+            crate::api::undo::insert_events_on(
+                &mut tx,
+                &[(kind, to_value(&payloads).unwrap())],
+                now,
+                None,
+            )
+            .await?;
         }
+        tx.commit().await.map_err(|e| Error::Sqlx { source: e })?;
     } else {
         let update_query = format!(
             "UPDATE card SET special_state = NULL, updated_at = ? WHERE special_state IN (?, ?, ?){}",

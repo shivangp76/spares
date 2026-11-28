@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use chrono::DateTime;
 use chrono::Utc;
+#[cfg(not(target_family = "wasm"))]
 use migration::MigrationFunc;
+#[cfg(not(target_family = "wasm"))]
 use sqlx::SqlitePool;
 
 use crate::AdapterErrorKind;
@@ -27,8 +29,10 @@ pub trait SrsAdapter: Send + Sync {
     /// Imports the adapter's collection into spares once: its notes, through the server at
     /// `base_url`, and their review history, into `spares_pool`. Later changes are synced through
     /// the adapter's branch in the notes repository instead (see [`crate::notes_vcs::anki`]).
+    #[cfg(not(target_family = "wasm"))]
     async fn migrate(
         &mut self,
+        client: &reqwest::Client,
         base_url: &str,
         spares_pool: &SqlitePool,
         migration_function: Option<MigrationFunc>,

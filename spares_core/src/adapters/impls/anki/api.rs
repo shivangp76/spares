@@ -98,7 +98,7 @@ pub async fn create_field(field_name: &str, client: &Client) -> Result<(), Error
         index: None,
     });
     let api_request = ApiRequest {
-        action: ApiAction::GetModelFieldNames,
+        action: ApiAction::AddFieldToModel,
         params,
         version: 6,
     };

@@ -365,7 +365,7 @@ pub(crate) async fn relocate_cards_event(
         .bind(note_id)
         .bind(card.order)
         .bind(card.back_type)
-        .bind(Utc::now().timestamp())
+        .bind(card.created_at.unwrap_or_else(Utc::now).timestamp())
         .bind(Utc::now().timestamp())
         .bind(card.due.timestamp())
         .bind(card.stability)

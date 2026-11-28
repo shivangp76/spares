@@ -247,6 +247,7 @@ pub(crate) async fn get_statistics_graphs_handler(
 #[derive(serde::Deserialize)]
 pub(crate) struct RecapQuery {
     year: Option<i32>,
+    tz: Option<String>,
 }
 
 /// A year in review (`spares_core::api::statistics::recap`): of `year`, else the latest with
@@ -255,10 +256,14 @@ pub(crate) async fn year_recap_handler(
     axum::extract::Query(query): axum::extract::Query<RecapQuery>,
     Coll(data): Coll,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let recap =
-        spares_core::api::statistics::recap::year_recap(&data.db, query.year, chrono::Utc::now())
-            .await
-            .map_err(error_to_response)?;
+    let recap = spares_core::api::statistics::recap::year_recap(
+        &data.db,
+        query.year,
+        query.tz.as_deref(),
+        chrono::Utc::now(),
+    )
+    .await
+    .map_err(error_to_response)?;
     Ok(Json(recap))
 }
 
