@@ -613,29 +613,63 @@ async fn review_eligibility_clause(
         &daily_limits_left_with(db, &config, requested_date).await?,
         &limited_preset_sql(&config.queue),
     );
-    // Only the cards of the query hold others back, which needs the query on its own first
+    let buried_state = SpecialState::BuriedUntilLaterToday as u8;
+    let base_scope = format!(
+        "((c.special_state IS NULL AND c.due <= {}{not_new_card_str}) OR (c.special_state = {buried_state}))",
+        card_due_limit.timestamp()
+    );
+    // Only the due cards of the query hold others back, so scope the candidate search to today's
+    // eligible cards before applying any query limits.
     let linked_notes_str =
         if !config.queue.new_after_linked_notes && !config.queue.reviews_after_linked_notes {
             String::new()
         } else {
-            let card_ids = Evaluator::new(query).get_card_ids(db).await?;
+            let card_ids = Evaluator::new(query)
+                .with_scope(base_scope.clone())
+                .get_card_ids(db)
+                .await?;
             linked_notes_clause(
                 &config.queue,
                 card_due_limit,
                 Some(&card_ids.into_iter().join(", ")),
             )
         };
-    let buried_state = SpecialState::BuriedUntilLaterToday as u8;
-    Ok(format!(
-        "((c.special_state IS NULL AND c.due <= {}{not_new_card_str}) OR (c.special_state = {buried_state})){linked_notes_str}",
-        card_due_limit.timestamp()
-    ))
+    Ok(format!("{base_scope}{linked_notes_str}"))
 }
 
-/// Name of the filtered tag that holds the review snapshot for `query`. Whitespace is normalized
-/// so trivially different spellings of a query share a snapshot.
+/// Name of the filtered tag that holds the review snapshot for `query`. Whitespace outside quoted
+/// strings is collapsed so trivially different spellings share a snapshot without colliding
+/// queries whose quoted phrases differ in spacing.
 fn review_snapshot_tag_name(query: &str) -> String {
-    let normalized = query.split_whitespace().join(" ");
+    let mut normalized = String::with_capacity(query.len());
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    let mut pending_space = false;
+    for c in query.chars() {
+        if let Some(open) = in_quote {
+            normalized.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' || (open != '"' && matches!(c, '\u{201C}' | '\u{201D}')) {
+                in_quote = None;
+            }
+        } else if c.is_whitespace() {
+            if !normalized.is_empty() {
+                pending_space = true;
+            }
+        } else {
+            if pending_space {
+                normalized.push(' ');
+                pending_space = false;
+            }
+            if matches!(c, '"' | '\u{201C}' | '\u{201D}') {
+                in_quote = Some(c);
+            }
+            normalized.push(c);
+        }
+    }
     let hash = blake3::hash(normalized.as_bytes()).to_hex();
     format!("review-{}", &hash[..8])
 }
@@ -3873,5 +3907,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(tag_after.updated_at, tag_before.updated_at);
+    }
+
+    #[test]
+    fn review_snapshot_tag_name_preserves_spaces_inside_quotes() {
+        assert_eq!(
+            review_snapshot_tag_name("(c.state=0  limit=1)  or  tag=math"),
+            review_snapshot_tag_name("(c.state=0 limit=1) or tag=math")
+        );
+        assert_ne!(
+            review_snapshot_tag_name(r#""a  b" limit=1"#),
+            review_snapshot_tag_name(r#""a b" limit=1"#)
+        );
     }
 }

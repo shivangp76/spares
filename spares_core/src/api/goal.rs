@@ -647,6 +647,13 @@ pub(crate) async fn keep_due_for_goals(
         return Ok(due);
     };
     let zone = config.zone();
+    if config
+        .goals
+        .values()
+        .any(|g| g.retention.is_some() && g.query_sql.contains("note_position"))
+    {
+        crate::api::note_position::ensure_note_positions(&mut *db, &config.queue).await?;
+    }
     for goal in config.goals.values() {
         let Some(retention) = goal.retention else {
             continue;
