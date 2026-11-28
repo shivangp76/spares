@@ -157,23 +157,9 @@ pub(crate) async fn push_files(
     }
 
     // Templates, but not config.toml, which has this machine's settings: the collection's come
-    // with the sync. What is gone here goes there.
+    // with the sync. What is gone here goes there, but not over what was changed there.
     println!("Copying templates → {remote_host}");
-    let templates = run_rsync(&[
-        "-az",
-        "--exclude=/config.toml",
-        "--exclude=/config.toml.*",
-        // Symlinks out of the config directory, such as one to pandoc's data directory, name
-        // paths of this machine. The files notes read from there are copied below.
-        "--safe-links",
-        &dir_source(&get_config_dir())?,
-        &remote_dir(remote_host, &target.config)?,
-    ])?;
-    let removed_templates = stale_config_files(
-        &get_config_dir(),
-        remote_entries(remote_host, &target.config)?,
-    );
-    remove_remote_files(remote_host, &target.config, &removed_templates)?;
+    let (templates, removed_templates) = push_templates(remote_host, &target)?;
     let settings = settings_changed_for_rendering();
     if dry_run() && settings.is_some() {
         println!("  (the settings rendering reads changed, so the server renders again)");
@@ -207,6 +193,61 @@ pub(crate) async fn push_files(
             || !read.is_empty(),
         settings,
     })
+}
+
+/// Copies the config directory's templates to the server, and removes there those gone here,
+/// leaving alone the ones changed on the server since the last run, which it lists. Returns the
+/// files copied and removed.
+fn push_templates(
+    remote_host: &str,
+    target: &PushTarget,
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let config_dir = get_config_dir();
+    let local_templates = local_checksums(&config_dir)?;
+    let remote_templates = remote_checksums(remote_host, &target.config)?;
+    let pushed_file = pushed_templates_file(target);
+    let pushed = read_remote_file(remote_host, &pushed_file)?;
+    let pushed = (!pushed.is_empty()).then(|| Checksums::parse(&pushed));
+    let stale = stale_config_files(&config_dir, remote_templates.keys().cloned().collect());
+    let kept = changed_on_server(&local_templates, &remote_templates, pushed.as_ref(), &stale);
+    let exclude: Vec<String> = kept
+        .iter()
+        .map(|path| format!("--exclude=/{}", rsync_pattern(path)))
+        .collect();
+    let mut args = vec![
+        "-az",
+        // Not over a file newer there, which matters on the first run, before there is a record
+        // of what was pushed
+        "-u",
+        "--exclude=/config.toml",
+        "--exclude=/config.toml.*",
+        // Symlinks out of the config directory, such as one to pandoc's data directory, name
+        // paths of this machine. The files notes read from there are copied below.
+        "--safe-links",
+    ];
+    args.extend(exclude.iter().map(String::as_str));
+    let source = dir_source(&config_dir)?;
+    let destination = remote_dir(remote_host, &target.config)?;
+    args.extend([source.as_str(), destination.as_str()]);
+    let templates = run_rsync(&args)?;
+    let removed_templates: Vec<String> = stale
+        .into_iter()
+        .filter(|path| !kept.contains(path))
+        .collect();
+    remove_remote_files(remote_host, &target.config, &removed_templates)?;
+    if dry_run() {
+        report_kept_templates(remote_host, &target.config, &kept);
+    } else {
+        let after = remote_checksums(remote_host, &target.config)?;
+        let kept = kept_after_push(&local_templates, &after, &kept);
+        report_kept_templates(remote_host, &target.config, &kept);
+        let now = pushed_after(&local_templates, pushed.as_ref(), &kept);
+        if Some(&now) != pushed.as_ref() {
+            write_remote_file(remote_host, &pushed_file, &now.to_string())
+                .map_err(|e| format!("Recording the templates copied failed: {e}"))?;
+        }
+    }
+    Ok((templates, removed_templates))
 }
 
 /// The names of the render assets to copy: every stored copy a `render_asset` row names, but
@@ -604,17 +645,90 @@ const REMOVE_SCRIPT: &str = r#"for f; do
 done
 true"#;
 
-/// The files and symlinks in `dir` on `remote_host`, by their paths relative to it.
-fn remote_entries(remote_host: &str, dir: &Path) -> Result<Vec<String>, String> {
+/// Files and symlinks under a directory by their paths relative to it, with the POSIX `cksum`
+/// (CRC and size) of each regular file, `None` for symlinks and the rest. The same program reads
+/// both sides, so equal checksums mean equal files.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct Checksums(BTreeMap<String, Option<String>>);
+
+impl Checksums {
+    fn keys(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+
+    fn get(&self, path: &str) -> Option<&String> {
+        self.0.get(path).and_then(Option::as_ref)
+    }
+
+    /// The output of [`CHECKSUMS_SCRIPT`]: `<crc> <size>\t./<path>` or `-\t./<path>`, each ended
+    /// by a NUL.
+    fn of_script_output(output: &str) -> Self {
+        Self(
+            output
+                .split('\0')
+                .filter_map(|entry| {
+                    let (sum, path) = entry.split_once('\t')?;
+                    let path = path.strip_prefix("./")?;
+                    let sum = (sum != "-").then(|| sum.to_string());
+                    Some((path.to_string(), sum))
+                })
+                .collect(),
+        )
+    }
+
+    /// What [`Display`](std::fmt::Display) wrote: `<crc> <size>\t<path>` per line.
+    fn parse(contents: &str) -> Self {
+        Self(
+            contents
+                .lines()
+                .filter_map(|line| {
+                    let (sum, path) = line.split_once('\t')?;
+                    (!sum.is_empty() && !path.is_empty())
+                        .then(|| (path.to_string(), Some(sum.to_string())))
+                })
+                .collect(),
+        )
+    }
+}
+
+/// One file per line, so files without a checksum and paths with a newline are left out.
+impl std::fmt::Display for Checksums {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (path, sum) in &self.0 {
+            if let Some(sum) = sum
+                && !path.contains('\n')
+            {
+                writeln!(f, "{sum}\t{path}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Lists what is under the current directory for [`Checksums::of_script_output`]. Doesn't follow
+/// symlinks, as rsync's `--safe-links` doesn't copy those out of the directory.
+const CHECKSUMS_SCRIPT: &str = r#"find . ! -type d -exec sh -c 'for f; do
+  c=-
+  if [ -f "$f" ] && [ ! -L "$f" ]; then c=$(cksum < "$f") || c=-; fi
+  printf "%s\t%s\0" "$c" "$f"
+done' sh {} +"#;
+
+/// The command that runs [`CHECKSUMS_SCRIPT`] in `dir`, listing nothing if there is no `dir`.
+fn checksums_command(dir: &str) -> String {
+    format!(
+        "if cd {} 2>/dev/null; then {CHECKSUMS_SCRIPT}; fi",
+        shell_quote(dir)
+    )
+}
+
+/// [`Checksums`] of the files and symlinks in `dir` on `remote_host`.
+fn remote_checksums(remote_host: &str, dir: &Path) -> Result<Checksums, String> {
     let dir = dir
         .to_str()
         .ok_or_else(|| format!("{} is not valid UTF-8", dir.display()))?;
     let output = Command::new("ssh")
         .arg(remote_host)
-        .arg(format!(
-            "if cd {} 2>/dev/null; then find . ! -type d -print0; fi",
-            shell_quote(dir)
-        ))
+        .arg(checksums_command(dir))
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|e| format!("Failed to run ssh: {e}"))?;
@@ -624,11 +738,142 @@ fn remote_entries(remote_host: &str, dir: &Path) -> Result<Vec<String>, String> 
             output.status
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .split('\0')
-        .filter_map(|entry| entry.strip_prefix("./"))
-        .map(str::to_string)
-        .collect())
+    Ok(Checksums::of_script_output(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
+}
+
+/// [`Checksums`] of the files and symlinks in `dir` here, but not `config.toml` and its backups,
+/// which aren't copied.
+fn local_checksums(dir: &Path) -> Result<Checksums, String> {
+    let dir_str = dir
+        .to_str()
+        .ok_or_else(|| format!("{} is not valid UTF-8", dir.display()))?;
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg(checksums_command(dir_str))
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .map_err(|e| format!("Failed to run sh: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Listing {dir_str} failed: sh exited with {}",
+            output.status
+        ));
+    }
+    let mut sums = Checksums::of_script_output(&String::from_utf8_lossy(&output.stdout));
+    sums.0
+        .retain(|path, _| path != "config.toml" && !path.starts_with("config.toml."));
+    Ok(sums)
+}
+
+/// Where the server keeps the [`Checksums`] of the templates as last copied there, next to the
+/// list of [`CopiedDependencies`].
+fn pushed_templates_file(target: &PushTarget) -> PathBuf {
+    target.check_file.with_file_name("pushed-templates")
+}
+
+/// Of the server's templates that the push would overwrite (those that differ here) or remove
+/// (`stale`), the ones changed on the server since the last push, which it leaves alone. With no
+/// record of the last push (`pushed`), only those this machine doesn't have: rsync's `-u` keeps
+/// the ones newer there.
+fn changed_on_server(
+    local: &Checksums,
+    remote: &Checksums,
+    pushed: Option<&Checksums>,
+    stale: &[String],
+) -> BTreeSet<String> {
+    let changed = |path: &String| {
+        let Some(sum) = remote.get(path) else {
+            return false;
+        };
+        match pushed {
+            Some(pushed) => pushed.get(path) != Some(sum),
+            None => !local.0.contains_key(path),
+        }
+    };
+    remote
+        .keys()
+        .filter(|path| {
+            let overwritten = local.0.contains_key(*path) && local.get(path) != remote.get(path);
+            (overwritten || stale.contains(path)) && changed(path)
+        })
+        .cloned()
+        .collect()
+}
+
+/// The templates that differ between here and the server after the push: those it left alone
+/// (`kept`), and those rsync's `-u` didn't copy, being newer there.
+fn kept_after_push(
+    local: &Checksums,
+    after: &Checksums,
+    kept: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut all = kept.clone();
+    all.extend(
+        local
+            .0
+            .iter()
+            .filter(|(path, sum)| {
+                sum.is_some() && after.get(path).is_some() && after.get(path) != sum.as_ref()
+            })
+            .map(|(path, _)| path.clone()),
+    );
+    all
+}
+
+/// What to record as pushed: this machine's templates, but for those left alone on the server,
+/// what was recorded before, so that they count as changed there until they are the same on both
+/// sides again (or gone there). On the first run, with nothing recorded before, this machine's,
+/// which they differ from.
+fn pushed_after(
+    local: &Checksums,
+    pushed: Option<&Checksums>,
+    kept: &BTreeSet<String>,
+) -> Checksums {
+    Checksums(
+        local
+            .0
+            .iter()
+            .filter_map(|(path, sum)| {
+                let sum = if kept.contains(path) {
+                    match pushed {
+                        Some(pushed) => pushed.get(path).cloned()?,
+                        None => sum.clone()?,
+                    }
+                } else {
+                    sum.clone()?
+                };
+                Some((path.clone(), Some(sum)))
+            })
+            .collect(),
+    )
+}
+
+/// Says which templates the push left alone, as changed on the server.
+fn report_kept_templates(remote_host: &str, dir: &Path, kept: &BTreeSet<String>) {
+    if kept.is_empty() {
+        return;
+    }
+    eprintln!(
+        "Changed on the server since the last push, so not copied over or removed there (copy \
+         each back here, or delete it there, then run again):"
+    );
+    for path in kept {
+        eprintln!("  {remote_host}:{}", dir.join(path).display());
+    }
+}
+
+/// `path` as an rsync pattern that matches only itself: wildcards escaped with a backslash.
+fn rsync_pattern(path: &str) -> String {
+    let mut pattern = String::with_capacity(path.len());
+    for c in path.chars() {
+        if matches!(c, '*' | '?' | '[' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern
 }
 
 /// Of `remote`, the files and symlinks in the server's config directory (relative to it), those
@@ -1546,6 +1791,198 @@ mod tests {
             ]
         );
         std::fs::remove_dir_all(&local).unwrap();
+    }
+
+    fn sums(entries: &[(&str, Option<&str>)]) -> super::Checksums {
+        super::Checksums(
+            entries
+                .iter()
+                .map(|(path, sum)| (path.to_string(), sum.map(str::to_string)))
+                .collect(),
+        )
+    }
+
+    fn set(paths: &[&str]) -> std::collections::BTreeSet<String> {
+        paths.iter().map(|path| path.to_string()).collect()
+    }
+
+    /// The listing script gives a checksum for regular files, none for symlinks, doesn't follow
+    /// a symlink to a directory, and lists nothing for a directory that isn't there.
+    #[test]
+    fn the_checksums_script_runs_in_sh() {
+        let dir = scratch_dir("checksums-test");
+        let root = dir.join("it's the config");
+        std::fs::create_dir_all(root.join("typst/templates")).unwrap();
+        std::fs::write(root.join("typst/templates/card template.typ"), "a").unwrap();
+        std::fs::write(root.join("b.md"), "bb").unwrap();
+        std::fs::create_dir_all(dir.join("pandoc/defaults")).unwrap();
+        std::fs::write(dir.join("pandoc/defaults/x.yaml"), "x").unwrap();
+        std::os::unix::fs::symlink(dir.join("pandoc"), root.join("pandoc")).unwrap();
+        std::os::unix::fs::symlink("b.md", root.join("link.md")).unwrap();
+        let run = |dir: &std::path::Path| {
+            let output = Command::new("sh")
+                .arg("-c")
+                .arg(super::checksums_command(dir.to_str().unwrap()))
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            super::Checksums::of_script_output(&String::from_utf8(output.stdout).unwrap())
+        };
+        let listed = run(&root);
+        assert_eq!(
+            listed.keys().collect::<Vec<_>>(),
+            [
+                "b.md",
+                "link.md",
+                "pandoc",
+                "typst/templates/card template.typ"
+            ]
+        );
+        assert!(listed.get("b.md").is_some());
+        assert_ne!(
+            listed.get("b.md"),
+            listed.get("typst/templates/card template.typ")
+        );
+        assert_eq!(listed.get("link.md"), None);
+        assert_eq!(listed.get("pandoc"), None);
+        assert_eq!(super::local_checksums(&root).unwrap(), listed);
+        assert_eq!(run(&dir.join("missing")), super::Checksums::default());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pushed_checksums_are_listed_one_per_line() {
+        let pushed = sums(&[
+            ("a b.typ", Some("1 2")),
+            ("link", None),
+            ("x\ny", Some("3 4")),
+        ]);
+        let listed = pushed.to_string();
+        assert_eq!(listed, "1 2\ta b.typ\n");
+        assert_eq!(
+            super::Checksums::parse(&listed),
+            sums(&[("a b.typ", Some("1 2"))])
+        );
+    }
+
+    /// A template is left alone on the server when the push would overwrite or remove it and it
+    /// changed there since the last push; one unchanged there is overwritten or removed as before.
+    #[test]
+    fn templates_changed_on_the_server_are_kept() {
+        let local = sums(&[
+            ("same.typ", Some("1 1")),
+            ("edited_here.typ", Some("2 2")),
+            ("edited_there.typ", Some("3 3")),
+            ("edited_both.typ", Some("4 4")),
+            ("link.typ", None),
+        ]);
+        let remote = sums(&[
+            ("same.typ", Some("1 1")),
+            ("edited_here.typ", Some("2 0")),
+            ("edited_there.typ", Some("3 9")),
+            ("edited_both.typ", Some("4 9")),
+            ("removed_here.typ", Some("5 5")),
+            ("removed_here_edited_there.typ", Some("6 9")),
+            ("new_there.typ", Some("7 7")),
+            ("link.typ", None),
+        ]);
+        let pushed = sums(&[
+            ("same.typ", Some("1 1")),
+            ("edited_here.typ", Some("2 0")),
+            ("edited_there.typ", Some("3 3")),
+            ("edited_both.typ", Some("4 0")),
+            ("removed_here.typ", Some("5 5")),
+            ("removed_here_edited_there.typ", Some("6 6")),
+        ]);
+        let stale = [
+            "removed_here.typ",
+            "removed_here_edited_there.typ",
+            "new_there.typ",
+        ]
+        .map(str::to_string);
+        let kept = super::changed_on_server(&local, &remote, Some(&pushed), &stale);
+        assert_eq!(
+            kept,
+            set(&[
+                "edited_both.typ",
+                "edited_there.typ",
+                "new_there.typ",
+                "removed_here_edited_there.typ"
+            ])
+        );
+
+        // Kept until the two sides are the same again, or it's gone there
+        let after = sums(&[
+            ("same.typ", Some("1 1")),
+            ("edited_here.typ", Some("2 2")),
+            ("edited_there.typ", Some("3 9")),
+            ("edited_both.typ", Some("4 9")),
+            ("removed_here_edited_there.typ", Some("6 9")),
+            ("new_there.typ", Some("7 7")),
+            ("link.typ", None),
+        ]);
+        let kept = super::kept_after_push(&local, &after, &kept);
+        let now = super::pushed_after(&local, Some(&pushed), &kept);
+        assert_eq!(
+            now,
+            sums(&[
+                ("same.typ", Some("1 1")),
+                ("edited_here.typ", Some("2 2")),
+                ("edited_there.typ", Some("3 3")),
+                ("edited_both.typ", Some("4 0")),
+            ])
+        );
+        assert_eq!(
+            super::changed_on_server(&local, &after, Some(&now), &stale),
+            set(&[
+                "edited_both.typ",
+                "edited_there.typ",
+                "new_there.typ",
+                "removed_here_edited_there.typ"
+            ])
+        );
+        let copied_back = sums(&[("edited_there.typ", Some("3 9"))]);
+        let local_after_copy =
+            super::Checksums(local.0.clone().into_iter().chain(copied_back.0).collect());
+        assert!(
+            !super::changed_on_server(&local_after_copy, &after, Some(&now), &stale)
+                .contains("edited_there.typ")
+        );
+    }
+
+    /// With no record of a push yet, only files the server alone has are kept, and rsync's `-u`
+    /// keeps those newer there; those count as changed there from then on.
+    #[test]
+    fn the_first_push_keeps_files_only_the_server_has() {
+        let local = sums(&[("a.typ", Some("1 1")), ("b.typ", Some("2 2"))]);
+        let remote = sums(&[
+            ("a.typ", Some("1 0")),
+            ("b.typ", Some("2 0")),
+            ("only_there.typ", Some("3 3")),
+        ]);
+        let stale = ["only_there.typ".to_string()];
+        let kept = super::changed_on_server(&local, &remote, None, &stale);
+        assert_eq!(kept, set(&["only_there.typ"]));
+        // rsync copied a.typ, and b.typ was newer there
+        let after = sums(&[
+            ("a.typ", Some("1 1")),
+            ("b.typ", Some("2 0")),
+            ("only_there.typ", Some("3 3")),
+        ]);
+        let kept = super::kept_after_push(&local, &after, &kept);
+        assert_eq!(kept, set(&["b.typ", "only_there.typ"]));
+        let now = super::pushed_after(&local, None, &kept);
+        assert_eq!(now, local);
+        assert_eq!(
+            super::changed_on_server(&local, &after, Some(&now), &stale),
+            set(&["b.typ", "only_there.typ"])
+        );
+    }
+
+    #[test]
+    fn rsync_patterns_match_only_the_path() {
+        assert_eq!(super::rsync_pattern("a b/c.typ"), "a b/c.typ");
+        assert_eq!(super::rsync_pattern("x*[1]?\\.typ"), "x\\*\\[1]\\?\\\\.typ");
     }
 
     /// The command that removes files reads their paths, removes each, and the directories they
