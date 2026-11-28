@@ -15,6 +15,10 @@ use crate::model::Tag;
 use crate::model::TagId;
 use crate::parsers::BackType;
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CreateTagPayload {
     pub id: Option<TagId>,
@@ -22,6 +26,7 @@ pub struct CreateTagPayload {
     pub description: String,
     pub query: Option<String>,
     pub auto_delete: bool,
+    #[serde(default = "default_true")]
     pub reschedule: bool,
     #[serde(with = "ts_seconds")]
     pub created_at: DateTime<Utc>,
@@ -58,6 +63,7 @@ pub struct DeleteTagPayload {
     pub description: String,
     pub query: Option<String>,
     pub auto_delete: bool,
+    #[serde(default = "default_true")]
     pub reschedule: bool,
     #[serde(with = "ts_seconds")]
     pub created_at: DateTime<Utc>,
@@ -127,6 +133,7 @@ pub struct CardSnapshot {
     pub back_type: BackType,
     pub due: DateTime<Utc>,
     pub stability: f64,
+    #[serde(default)]
     pub stability_fast: f64,
     pub difficulty: f64,
     pub desired_retention: f64,

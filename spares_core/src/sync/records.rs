@@ -26,6 +26,10 @@ pub struct ParserRecord {
     pub name: String,
 }
 
+fn default_reschedule() -> i64 {
+    1
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, sqlx::FromRow)]
 pub struct TagRecord {
     pub id: TagId,
@@ -33,6 +37,7 @@ pub struct TagRecord {
     pub description: String,
     pub query: Option<String>,
     pub auto_delete: i64,
+    #[serde(default = "default_reschedule")]
     pub reschedule: i64,
     pub created_at: i64,
     pub updated_at: i64,

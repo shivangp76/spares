@@ -119,6 +119,7 @@ async fn keep_incoming_last_unburied(conn: &mut sqlx::SqliteConnection) -> Resul
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 async fn restore_attached(conn: &mut sqlx::SqliteConnection) -> Result<RestoredState, Error> {
     let check: Vec<String> = sqlx::query_scalar("PRAGMA incoming.integrity_check")
         .fetch_all(&mut *conn)
@@ -192,8 +193,35 @@ async fn restore_attached(conn: &mut sqlx::SqliteConnection) -> Result<RestoredS
             .map_err(sqlx_error)?;
     }
     for table in DATA_TABLES {
+        // Copy by explicit column name rather than positional `SELECT *`, so physical column order
+        // differences across migrated vs freshly created databases never mis-map columns.
+        let main_cols: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT name FROM main.pragma_table_info('{table}') ORDER BY cid"
+        )))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(sqlx_error)?;
+        let incoming_cols: std::collections::HashSet<String> = sqlx::query_scalar(AssertSqlSafe(
+            format!("SELECT name FROM incoming.pragma_table_info('{table}')"),
+        ))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(sqlx_error)?
+        .into_iter()
+        .collect();
+        let cols: Vec<String> = main_cols
+            .iter()
+            .filter(|c| incoming_cols.contains(*c))
+            .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
+            .collect();
+        if cols.len() != main_cols.len() || cols.len() != incoming_cols.len() {
+            return Err(Error::Sync(format!(
+                "table `{table}` has mismatched columns between local and incoming databases"
+            )));
+        }
+        let col_list = cols.join(", ");
         sqlx::query(AssertSqlSafe(format!(
-            "INSERT INTO main.{table} SELECT * FROM incoming.{table}"
+            "INSERT INTO main.{table} ({col_list}) SELECT {col_list} FROM incoming.{table}"
         )))
         .execute(&mut *tx)
         .await
@@ -218,7 +246,14 @@ async fn restore_attached(conn: &mut sqlx::SqliteConnection) -> Result<RestoredS
         .await
         .map_err(sqlx_error)?;
     bump_notes_version(&mut tx).await?;
-    for table in ["grave", "sync_base", "event", "sync_received"] {
+    for table in [
+        "grave",
+        "sync_base",
+        "sync_conflict",
+        "event",
+        "sync_received",
+        "study_action",
+    ] {
         sqlx::query(AssertSqlSafe(format!("DELETE FROM main.{table}")))
             .execute(&mut *tx)
             .await

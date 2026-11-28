@@ -21,8 +21,20 @@
 use std::collections::BTreeSet;
 
 use chrono::Utc;
+use serde::de::DeserializeOwned;
 use sqlx::AssertSqlSafe;
 use sqlx::SqlitePool;
+
+/// Deserializes `event.payload` into `T`, returning an error instead of panicking if the stored
+/// JSON does not match the expected schema.
+pub(super) fn parse_payload<T: DeserializeOwned>(event: &Event) -> Result<T, Error> {
+    serde_json::from_value(event.payload.clone()).map_err(|e| {
+        Error::Library(LibraryError::InvalidConfig(format!(
+            "Event {} ({:?}) has an unreadable payload: {e}",
+            event.id, event.kind
+        )))
+    })
+}
 
 use crate::Error;
 use crate::LibraryError;
@@ -513,7 +525,7 @@ async fn affected_note_ids(db: &SqlitePool, events: &[Event]) -> Result<Vec<Note
             );
         }
         if event.kind == EventType::RelocateCards {
-            let payload: RelocateCardsPayload = serde_json::from_value(payload.clone()).unwrap();
+            let payload: RelocateCardsPayload = parse_payload(event)?;
             ids.extend(payload.note_ids());
         }
         let query = match event.kind {
@@ -551,8 +563,7 @@ async fn validate_undo_dependencies(db: &SqlitePool, event: &Event) -> Result<()
     match event.kind {
         EventType::CreateParser => {
             // Undoing CreateParser will delete the parser — block if notes still reference it.
-            let payload: CreateParserPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: CreateParserPayload = parse_payload(event)?;
             if let Some(id) = payload.id {
                 let note_count: i64 =
                     sqlx::query_scalar(r"SELECT COUNT(*) FROM note WHERE parser_id = ?")
@@ -574,7 +585,7 @@ async fn validate_undo_dependencies(db: &SqlitePool, event: &Event) -> Result<()
         EventType::CreateTag if event.reverts_event_id.is_none() => {
             // Undoing CreateTag will delete the tag (cascade-deleting note/card associations).
             // Block if any associations exist to prevent silent data loss.
-            let payload: CreateTagPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: CreateTagPayload = parse_payload(event)?;
             if let Some(id) = payload.id {
                 let note_tag_count: i64 =
                     sqlx::query_scalar(r"SELECT COUNT(*) FROM note_tag WHERE tag_id = ?")
@@ -599,8 +610,7 @@ async fn validate_undo_dependencies(db: &SqlitePool, event: &Event) -> Result<()
         EventType::DeleteParser => {
             // Guard against inconsistent state where a DeleteParser event was logged but
             // notes still reference the parser id.
-            let payload: DeleteParserPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: DeleteParserPayload = parse_payload(event)?;
             let note_count: i64 =
                 sqlx::query_scalar(r"SELECT COUNT(*) FROM note WHERE parser_id = ?")
                     .bind(payload.id)
@@ -634,66 +644,57 @@ async fn apply_event(db: &SqlitePool, event: &Event) -> Result<(), Error> {
 
     match event.kind {
         EventType::CreateParser => {
-            let payload: CreateParserPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: CreateParserPayload = parse_payload(event)?;
             create_parser_event(db, payload, false).await?;
         }
         EventType::DeleteParser => {
-            let payload: DeleteParserPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: DeleteParserPayload = parse_payload(event)?;
             delete_parser_event(db, payload, false).await?;
         }
         EventType::UpdateParser => {
-            let payload: UpdateParserPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UpdateParserPayload = parse_payload(event)?;
             let id = payload.id;
             // Undo payload already has .after = value to restore (create_undo_event swapped it)
             update_parser_event(db, payload, id, false).await?;
         }
         EventType::CreateTag => {
-            let payload: CreateTagPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: CreateTagPayload = parse_payload(event)?;
             create_tag_event(db, payload, false).await?;
         }
         EventType::DeleteTag => {
-            let payload: DeleteTagPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: DeleteTagPayload = parse_payload(event)?;
             delete_tag_event(db, payload, false).await?;
         }
         EventType::UpdateTag => {
-            let payload: UpdateTagPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UpdateTagPayload = parse_payload(event)?;
             let id = payload.id;
             // Undo payload already has .after = value to restore (create_undo_event swapped it)
             update_tag_event(db, payload, id, false).await?;
         }
         EventType::CreateNotes => {
-            let payload: CreateNotesPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: CreateNotesPayload = parse_payload(event)?;
             create_notes_event(db, payload, false).await?;
         }
         EventType::DeleteNotes => {
-            let payload: DeleteNotesPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: DeleteNotesPayload = parse_payload(event)?;
             delete_notes_event(db, payload, false).await?;
         }
         EventType::RelocateCards => {
-            let payload: RelocateCardsPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: RelocateCardsPayload = parse_payload(event)?;
             crate::api::note::relocate_cards_event(db, &payload).await?;
         }
         EventType::UpdateNotes => {
-            let payload: UpdateNotesPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UpdateNotesPayload = parse_payload(event)?;
             // Undo payload already has .after = value to restore (create_undo_event swapped it)
             update_notes_event(db, payload, false).await?;
         }
         EventType::UpdateCardTags => {
-            let payload: UpdateCardTagsPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UpdateCardTagsPayload = parse_payload(event)?;
             // Undo payload already has .after = value to restore (create_undo_event swapped it)
             crate::api::card_tags::update_card_tags_event(db, payload).await?;
         }
         EventType::OptimizeScheduler => {
-            let payload: OptimizeSchedulerPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: OptimizeSchedulerPayload = parse_payload(event)?;
             // The swapped payload's `after`, as for the card kinds
             let parameters = &payload.parameters.after;
             crate::config::write_fsrs_parameters(
@@ -705,15 +706,14 @@ async fn apply_event(db: &SqlitePool, event: &Event) -> Result<(), Error> {
             update_card_event(db, payload.cards, false).await?;
         }
         EventType::UpdateSettings => {
-            let payload: UpdateSettingsPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UpdateSettingsPayload = parse_payload(event)?;
             // The swapped payload's change, from `before` to `after`
             crate::settings::apply_change(db, &payload.text.before, &payload.text.after).await?;
         }
         // For every card kind, the payload already has .after = value to restore
         // (create_undo_event swapped it). Their `review_log` rows were handled while inverting.
         EventType::RateCard => {
-            let payload: RateCardPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: RateCardPayload = parse_payload(event)?;
             let card_id = payload.card.card_id;
             update_card_event(db, vec![payload.card], false).await?;
             update_card_event(db, payload.buried_siblings, false).await?;
@@ -723,11 +723,11 @@ async fn apply_event(db: &SqlitePool, event: &Event) -> Result<(), Error> {
             }
         }
         EventType::ForgetCard => {
-            let payload: ForgetCardPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: ForgetCardPayload = parse_payload(event)?;
             update_card_event(db, vec![payload.card], false).await?;
         }
         EventType::UnrateCard | EventType::UnforgetCard => {
-            let payload: UnreviewPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UnreviewPayload = parse_payload(event)?;
             let card_id = payload.card.card_id;
             update_card_event(db, vec![payload.card], false).await?;
             update_card_event(db, payload.buried_siblings, false).await?;
@@ -744,16 +744,14 @@ async fn apply_event(db: &SqlitePool, event: &Event) -> Result<(), Error> {
         | EventType::UnburyCards
         | EventType::DailyUnbury
         | EventType::RescheduleCards => {
-            let payloads: Vec<UpdateCardPayload> =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payloads: Vec<UpdateCardPayload> = parse_payload(event)?;
             update_card_event(db, payloads, false).await?;
         }
         EventType::UnadvanceCards
         | EventType::UnpostponeCards
         | EventType::UnsetCardsDue
         | EventType::UnscheduleBreak => {
-            let payload: UnmoveCardsPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UnmoveCardsPayload = parse_payload(event)?;
             update_card_event(db, payload.cards, false).await?;
         }
     }

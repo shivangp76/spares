@@ -3,9 +3,11 @@
 use sqlx::SqlitePool;
 
 use crate::Error;
+use crate::LibraryError;
 use crate::api::scheduler::get_scheduler_ratings;
 use crate::api::undo::event_action;
 use crate::api::undo::fetch_event;
+use crate::api::undo::parse_payload;
 use crate::api::undo::payloads::CreateNotesPayload;
 use crate::api::undo::payloads::CreateParserPayload;
 use crate::api::undo::payloads::CreateTagPayload;
@@ -48,11 +50,11 @@ pub(crate) async fn summarize_as(
     // An undo's payload is the inverse of the action, so describe the event it reverted instead.
     // Undoing a rating deleted its `review_log` row, but the undo kept it.
     let (action, review_log) = if event_action == EventAction::Undo {
-        let review_log = (event.kind == EventType::UnrateCard).then(|| {
-            serde_json::from_value::<UnreviewPayload>(event.payload.clone())
-                .unwrap()
-                .review_log
-        });
+        let review_log = if event.kind == EventType::UnrateCard {
+            Some(parse_payload::<UnreviewPayload>(event)?.review_log)
+        } else {
+            None
+        };
         (fetch_reverted(db, event).await?, review_log)
     } else {
         (event.clone(), None)
@@ -69,12 +71,18 @@ pub(crate) async fn summarize_as(
 }
 
 async fn fetch_reverted(db: &SqlitePool, event: &Event) -> Result<Event, Error> {
-    let id = event
-        .reverts_event_id
-        .expect("only called on an event that reverts another");
-    Ok(fetch_event(db, id)
-        .await?
-        .expect("reverts_event_id references an existing event"))
+    let id = event.reverts_event_id.ok_or_else(|| {
+        Error::Library(LibraryError::InvalidConfig(format!(
+            "Event {} has no reverts_event_id",
+            event.id
+        )))
+    })?;
+    fetch_event(db, id).await?.ok_or_else(|| {
+        Error::Library(LibraryError::InvalidConfig(format!(
+            "Event {} references missing reverted event {id}",
+            event.id
+        )))
+    })
 }
 
 /// Describes `event`, which is an action or a redo, so its payload is in the action's direction.
@@ -86,29 +94,28 @@ async fn describe(
     kind: EventType,
     review_log: Option<ReviewLog>,
 ) -> Result<String, Error> {
-    let payload = event.payload.clone();
     let description = match kind {
         EventType::CreateParser => {
-            let p: CreateParserPayload = serde_json::from_value(payload).unwrap();
+            let p: CreateParserPayload = parse_payload(event)?;
             format!("Create parser '{}'", p.name)
         }
         EventType::UpdateParser => {
-            let p: UpdateParserPayload = serde_json::from_value(payload).unwrap();
+            let p: UpdateParserPayload = parse_payload(event)?;
             match p.name {
                 Some(name) => format!("Rename parser '{}' to '{}'", name.before, name.after),
                 None => format!("Update parser {}", p.id),
             }
         }
         EventType::DeleteParser => {
-            let p: DeleteParserPayload = serde_json::from_value(payload).unwrap();
+            let p: DeleteParserPayload = parse_payload(event)?;
             format!("Delete parser '{}'", p.name)
         }
         EventType::CreateTag => {
-            let p: CreateTagPayload = serde_json::from_value(payload).unwrap();
+            let p: CreateTagPayload = parse_payload(event)?;
             format!("Create tag '{}'", p.name)
         }
         EventType::UpdateTag => {
-            let p: UpdateTagPayload = serde_json::from_value(payload).unwrap();
+            let p: UpdateTagPayload = parse_payload(event)?;
             if let Some(name) = p.name {
                 format!("Rename tag '{}' to '{}'", name.before, name.after)
             } else {
@@ -124,21 +131,21 @@ async fn describe(
             }
         }
         EventType::DeleteTag => {
-            let p: DeleteTagPayload = serde_json::from_value(payload).unwrap();
+            let p: DeleteTagPayload = parse_payload(event)?;
             format!("Delete tag '{}'", p.name)
         }
         EventType::CreateNotes => {
-            let p: CreateNotesPayload = serde_json::from_value(payload).unwrap();
+            let p: CreateNotesPayload = parse_payload(event)?;
             let ids: Vec<String> = p.notes.iter().map(|n| n.id.letters()).collect();
             format!("Create {}", count_ids("note", &ids))
         }
         EventType::UpdateNotes => {
-            let p: UpdateNotesPayload = serde_json::from_value(payload).unwrap();
+            let p: UpdateNotesPayload = parse_payload(event)?;
             let ids: Vec<String> = p.notes.iter().map(|n| n.id.letters()).collect();
             format!("Edit {}", count_ids("note", &ids))
         }
         EventType::OptimizeScheduler => {
-            let p: OptimizeSchedulerPayload = serde_json::from_value(payload).unwrap();
+            let p: OptimizeSchedulerPayload = parse_payload(event)?;
             let ids: Vec<i64> = p.cards.iter().map(|c| c.card_id).collect();
             let verb = if p.parameters.after.fitted.is_some() {
                 "Optimize the scheduler's parameters"
@@ -152,7 +159,7 @@ async fn describe(
             }
         }
         EventType::UpdateSettings => {
-            let p: UpdateSettingsPayload = serde_json::from_value(payload).unwrap();
+            let p: UpdateSettingsPayload = parse_payload(event)?;
             let keys =
                 crate::settings::changed_keys(&p.text.before, &p.text.after).unwrap_or_default();
             match keys.as_slice() {
@@ -169,22 +176,22 @@ async fn describe(
             }
         }
         EventType::UpdateCardTags => {
-            let p: UpdateCardTagsPayload = serde_json::from_value(payload).unwrap();
+            let p: UpdateCardTagsPayload = parse_payload(event)?;
             let ids: Vec<i64> = p.cards.iter().map(|c| c.card_id).collect();
             format!("Tag {}", count_ids("card", &ids))
         }
         EventType::RelocateCards => {
-            let p: RelocateCardsPayload = serde_json::from_value(payload).unwrap();
+            let p: RelocateCardsPayload = parse_payload(event)?;
             let ids: Vec<i64> = p.moved.iter().map(|c| c.card_id).collect();
             format!("Move {} between live notes", count_ids("card", &ids))
         }
         EventType::DeleteNotes => {
-            let p: DeleteNotesPayload = serde_json::from_value(payload).unwrap();
+            let p: DeleteNotesPayload = parse_payload(event)?;
             let ids: Vec<String> = p.notes.iter().map(|n| n.id.letters()).collect();
             format!("Delete {}", count_ids("note", &ids))
         }
         EventType::RateCard => {
-            let p: RateCardPayload = serde_json::from_value(payload).unwrap();
+            let p: RateCardPayload = parse_payload(event)?;
             let card = format!("Rate card {}", p.card.card_id);
             // A rating that wrote no row binds NULL, which matches nothing
             let review_log = match review_log {
@@ -201,7 +208,7 @@ async fn describe(
             }
         }
         EventType::ForgetCard => {
-            let p: ForgetCardPayload = serde_json::from_value(payload).unwrap();
+            let p: ForgetCardPayload = parse_payload(event)?;
             format!("Forget card {}", p.card.card_id)
         }
         // Only ever undo events, which `summarize` never describes
@@ -220,7 +227,7 @@ async fn describe(
         | EventType::UnburyCards
         | EventType::DailyUnbury
         | EventType::RescheduleCards => {
-            let p: Vec<UpdateCardPayload> = serde_json::from_value(payload).unwrap();
+            let p: Vec<UpdateCardPayload> = parse_payload(event)?;
             let ids: Vec<i64> = p.iter().map(|c| c.card_id).collect();
             let verb = match kind {
                 EventType::AdvanceCards => "Advance",

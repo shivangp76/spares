@@ -110,6 +110,39 @@ async fn connect(file: &str) -> Result<SqlitePool, JsValue> {
         .map_err(sqlx_error)
 }
 
+const DEVICE_SCHEMA_VERSION: i64 = 1;
+
+async fn migrate_device_db(device: &SqlitePool) -> Result<(), JsValue> {
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(device)
+        .await
+        .map_err(sqlx_error)?;
+    if version > DEVICE_SCHEMA_VERSION {
+        return Err(js_error(&format!(
+            "device database is at schema version {version}, newer than supported \
+             {DEVICE_SCHEMA_VERSION}; reload the app"
+        )));
+    }
+    if version < 1 {
+        for statement in [
+            "CREATE TABLE IF NOT EXISTS device_state (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) STRICT",
+            "CREATE TABLE IF NOT EXISTS config_file (path TEXT PRIMARY KEY NOT NULL, contents TEXT NOT NULL) STRICT",
+            "CREATE TABLE IF NOT EXISTS web_render_file (path TEXT PRIMARY KEY NOT NULL) STRICT",
+            crate::media::CREATE_TABLE,
+        ] {
+            sqlx::query(statement)
+                .execute(device)
+                .await
+                .map_err(sqlx_error)?;
+        }
+        sqlx::query("PRAGMA user_version = 1")
+            .execute(device)
+            .await
+            .map_err(sqlx_error)?;
+    }
+    Ok(())
+}
+
 /// Installs the VFS, opens both databases, migrates the collection, and makes the device's replica
 /// and config the ones `spares_core` uses. Later calls return what the first set up.
 pub(crate) async fn open(directory: &str) -> Result<Opened, JsValue> {
@@ -122,19 +155,9 @@ pub(crate) async fn open(directory: &str) -> Result<Opened, JsValue> {
         remove_file(&vfs, file)?;
     }
     let device = connect(DEVICE_FILE).await?;
-    for statement in [
-        "CREATE TABLE IF NOT EXISTS device_state (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS config_file (path TEXT PRIMARY KEY NOT NULL, contents TEXT NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS web_render_file (path TEXT PRIMARY KEY NOT NULL)",
-        crate::media::CREATE_TABLE,
-    ] {
-        sqlx::query(statement)
-            .execute(&device)
-            .await
-            .map_err(sqlx_error)?;
-    }
+    migrate_device_db(&device).await?;
     let db = connect(DB_FILE).await?;
-    if let Err(e) = spares_core::collection::migrator().run(&db).await {
+    if let Err(e) = spares_core::collection::migrate(&db).await {
         // Closed, so that `discard` can delete them
         db.close().await;
         device.close().await;

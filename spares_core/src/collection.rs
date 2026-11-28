@@ -50,6 +50,7 @@ use std::sync::RwLock;
 
 use sqlx::SqlitePool;
 
+use crate::Error;
 use crate::config::Replica;
 
 /// The file name of a collection's database in its directory.
@@ -83,6 +84,52 @@ pub fn migrator() -> sqlx::migrate::Migrator {
     let mut migrator = sqlx::migrate!("./migrations");
     migrator.set_ignore_missing(true);
     migrator
+}
+
+/// Refuses to open a database whose `_sqlx_migrations` table records a successful migration newer
+/// than any migration in `migrator`.
+///
+/// `set_ignore_missing(true)` tolerates pre-1.0 migrations older than the baseline, which would
+/// otherwise also silence opening a database created by a newer spares release.
+pub async fn reject_newer_migrations(
+    db: &SqlitePool,
+    migrator: &sqlx::migrate::Migrator,
+) -> Result<(), Error> {
+    let has_table: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(db)
+    .await
+    .map_err(|e| Error::Sqlx { source: e })?;
+    if !has_table {
+        return Ok(());
+    }
+    let applied_max: Option<i64> =
+        sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success")
+            .fetch_one(db)
+            .await
+            .map_err(|e| Error::Sqlx { source: e })?;
+    let latest_known = migrator.iter().map(|m| m.version).max().unwrap_or(0);
+    if let Some(applied) = applied_max
+        && applied > latest_known
+    {
+        return Err(Error::Sync(format!(
+            "This database was migrated by a newer version of spares (migration {applied} > \
+             {latest_known}). Update spares before opening it."
+        )));
+    }
+    Ok(())
+}
+
+/// Runs the collection migrations after verifying the database was not migrated by a newer version
+/// of spares.
+pub async fn migrate(db: &SqlitePool) -> Result<(), Error> {
+    let migrator = migrator();
+    reject_newer_migrations(db, &migrator).await?;
+    migrator
+        .run(db)
+        .await
+        .map_err(|e| Error::Sync(format!("Failed to migrate database: {e}")))
 }
 
 /// The directories of a collection (see the [module docs](self)).
@@ -606,5 +653,23 @@ mod tests {
         assert!(!paths.contains(Path::new("/srv/spares/users/b/media/images/x.png")));
         assert!(!paths.contains(Path::new("/srv/spares/users/a/../b/x.png")));
         assert!(!paths.contains(Path::new("users/a/x.png")));
+    }
+
+    #[tokio::test]
+    async fn migrate_rejects_database_from_newer_version() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        migrate(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time)
+             VALUES (99999999999999, 'future', CURRENT_TIMESTAMP, 1, X'00', 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let err = migrate(&pool).await.unwrap_err().to_string();
+        assert!(
+            err.contains("newer version of spares"),
+            "unexpected error: {err}"
+        );
     }
 }
