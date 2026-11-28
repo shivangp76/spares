@@ -1,42 +1,37 @@
 /** When to suggest optimizing the scheduler's parameters, for `components/OptimizeNudge.tsx`. */
 import type { OptimizeStatusResponse } from "./types/spares";
 
-export const DISMISSED_KEY = "spares_optimize_nudge_dismissed";
+/** Where the web app kept a dismissal before the host did. Read once, sent to the host, and
+    removed (`oldDismissal`). */
+export const OLD_DISMISSED_KEY = "spares_optimize_nudge_dismissed";
 
-/** When the suggestion to optimize was dismissed, and how many reviews there were then. */
-export interface Dismissed {
-  reviewCount: number;
-  /** `YYYY-MM-DD` */
-  day: string;
-}
-
-export function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-export function readDismissed(): Dismissed | null {
+/** A dismissal this browser kept before the host did, as the host's dismiss takes it, if there is
+    one. The host keeps the later of it and its own, and applies its rule to it, so an expired one
+    changes nothing. */
+export function oldDismissal(): { date: string; review_count: number } | null {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "null");
+    const value: unknown = JSON.parse(localStorage.getItem(OLD_DISMISSED_KEY) ?? "null");
     if (typeof value !== "object" || value === null) return null;
-    const { reviewCount, day } = value as Partial<Dismissed>;
-    return typeof reviewCount === "number" && typeof day === "string" ? { reviewCount, day } : null;
+    const { reviewCount, day } = value as {
+      reviewCount?: unknown;
+      day?: unknown;
+    };
+    return typeof reviewCount === "number"
+      && typeof day === "string"
+      && /^\d{4}-\d{2}-\d{2}$/.test(day)
+      ? { date: day, review_count: reviewCount }
+      : null;
   } catch {
     return null;
   }
 }
 
-/** Whether a dismissed suggestion stays hidden: until as many reviews or days have passed again as
-    the host waits for after optimizing. */
-export function stillDismissed(
-  status: OptimizeStatusResponse,
-  dismissed: Dismissed | null,
-  now: string,
-): boolean {
-  if (!dismissed) return false;
-  const days = (Date.parse(now) - Date.parse(dismissed.day)) / 86_400_000;
-  return (
-    status.review_count - dismissed.reviewCount < status.after_reviews && days < status.after_days
-  );
+export function forgetOldDismissal() {
+  try {
+    localStorage.removeItem(OLD_DISMISSED_KEY);
+  } catch {
+    // Read again next time
+  }
 }
 
 /** What has passed since the parameters were fitted, e.g. "512 reviews since you last optimized". */

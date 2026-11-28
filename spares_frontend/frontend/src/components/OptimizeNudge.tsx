@@ -1,23 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { applyOptimizeProposal, discardOptimizeProposal, getOptimizeStatus } from "../api/client";
+import {
+  applyOptimizeProposal,
+  discardOptimizeProposal,
+  dismissOptimizeSuggestion,
+  getOptimizeStatus,
+} from "../api/client";
 import { useAuth } from "../hooks/useAuth";
 import { runOnServer } from "../local/copy";
-import {
-  DISMISSED_KEY,
-  readDismissed,
-  sinceOptimized,
-  stillDismissed,
-  today,
-} from "../optimizeNudge";
+import { forgetOldDismissal, oldDismissal, sinceOptimized } from "../optimizeNudge";
 import type { OptimizeStatusResponse } from "../types/spares";
 import { errorMessage } from "../utils";
 import ActionResult, { type ActionOutcome } from "./ActionResult";
 
 /**
- * Suggests optimizing the scheduler's parameters after enough reviews or days since they were
- * fitted, which can be dismissed, and offers parameters the host fitted by itself
+ * Suggests optimizing the scheduler's parameters when the host does (`suggested`: after enough
+ * reviews or days since they were fitted or the suggestion was dismissed), which the host can be
+ * told to dismiss, and offers parameters the host fitted by itself
  * (`auto_optimize`), which change nothing until applied. `onOptimize` optimizes where the page
  * can; without it, the suggestion links to the Statistics page.
  */
@@ -35,7 +35,7 @@ export default function OptimizeNudge({
   const { credentials } = useAuth();
   const schedulerName = credentials?.schedulerName;
   const [status, setStatus] = useState<OptimizeStatusResponse | null>(null);
-  const [dismissed, setDismissed] = useState(readDismissed);
+  const [dismissed, setDismissed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
@@ -44,6 +44,18 @@ export default function OptimizeNudge({
   const refresh = useCallback(() => {
     if (schedulerName) getOptimizeStatus(schedulerName).then(setStatus, () => {});
   }, [schedulerName]);
+  // A dismissal this browser kept before the host did goes to the host, once
+  useEffect(() => {
+    const old = oldDismissal();
+    if (!schedulerName || !old) return;
+    dismissOptimizeSuggestion(schedulerName, old).then(
+      () => {
+        forgetOldDismissal();
+        refresh();
+      },
+      () => {},
+    );
+  }, [schedulerName, refresh]);
   useEffect(() => {
     refresh();
   }, [refresh, revision]);
@@ -54,15 +66,11 @@ export default function OptimizeNudge({
     return () => clearInterval(timer);
   }, [status?.optimizing, refresh]);
 
+  // Hidden at once; if the host can't be reached, it shows again on the next visit
   function dismiss() {
-    if (!status) return;
-    const value = { reviewCount: status.review_count, day: today() };
-    try {
-      localStorage.setItem(DISMISSED_KEY, JSON.stringify(value));
-    } catch {
-      // Without storage it stays dismissed until the page is left
-    }
-    setDismissed(value);
+    if (!schedulerName) return;
+    setDismissed(true);
+    dismissOptimizeSuggestion(schedulerName).catch(() => {});
   }
 
   async function apply() {
@@ -140,7 +148,7 @@ export default function OptimizeNudge({
         {error && <span className="error-text">{error}</span>}
       </div>
     );
-  if (!status.suggested || stillDismissed(status, dismissed, today())) return null;
+  if (!status.suggested || dismissed) return null;
   return (
     <div
       className="optimize-nudge"

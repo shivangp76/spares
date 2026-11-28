@@ -1063,6 +1063,19 @@ export async function discardOptimizeProposal(schedulerName: string): Promise<vo
   );
 }
 
+/** Dismisses the suggestion to optimize, on the host (and its root), until as many reviews or days
+    have passed again as after optimizing. `since` is when it was dismissed, by default now. */
+export async function dismissOptimizeSuggestion(
+  schedulerName: string,
+  since?: { date: string; review_count: number },
+): Promise<void> {
+  await apiSend(
+    "Dismiss the suggestion to optimize",
+    `/api/scheduler/${encodeURIComponent(schedulerName)}/optimize/dismiss`,
+    { method: "POST", body: JSON.stringify(since ? { since } : {}) },
+  );
+}
+
 /**
  * Recomputes every card's memory state and due date from its review history, like `spares card
  * reschedule`. On the server, like `optimizeScheduler`.

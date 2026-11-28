@@ -497,3 +497,107 @@ async fn invalid_sync_settings_keep_the_last_success_visible() {
         .await;
     assert!(status().await["auto_sync_error"].is_null());
 }
+
+/// The `app_state` value at `key` of `collection`
+async fn app_state(collection: &Collection, key: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT value FROM app_state WHERE key = ?")
+        .bind(key)
+        .fetch_optional(&collection.db)
+        .await
+        .unwrap()
+}
+
+/// The laptop's web app sees the root's optimize state: its proposal, which it discards there,
+/// and a dismissal, which it records there too. The laptop's token at the root is a `sync` one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_with_an_upstream_shows_and_changes_the_roots_optimize_state() {
+    let root = host("optimize-root").await;
+    let laptop = host("optimize-laptop").await;
+    let (collection, upstream) = Box::pin(laptop_with_upstream(&root, &laptop)).await;
+
+    let evaluation = spares_core::schema::review::ParametersEvaluation {
+        log_loss: 0.5,
+        rmse_bins: 0.1,
+    };
+    let proposal = spares_core::schema::review::OptimizeProposal {
+        parameters: vec![1.0; 34],
+        current_parameters: Vec::new(),
+        current: evaluation,
+        optimized: spares_core::schema::review::ParametersEvaluation {
+            log_loss: 0.4,
+            ..evaluation
+        },
+        review_count: 600,
+        card_count: 100,
+        fitted_at: chrono::NaiveDate::from_ymd_opt(2026, 11, 28).unwrap(),
+    };
+    sqlx::query("INSERT INTO app_state (key, value) VALUES ('fsrs_parameters_proposal', ?)")
+        .bind(serde_json::to_string(&proposal).unwrap())
+        .execute(&upstream.db)
+        .await
+        .unwrap();
+
+    let (_, token) =
+        spares_server::host::auth::create_token(&laptop.host.accounts, "me", "CLI", Scope::All)
+            .await
+            .unwrap();
+    let client = reqwest::Client::new();
+    let api = |method: reqwest::Method, path: &str| {
+        client
+            .request(
+                method,
+                format!("{}/api/scheduler/fsrs/optimize/{path}", laptop.url),
+            )
+            .bearer_auth(&token)
+    };
+
+    let status: serde_json::Value = api(reqwest::Method::GET, "status")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["proposal"]["review_count"], 600, "{status}");
+    assert_eq!(status["suggested"], false, "{status}");
+
+    let answer = api(reqwest::Method::POST, "dismiss")
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        answer.status().is_success(),
+        "{}",
+        answer.text().await.unwrap()
+    );
+    for side in [&collection, &upstream] {
+        assert!(
+            app_state(side, "fsrs_optimize_dismissed").await.is_some(),
+            "dismissed on both"
+        );
+    }
+
+    let answer = api(reqwest::Method::DELETE, "proposal")
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        answer.status().is_success(),
+        "{}",
+        answer.text().await.unwrap()
+    );
+    assert_eq!(app_state(&upstream, "fsrs_parameters_proposal").await, None);
+    let status: serde_json::Value = api(reqwest::Method::GET, "status")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["proposal"], serde_json::Value::Null, "{status}");
+
+    drop((collection, upstream));
+    laptop.host.close_all().await;
+    root.host.close_all().await;
+}

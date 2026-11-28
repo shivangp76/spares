@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 
-import { sinceOptimized, stillDismissed } from "./optimizeNudge";
+import {
+  OLD_DISMISSED_KEY,
+  forgetOldDismissal,
+  oldDismissal,
+  sinceOptimized,
+} from "./optimizeNudge";
 import type { OptimizeStatusResponse } from "./types/spares";
 
 const status = (more: Partial<OptimizeStatusResponse>): OptimizeStatusResponse => ({
@@ -28,10 +33,33 @@ test("says what has passed since optimizing", () => {
   );
 });
 
-test("a dismissed suggestion comes back after as many reviews or days again", () => {
-  const dismissed = { reviewCount: 2000, day: "2026-11-01" };
-  expect(stillDismissed(status({}), null, "2026-11-02")).toBe(false);
-  expect(stillDismissed(status({ review_count: 2400 }), dismissed, "2026-11-20")).toBe(true);
-  expect(stillDismissed(status({ review_count: 2500 }), dismissed, "2026-11-20")).toBe(false);
-  expect(stillDismissed(status({ review_count: 2001 }), dismissed, "2026-12-01")).toBe(false);
+test("a dismissal this browser kept is read once, for the host", () => {
+  const entries = new Map<string, string>();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => entries.set(key, value),
+      removeItem: (key: string) => entries.delete(key),
+    },
+  });
+  try {
+    expect(oldDismissal()).toBeNull();
+    entries.set(OLD_DISMISSED_KEY, JSON.stringify({ reviewCount: 2000, day: "2026-11-01" }));
+    expect(oldDismissal()).toEqual({ date: "2026-11-01", review_count: 2000 });
+    forgetOldDismissal();
+    expect(oldDismissal()).toBeNull();
+    for (const bad of [
+      '{"reviewCount": "2000", "day": "2026-11-01"}',
+      '{"reviewCount": 1, "day": "soon"}',
+      "not json",
+    ]) {
+      entries.set(OLD_DISMISSED_KEY, bad);
+      expect(oldDismissal()).toBeNull();
+    }
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });

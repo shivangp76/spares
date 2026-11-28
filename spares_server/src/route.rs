@@ -351,6 +351,22 @@ fn sync_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
                 .layer(DefaultBodyLimit::max(MEDIA_BODY_LIMIT)),
         )
         .route("/api/sync/run", post(sync_run_handler))
+        // The optimize routes again, for a host with an upstream, whose `sync` token reaches only
+        // `/api/sync/*`: the root keeps the optimize state (see `handlers::scheduler`). They relay
+        // on by themselves, merging the answer with this host's.
+        .route(
+            "/api/sync/optimize/{name}/status",
+            get(crate::handlers::scheduler::optimize_status_handler),
+        )
+        .route(
+            "/api/sync/optimize/{name}/proposal",
+            post(crate::handlers::scheduler::apply_optimize_proposal_handler)
+                .delete(crate::handlers::scheduler::discard_optimize_proposal_handler),
+        )
+        .route(
+            "/api/sync/optimize/{name}/dismiss",
+            post(crate::handlers::scheduler::dismiss_optimize_suggestion_handler),
+        )
         // Route layers, since a router's layers also wrap its fallback, which these would carry
         // into every router they are merged into: a path no route has would read the config of a
         // collection that no request without a login has
@@ -393,6 +409,10 @@ fn native_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/api/scheduler/{name}/optimize/proposal",
             post(crate::handlers::scheduler::apply_optimize_proposal_handler)
                 .delete(crate::handlers::scheduler::discard_optimize_proposal_handler),
+        )
+        .route(
+            "/api/scheduler/{name}/optimize/dismiss",
+            post(crate::handlers::scheduler::dismiss_optimize_suggestion_handler),
         )
         .route(
             "/api/scheduler/{name}/reschedule",
@@ -706,6 +726,7 @@ pub fn create_local_router(collection: Arc<spares_core::collection::Collection>)
             "/api/scheduler/{name}/optimize/proposal",
             post(needs_server).delete(needs_server),
         )
+        .route("/api/scheduler/{name}/optimize/dismiss", post(needs_server))
         .route(
             "/api/scheduler/{name}/reschedule",
             get(needs_server).post(needs_server),
@@ -886,6 +907,7 @@ mod tests {
             ("GET", "/api/scheduler/fsrs/optimize/status"),
             ("POST", "/api/scheduler/fsrs/optimize/proposal"),
             ("DELETE", "/api/scheduler/fsrs/optimize/proposal"),
+            ("POST", "/api/scheduler/fsrs/optimize/dismiss"),
             ("POST", "/api/scheduler/fsrs/reschedule"),
         ] {
             let (status, body) = call(&router, method, uri).await;
