@@ -1916,6 +1916,7 @@ export default function StatisticsPage() {
           gap: 8,
           alignItems: "center",
           flexWrap: "wrap",
+          marginBottom: 8,
         }}
       >
         <SearchInput
@@ -1952,7 +1953,6 @@ export default function StatisticsPage() {
         recent={recent}
         onSelect={applyQuery}
         onRemove={removeRecent}
-        style={{ marginTop: 8 }}
       />
 
       <div
