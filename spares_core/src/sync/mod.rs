@@ -168,7 +168,7 @@ mod tracking_tests;
 /// this host: it is one of the settings kept in `config.toml` rather than the collection (see
 /// [`crate::settings`]), and devices get the config without it ([`crate::config::server_config`]).
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SyncConfig {
     /// The collection's upstream: the host its copy here syncs with, as one of its user's
     /// devices, such as `https://spares.tail1234.ts.net`. Without it, this copy is the root of its

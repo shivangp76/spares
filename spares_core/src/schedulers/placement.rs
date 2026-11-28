@@ -285,12 +285,7 @@ fn easy_day_weight(config: &SparesExternalConfig, day: NaiveDate) -> f64 {
     if config.easy_days.specific_dates.contains(&day) {
         return 0.0;
     }
-    // `days_to_workload_percentage` is normalized to sum to 1 across the week.
-    config
-        .easy_days
-        .days_to_workload_percentage
-        .get(&day.weekday())
-        .map_or(1.0, |percentage| percentage * 7.0)
+    config.easy_days.normalized_share(day.weekday()) * 7.0
 }
 
 /// Halves the penalty for every day further from the nearest sibling, from 0 on the same day.

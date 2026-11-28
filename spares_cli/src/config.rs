@@ -208,6 +208,9 @@ fn run_editor(path: &Path) -> Result<(), Error> {
 /// A JSON value written as TOML, as `spares config get` prints it.
 fn value_as_toml(value: &Value) -> Result<String, Error> {
     use serde::Serialize as _;
+    if value.is_null() {
+        return Ok("(unset)".to_string());
+    }
     if let Value::Object(_) = value {
         return json_as_toml(value);
     }

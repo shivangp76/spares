@@ -106,7 +106,7 @@ const CLOZES_GROUP_ID: &str = "clozes-group";
 /// so it stays readable on tiny clozes, overflowing them, and is not huge on large ones. Sizes
 /// are in the image's pixels, so they scale with the image wherever a card shows it.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 #[allow(clippy::struct_field_names)]
 pub struct ImageOcclusionConfig {
     pub cloze_to_answer_color: String,
@@ -140,7 +140,7 @@ impl Default for ImageOcclusionConfig {
 /// `GET /api/image-occlusions/editor-config`, and the standalone editor from `spares_frontend`
 /// when it starts. After changing it, reload the web app or restart `spares_frontend`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ImageOcclusionEditorConfig {
     /// Fill of shapes drawn in the editor. Clozes are recolored when cards are rendered, so this
     /// mostly shows on markup.

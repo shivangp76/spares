@@ -563,9 +563,9 @@ async fn assert_reviews_follow_workload_percentage(pool: &SqlitePool) {
         .collect::<HashMap<_, _>>();
     let total: f64 = averages.values().sum();
 
-    // `days_to_workload_percentage` is normalized to sum to 1, so it is each weekday's share.
-    for (weekday, expected_share) in &config.easy_days.days_to_workload_percentage {
-        let observed_share = averages.get(weekday).copied().unwrap_or(0.0) / total;
+    // `normalized_shares()` sums to 1, giving each weekday's expected share.
+    for (weekday, expected_share) in config.easy_days.normalized_shares() {
+        let observed_share = averages.get(&weekday).copied().unwrap_or(0.0) / total;
         println!("{weekday:?}: observed {observed_share:.3}, expected {expected_share:.3}");
         assert!(
             (observed_share - expected_share).abs() <= TOLERANCE,
