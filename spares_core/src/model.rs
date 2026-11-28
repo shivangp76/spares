@@ -309,6 +309,10 @@ pub struct NoteLink {
 }
 
 /// Tree-like structure using colons, like <https://hledger.org/account-names.html>
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Deserialize, FromRow, Serialize)]
 pub struct Tag {
     pub id: TagId,
@@ -330,6 +334,7 @@ pub struct Tag {
     /// [`ReviewLogKind::Cram`], which counts in statistics and the heatmap as a cram, but not
     /// toward the daily limits, and which no replay of the card's history sees. Undo still takes a
     /// rating back.
+    #[serde(default = "default_true")]
     pub reschedule: bool,
     #[serde(with = "ts_seconds")]
     pub created_at: DateTime<Utc>,
@@ -431,79 +436,81 @@ impl ReviewLog {
     }
 }
 
+/// Stored as integers in `event.kind`. Values are pinned so adding or reordering variants never
+/// changes the meaning of existing rows.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize, sqlx::Type)]
 #[repr(u8)]
 pub enum EventType {
-    CreateParser,
-    UpdateParser,
-    DeleteParser,
-    CreateTag,
-    UpdateTag,
-    DeleteTag,
-    CreateNotes, // Plural
-    UpdateNotes, // Plural
-    DeleteNotes, // Plural
-    UpdateCards,
+    CreateParser = 0,
+    UpdateParser = 1,
+    DeleteParser = 2,
+    CreateTag = 3,
+    UpdateTag = 4,
+    DeleteTag = 5,
+    CreateNotes = 6, // Plural
+    UpdateNotes = 7, // Plural
+    DeleteNotes = 8, // Plural
+    UpdateCards = 9,
     /// Carries `ForgetCardPayload`, which pairs the card transitions with the id of the
     /// `review_log` marker row so undo can delete it.
-    ForgetCard,
-    UnburyCards,
+    ForgetCard = 10,
+    UnburyCards = 11,
     /// Carries `RateCardPayload`, which pairs the card transitions with the id of the
     /// `review_log` row so undo can delete it.
-    RateCard,
+    RateCard = 12,
     /// Shares payload schema with `UpdateCards`
-    BuryCards,
+    BuryCards = 13,
     /// Shares payload schema with `UpdateCards`. Its moves are logged as
     /// [`ReviewLogKind::Reschedule`] rows, at the event's time, which undo deletes.
-    AdvanceCards,
+    AdvanceCards = 14,
     /// Shares payload schema with `UpdateCards`, like `AdvanceCards`.
-    PostponeCards,
+    PostponeCards = 15,
     /// The undo of a `RateCard`. Carries `UnreviewPayload`, which keeps the deleted `review_log`
     /// row so a redo can restore it.
-    UnrateCard,
+    UnrateCard = 16,
     /// The undo of a `ForgetCard`. Carries `UnreviewPayload`, like `UnrateCard`.
-    UnforgetCard,
+    UnforgetCard = 17,
     /// The undo of an `AdvanceCards`. Carries `UnmoveCardsPayload`, which keeps the deleted
     /// `review_log` rows so a redo can restore them.
-    UnadvanceCards,
+    UnadvanceCards = 18,
     /// The undo of a `PostponeCards`. Carries `UnmoveCardsPayload`, like `UnadvanceCards`.
-    UnpostponeCards,
+    UnpostponeCards = 19,
     /// The unburying of every buried card when the day changes. Shares payload schema with
     /// `UpdateCards`. Like every [automatic](Self::is_automatic) kind, a plain undo skips it.
-    DailyUnbury,
+    DailyUnbury = 20,
     /// The cards a full reschedule (after changing scheduler settings) changed. Shares payload
     /// schema with `UpdateCards`. Undoing it restores the cards, not the settings. Like every
     /// [automatic](Self::is_automatic) kind, a plain undo skips it.
-    RescheduleCards,
+    RescheduleCards = 21,
     /// Cards moved between the live notes of a sync group when their clozes moved. Carries
     /// `RelocateCardsPayload`, and is its own undo, like `UpdateNotes`.
-    RelocateCards,
+    RelocateCards = 22,
     /// An `UpdateCards` that gave cards a due date by hand, which is logged as
     /// [`ReviewLogKind::Reschedule`] rows like `PostponeCards`. Shares payload schema with
     /// `UpdateCards`, and may change the cards' other fields too.
-    SetCardsDue,
+    SetCardsDue = 23,
     /// The undo of a `SetCardsDue`. Carries `UnmoveCardsPayload`, like `UnadvanceCards`.
-    UnsetCardsDue,
+    UnsetCardsDue = 24,
     /// The cards `spares card break` moved past a break, logged as [`ReviewLogKind::Reschedule`]
     /// rows like `PostponeCards`. Shares payload schema with `UpdateCards`. Undoing it restores
     /// the cards, not the break's easy days in the settings.
-    ScheduleBreak,
+    ScheduleBreak = 25,
     /// The undo of a `ScheduleBreak`. Carries `UnmoveCardsPayload`, like `UnadvanceCards`.
-    UnscheduleBreak,
+    UnscheduleBreak = 26,
     /// Tags given to or taken from cards themselves rather than their notes. Carries
     /// `UpdateCardTagsPayload`, and is its own undo, like `UpdateNotes`. See
     /// [`crate::api::card_tags`].
-    UpdateCardTags,
+    UpdateCardTags = 27,
     /// FSRS parameters fitted to the review history and saved to the collection's settings, by
     /// `spares card optimize --apply` or by applying them in the web app, with the cards the
     /// reschedule after it changed. Carries `OptimizeSchedulerPayload`, and is its own undo, like
     /// `UpdateNotes`: undoing it restores both the cards and the parameters in the settings.
     /// Unlike `RescheduleCards`, it is the user's action, as they asked for or approved it.
-    OptimizeScheduler,
+    OptimizeScheduler = 28,
     /// A change to the collection's settings (see [`crate::settings`]) through the web app or
     /// `spares config`. Carries `UpdateSettingsPayload`, and is its own undo, like `UpdateNotes`:
     /// undoing it changes back the keys it changed, unless they changed again since.
-    UpdateSettings,
+    UpdateSettings = 29,
 }
 
 impl EventType {

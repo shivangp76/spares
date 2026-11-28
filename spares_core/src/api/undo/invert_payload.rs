@@ -5,6 +5,7 @@ use sqlx::SqlitePool;
 use crate::Error;
 use crate::LibraryError;
 use crate::api::tag::review_ids_with_tag;
+use crate::api::undo::parse_payload;
 use crate::api::undo::payloads::CreateNotesPayload;
 use crate::api::undo::payloads::CreateParserPayload;
 use crate::api::undo::payloads::CreateTagPayload;
@@ -185,8 +186,7 @@ async fn take_reschedule_logs(
 async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Error> {
     match event.kind {
         EventType::CreateParser => {
-            let payload: CreateParserPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: CreateParserPayload = parse_payload(event)?;
             // To undo CreateParser, we need DeleteParser with the parser and note_ids
             let note_ids: Vec<NoteId> =
                 sqlx::query_scalar(r"SELECT id FROM note WHERE parser_id = ?")
@@ -202,8 +202,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(delete_payload).unwrap())
         }
         EventType::UpdateParser => {
-            let payload: UpdateParserPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UpdateParserPayload = parse_payload(event)?;
             // Swap old and new
             let undo_payload = UpdateParserPayload {
                 id: payload.id,
@@ -212,8 +211,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(undo_payload).unwrap())
         }
         EventType::DeleteParser => {
-            let payload: DeleteParserPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: DeleteParserPayload = parse_payload(event)?;
             // To undo DeleteParser, we create the parser again
             // Note: We don't need note_ids for CreateParser, only for DeleteParser validation
             let create_payload = CreateParserPayload {
@@ -223,7 +221,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(create_payload).unwrap())
         }
         EventType::CreateTag => {
-            let payload: CreateTagPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: CreateTagPayload = parse_payload(event)?;
             // Capture current note/card associations before deleting the tag
             let note_ids: Vec<NoteId> = if let Some(id) = payload.id {
                 sqlx::query_scalar(r"SELECT note_id FROM note_tag WHERE tag_id = ?")
@@ -264,7 +262,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(delete_payload).unwrap())
         }
         EventType::UpdateTag => {
-            let payload: UpdateTagPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UpdateTagPayload = parse_payload(event)?;
             // Swap old and new for each field
             let undo_payload = UpdateTagPayload {
                 id: payload.id,
@@ -277,7 +275,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(undo_payload).unwrap())
         }
         EventType::DeleteTag => {
-            let payload: DeleteTagPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: DeleteTagPayload = parse_payload(event)?;
             // To undo DeleteTag, we create the tag again and restore its associations
             let create_payload = CreateTagPayload {
                 id: payload.id,
@@ -295,8 +293,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(create_payload).unwrap())
         }
         EventType::CreateNotes => {
-            let payload: CreateNotesPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: CreateNotesPayload = parse_payload(event)?;
             // To undo CreateNotes, we need DeleteNotes with the same full snapshots
             let delete_payload = DeleteNotesPayload {
                 notes: payload.notes,
@@ -306,8 +303,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(delete_payload).unwrap())
         }
         EventType::UpdateNotes => {
-            let payload: UpdateNotesPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UpdateNotesPayload = parse_payload(event)?;
             // Swap before/after for each field in each note
             let undo_payload = UpdateNotesPayload {
                 notes: payload
@@ -329,18 +325,15 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(undo_payload).unwrap())
         }
         EventType::RelocateCards => {
-            let payload: RelocateCardsPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: RelocateCardsPayload = parse_payload(event)?;
             Ok(serde_json::to_value(payload.swap()).unwrap())
         }
         EventType::UpdateCardTags => {
-            let payload: UpdateCardTagsPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UpdateCardTagsPayload = parse_payload(event)?;
             Ok(serde_json::to_value(payload.swap()).unwrap())
         }
         EventType::OptimizeScheduler => {
-            let payload: OptimizeSchedulerPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: OptimizeSchedulerPayload = parse_payload(event)?;
             // Parameters changed since, by hand or by a later optimize, would be lost
             let current = crate::api::scheduler::current_parameters()?;
             if current.fsrs_parameters != payload.parameters.after.fsrs_parameters {
@@ -353,8 +346,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(payload.swap()).unwrap())
         }
         EventType::UpdateSettings => {
-            let payload: UpdateSettingsPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UpdateSettingsPayload = parse_payload(event)?;
             // Keys changed since, by hand or by a later change, would be lost
             crate::settings::load(db).await?;
             let changed =
@@ -374,8 +366,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(payload.swap()).unwrap())
         }
         EventType::DeleteNotes => {
-            let payload: DeleteNotesPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: DeleteNotesPayload = parse_payload(event)?;
             // To undo DeleteNotes, we recreate the notes from the saved snapshots
             let create_payload = CreateNotesPayload {
                 notes: payload.notes,
@@ -385,7 +376,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(create_payload).unwrap())
         }
         EventType::RateCard => {
-            let payload: RateCardPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: RateCardPayload = parse_payload(event)?;
             let review_log = take_review_log(db, payload.review_log_id).await?;
             let undo_payload = UnreviewPayload {
                 review_log,
@@ -400,7 +391,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(undo_payload).unwrap())
         }
         EventType::ForgetCard => {
-            let payload: ForgetCardPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: ForgetCardPayload = parse_payload(event)?;
             let review_log = take_review_log(db, payload.review_log_id).await?;
             let undo_payload = UnreviewPayload {
                 review_log,
@@ -411,7 +402,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(undo_payload).unwrap())
         }
         EventType::UnrateCard => {
-            let payload: UnreviewPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UnreviewPayload = parse_payload(event)?;
             let review_log_id = restore_review_log(db, &payload.review_log).await?;
             let redo_payload = RateCardPayload {
                 review_log_id,
@@ -426,7 +417,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             Ok(serde_json::to_value(redo_payload).unwrap())
         }
         EventType::UnforgetCard => {
-            let payload: UnreviewPayload = serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UnreviewPayload = parse_payload(event)?;
             let review_log_id = restore_review_log(db, &payload.review_log).await?;
             let redo_payload = ForgetCardPayload {
                 review_log_id,
@@ -438,8 +429,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
         | EventType::PostponeCards
         | EventType::SetCardsDue
         | EventType::ScheduleBreak => {
-            let payloads: Vec<UpdateCardPayload> =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payloads: Vec<UpdateCardPayload> = parse_payload(event)?;
             let review_logs = take_reschedule_logs(db, &payloads).await?;
             let undo_payload = UnmoveCardsPayload {
                 cards: payloads.into_iter().map(UpdateCardPayload::swap).collect(),
@@ -451,8 +441,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
         | EventType::UnpostponeCards
         | EventType::UnsetCardsDue
         | EventType::UnscheduleBreak => {
-            let payload: UnmoveCardsPayload =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payload: UnmoveCardsPayload = parse_payload(event)?;
             for review_log in &payload.review_logs {
                 restore_review_log(db, review_log).await?;
             }
@@ -468,8 +457,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
         | EventType::UnburyCards
         | EventType::DailyUnbury
         | EventType::RescheduleCards => {
-            let payloads: Vec<UpdateCardPayload> =
-                serde_json::from_value(event.payload.clone()).unwrap();
+            let payloads: Vec<UpdateCardPayload> = parse_payload(event)?;
             let undo_payloads: Vec<UpdateCardPayload> =
                 payloads.into_iter().map(UpdateCardPayload::swap).collect();
             Ok(serde_json::to_value(undo_payloads).unwrap())

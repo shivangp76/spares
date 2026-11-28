@@ -9,12 +9,12 @@
 
 use std::collections::BTreeSet;
 
-use serde::de::DeserializeOwned;
 use sqlx::SqlitePool;
 
 use crate::Error;
 use crate::LibraryError;
 use crate::api::undo::describe;
+use crate::api::undo::parse_payload;
 use crate::api::undo::payloads::CreateNotesPayload;
 use crate::api::undo::payloads::CreateParserPayload;
 use crate::api::undo::payloads::CreateTagPayload;
@@ -53,7 +53,7 @@ pub(super) async fn check_not_received(
 ) -> Result<(), Error> {
     for event in events {
         let mut received = false;
-        for (kind, id) in changed_rows(event) {
+        for (kind, id) in changed_rows(event)? {
             let after: Option<i64> = sqlx::query_scalar(
                 "SELECT 1 FROM sync_received WHERE kind = ? AND oid = ? AND event_id >= ?",
             )
@@ -89,27 +89,30 @@ pub(super) async fn check_not_received(
 }
 
 /// The rows `event` changed, as `sync_received` names them: a note, card, tag or parser and its id.
-fn changed_rows(event: &Event) -> BTreeSet<(&'static str, i64)> {
+#[allow(clippy::too_many_lines)]
+fn changed_rows(event: &Event) -> Result<BTreeSet<(&'static str, i64)>, Error> {
     let mut rows = Rows::default();
     match event.kind {
-        EventType::CreateParser => rows.parser(payload::<CreateParserPayload>(event).id),
-        EventType::DeleteParser => rows.parser(payload::<DeleteParserPayload>(event).id),
-        EventType::UpdateParser => rows.parser(Some(payload::<UpdateParserPayload>(event).id)),
+        EventType::CreateParser => rows.parser(parse_payload::<CreateParserPayload>(event)?.id),
+        EventType::DeleteParser => rows.parser(parse_payload::<DeleteParserPayload>(event)?.id),
+        EventType::UpdateParser => {
+            rows.parser(Some(parse_payload::<UpdateParserPayload>(event)?.id));
+        }
         EventType::CreateTag => {
-            let payload: CreateTagPayload = payload(event);
+            let payload: CreateTagPayload = parse_payload(event)?;
             rows.tag(payload.id);
             rows.notes(payload.note_ids.iter().map(|id| id.packed()));
             rows.cards(payload.card_ids.iter().copied());
         }
         EventType::DeleteTag => {
-            let payload: DeleteTagPayload = payload(event);
+            let payload: DeleteTagPayload = parse_payload(event)?;
             rows.tag(payload.id);
             rows.notes(payload.note_ids.iter().map(|id| id.packed()));
             rows.cards(payload.card_ids.iter().copied());
         }
-        EventType::UpdateTag => rows.tag(Some(payload::<UpdateTagPayload>(event).id)),
+        EventType::UpdateTag => rows.tag(Some(parse_payload::<UpdateTagPayload>(event)?.id)),
         EventType::CreateNotes => {
-            let payload: CreateNotesPayload = payload(event);
+            let payload: CreateNotesPayload = parse_payload(event)?;
             for note in &payload.notes {
                 rows.notes([note.id.packed()]);
                 rows.cards(note.cards.iter().map(|card| card.id));
@@ -117,7 +120,7 @@ fn changed_rows(event: &Event) -> BTreeSet<(&'static str, i64)> {
             rows.deleted_tags(&payload.restored_tags);
         }
         EventType::DeleteNotes => {
-            let payload: DeleteNotesPayload = payload(event);
+            let payload: DeleteNotesPayload = parse_payload(event)?;
             for note in &payload.notes {
                 rows.notes([note.id.packed()]);
                 rows.cards(note.cards.iter().map(|card| card.id));
@@ -125,7 +128,7 @@ fn changed_rows(event: &Event) -> BTreeSet<(&'static str, i64)> {
             rows.deleted_tags(&payload.deleted_tags);
         }
         EventType::UpdateNotes => {
-            let payload: UpdateNotesPayload = payload(event);
+            let payload: UpdateNotesPayload = parse_payload(event)?;
             for note in &payload.notes {
                 rows.notes([note.id.packed()]);
                 if let Some(cards) = &note.cards {
@@ -136,18 +139,18 @@ fn changed_rows(event: &Event) -> BTreeSet<(&'static str, i64)> {
             rows.deleted_tags(&payload.restored_tags);
         }
         EventType::OptimizeScheduler => {
-            rows.card_changes(&payload::<OptimizeSchedulerPayload>(event).cards);
+            rows.card_changes(&parse_payload::<OptimizeSchedulerPayload>(event)?.cards);
         }
         // Undone key by key, refusing over keys changed since, a sync's changes included
         EventType::UpdateSettings => {}
         EventType::UpdateCardTags => {
-            let payload: UpdateCardTagsPayload = payload(event);
+            let payload: UpdateCardTagsPayload = parse_payload(event)?;
             rows.cards(payload.cards.iter().map(|card| card.card_id));
             rows.deleted_tags(&payload.deleted_tags);
             rows.deleted_tags(&payload.restored_tags);
         }
         EventType::RelocateCards => {
-            let payload: RelocateCardsPayload = payload(event);
+            let payload: RelocateCardsPayload = parse_payload(event)?;
             rows.notes(payload.note_ids().map(|id| id.packed()));
             rows.cards(payload.moved.iter().map(|card| card.card_id));
             rows.cards(
@@ -159,17 +162,17 @@ fn changed_rows(event: &Event) -> BTreeSet<(&'static str, i64)> {
             );
         }
         EventType::RateCard => {
-            let payload: RateCardPayload = payload(event);
+            let payload: RateCardPayload = parse_payload(event)?;
             rows.card_changes([&payload.card].into_iter().chain(&payload.buried_siblings));
             rows.left_tag(payload.left_tag.as_ref());
         }
         EventType::UnrateCard | EventType::UnforgetCard => {
-            let payload: UnreviewPayload = payload(event);
+            let payload: UnreviewPayload = parse_payload(event)?;
             rows.card_changes([&payload.card].into_iter().chain(&payload.buried_siblings));
             rows.left_tag(payload.left_tag.as_ref());
         }
         EventType::ForgetCard => {
-            rows.card_changes([&payload::<ForgetCardPayload>(event).card]);
+            rows.card_changes([&parse_payload::<ForgetCardPayload>(event)?.card]);
         }
         EventType::UpdateCards
         | EventType::AdvanceCards
@@ -180,21 +183,16 @@ fn changed_rows(event: &Event) -> BTreeSet<(&'static str, i64)> {
         | EventType::UnburyCards
         | EventType::DailyUnbury
         | EventType::RescheduleCards => {
-            rows.card_changes(&payload::<Vec<UpdateCardPayload>>(event));
+            rows.card_changes(&parse_payload::<Vec<UpdateCardPayload>>(event)?);
         }
         EventType::UnadvanceCards
         | EventType::UnpostponeCards
         | EventType::UnsetCardsDue
         | EventType::UnscheduleBreak => {
-            rows.card_changes(&payload::<UnmoveCardsPayload>(event).cards);
+            rows.card_changes(&parse_payload::<UnmoveCardsPayload>(event)?.cards);
         }
     }
-    rows.0
-}
-
-/// As `apply_event` reads it, which a stored event always has
-fn payload<T: DeserializeOwned>(event: &Event) -> T {
-    serde_json::from_value(event.payload.clone()).unwrap()
+    Ok(rows.0)
 }
 
 #[derive(Default)]

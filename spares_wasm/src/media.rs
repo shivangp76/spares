@@ -43,7 +43,7 @@ pub(crate) const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS media_file (
     uploaded INTEGER NOT NULL,
     width INTEGER,
     height INTEGER
-)";
+) STRICT";
 
 /// Records the size of the file at `path`, if it is an image, from its `contents`.
 async fn set_size(device: &SqlitePool, path: &str, contents: &[u8]) -> Result<(), JsValue> {

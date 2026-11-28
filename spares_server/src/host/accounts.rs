@@ -42,6 +42,7 @@ pub async fn open(path: &std::path::Path) -> Result<SqlitePool, Error> {
     // `accounts.sqlite` lists in `_sqlx_migrations`, and which sqlx refuses by default
     let mut migrator = sqlx::migrate!("./accounts_migrations");
     migrator.set_ignore_missing(true);
+    spares_core::collection::reject_newer_migrations(&pool, &migrator).await?;
     migrator
         .run(&pool)
         .await

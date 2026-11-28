@@ -22,7 +22,6 @@ use super::reconcile::dirty_paths;
 use super::reconcile::overwritten_dir;
 use super::reconcile::reconcile;
 use super::reconcile::reconcile_dry_run;
-use super::reconcile::rename_quarantine_dir;
 use super::reconcile::saved_copies;
 use crate::Error;
 use crate::api::note::get_note_links_map;
@@ -134,7 +133,6 @@ pub async fn startup(db: &SqlitePool) {
     if !enabled() {
         return;
     }
-    rename_quarantine_dir();
     match recover(db).await {
         Ok(Some(message)) => log::warn!("Settled an interrupted push: {message}"),
         Ok(None) => {}

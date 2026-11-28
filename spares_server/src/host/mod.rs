@@ -453,6 +453,8 @@ pub async fn open_collection(
     let options = SqliteConnectOptions::from_str(&paths.database_url())
         .map_err(sqlx_error)?
         .create_if_missing(true)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+        .foreign_keys(true)
         .with_regexp()
         // Reads go through memory shared by every connection, rather than through each
         // connection's own page cache of 2 MB, so the statistics' queries over the whole review
@@ -470,15 +472,12 @@ pub async fn open_collection(
                 paths.database().display()
             ))
         })?;
-    spares_core::collection::migrator()
-        .run(&db)
-        .await
-        .map_err(|e| {
-            Error::Sync(format!(
-                "Failed to migrate {}: {e}",
-                paths.database().display()
-            ))
-        })?;
+    spares_core::collection::migrate(&db).await.map_err(|e| {
+        Error::Sync(format!(
+            "Failed to migrate {}: {e}",
+            paths.database().display()
+        ))
+    })?;
     let collection = Arc::new(Collection::new(id, db, paths));
     collection
         .scope(async {

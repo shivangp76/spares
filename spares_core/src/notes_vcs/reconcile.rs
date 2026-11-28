@@ -75,23 +75,6 @@ pub fn overwritten_dir() -> PathBuf {
     server_repo_dir().join(".git").join("spares-overwritten")
 }
 
-/// Moves copies saved under the directory's former name, `spares-quarantine`, to
-/// [`overwritten_dir`]. Runs at startup.
-pub(crate) fn rename_quarantine_dir() {
-    let old = server_repo_dir().join(".git").join("spares-quarantine");
-    let new = overwritten_dir();
-    if old.exists()
-        && !new.exists()
-        && let Err(e) = std::fs::rename(&old, &new)
-    {
-        log::error!(
-            "Failed to rename {} to {}: {e}",
-            old.display(),
-            new.display()
-        );
-    }
-}
-
 /// Makes the notes repository describe the database again for `scope`, and commits the result.
 ///
 /// The database is the source of truth: note files are regenerated from it, files of notes that no
