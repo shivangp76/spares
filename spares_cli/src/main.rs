@@ -160,7 +160,33 @@ async fn process_args(args: Cli) -> Result<(), Error> {
         }
         Commands::Migrate(migrate::MigrateArgs {
             adapter: adapter_string,
+            apkg: Some(apkg_path),
+            no_history,
+            tag,
             dry_run,
+        }) => {
+            if adapter_string != "anki" {
+                return Err(miette!(
+                    "`--apkg` is only supported with `--adapter anki`, not `{adapter_string}`"
+                ));
+            }
+            migrate::import_apkg_file(
+                &base_url,
+                &client,
+                &apkg_path,
+                !no_history,
+                tag.as_deref(),
+                dry_run,
+            )
+            .await
+            .map_err(|e| miette!("{e}"))?;
+            Ok(())
+        }
+        Commands::Migrate(migrate::MigrateArgs {
+            adapter: adapter_string,
+            apkg: None,
+            dry_run,
+            ..
         }) => {
             let mut adapter =
                 get_adapter_from_string(adapter_string.as_str()).map_err(|e| miette!("{:?}", e))?;
@@ -192,6 +218,21 @@ async fn process_args(args: Cli) -> Result<(), Error> {
             dry_run,
             strip_liveness,
         }) => {
+            // Route `.apkg` files directly to Anki package import.
+            if !files.is_empty()
+                && files.iter().all(|f| {
+                    f.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("apkg"))
+                })
+            {
+                for path in &files {
+                    migrate::import_apkg_file(&base_url, &client, path, true, None, dry_run)
+                        .await
+                        .map_err(|e| miette!("{e}"))?;
+                }
+                return Ok(());
+            }
             let parser = parser_string_opt
                 .map(|parser_string| find_parser(parser_string.as_str(), &get_all_parsers()))
                 .transpose()

@@ -1124,15 +1124,40 @@ mod tests {
         let cli = Cli::try_parse_from(["spares", "migrate", "--adapter", "anki"]).unwrap();
         assert!(matches!(
             cli.command,
-            Commands::Migrate(MigrateArgs { dry_run: false, .. })
+            Commands::Migrate(MigrateArgs {
+                dry_run: false,
+                apkg: None,
+                ..
+            })
         ));
         let cli =
             Cli::try_parse_from(["spares", "migrate", "--adapter", "anki", "--dry-run"]).unwrap();
         assert!(matches!(
             cli.command,
-            Commands::Migrate(MigrateArgs { dry_run: true, .. })
+            Commands::Migrate(MigrateArgs {
+                dry_run: true,
+                apkg: None,
+                ..
+            })
         ));
-        assert!(Cli::try_parse_from(["spares", "migrate"]).is_err());
+        let cli = Cli::try_parse_from([
+            "spares",
+            "migrate",
+            "--apkg",
+            "deck.apkg",
+            "--no-history",
+            "--tag",
+            "imported",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Migrate(MigrateArgs {
+                apkg: Some(_),
+                no_history: true,
+                ..
+            })
+        ));
     }
 
     #[test]

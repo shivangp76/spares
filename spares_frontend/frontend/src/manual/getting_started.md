@@ -128,7 +128,13 @@ Notes created on the device get ids that follow your machine's newest note, with
 
 ### Migration (optional)
 
-Spares includes a built-in command to migrate data from Anki. See `spares migrate --help`.
+Import an Anki `.apkg` package directly — including Basic, Reversed, Typed, and Cloze notes, embedded images and audio, deck tags, and review history — from the web app (**Import** on the Notes page) or the CLI:
+```sh
+spares migrate --apkg deck.apkg
+# or:
+spares import deck.apkg
+```
+Pass `--no-history` to import every card as new, or `--tag <name>` to tag every imported note. To migrate directly from a live Anki database and link notes for ongoing two-way sync via AnkiConnect, run `spares migrate --adapter anki` (see `spares migrate --help`).
 
 ## Adding notes
 

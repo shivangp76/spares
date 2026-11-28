@@ -27,6 +27,7 @@ import type {
   ForgetCardResponse,
   GetReviewCardResponse,
   ImageOcclusionData,
+  ImportApkgResponse,
   ImportRequestOptions,
   ImportResponse,
   ImportSharedResponse,
@@ -1369,6 +1370,22 @@ export async function shareBundle(query: string): Promise<Blob> {
 /** Adds shared notes, from a file of them or a zip of them with their media, as new notes. On the server, since it stores the media. */
 export async function importShared(file: File): Promise<ImportSharedResponse> {
   return apiFetch("Import", `/api/notes/share/import?name=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    body: file,
+  });
+}
+
+/** Imports an Anki `.apkg` deck directly (Basic, Reversed, Typed, and Cloze notes, media, and optionally review history). */
+export async function importApkg(
+  file: File,
+  options: { withHistory?: boolean; tag?: string; dryRun?: boolean } = {},
+): Promise<ImportApkgResponse> {
+  const params = new URLSearchParams();
+  if (options.withHistory !== undefined) params.set("with_history", String(options.withHistory));
+  if (options.tag && options.tag.trim()) params.set("tag", options.tag.trim());
+  if (options.dryRun !== undefined) params.set("dry_run", String(options.dryRun));
+  const qs = params.toString();
+  return apiFetch("Import Anki package", `/api/notes/import/apkg${qs ? `?${qs}` : ""}`, {
     method: "POST",
     body: file,
   });

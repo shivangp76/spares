@@ -1,3 +1,5 @@
+use std::path::Path;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::Args;
@@ -6,6 +8,7 @@ use reqwest::StatusCode;
 use serde_json::Value;
 use spares_core::adapters::SrsAdapter;
 use spares_core::adapters::impls::anki::AnkiAdapter;
+use spares_core::adapters::impls::anki::apkg::ImportApkgResponse;
 use spares_core::adapters::migration::MigrationData;
 use spares_core::parsers::NotePart;
 use spares_core::parsers::find_parser;
@@ -15,16 +18,85 @@ use spares_core::schema::note::NotesSelector;
 use spares_core::schema::note::RenderNotesRequest;
 use sqlx::SqlitePool;
 
+use crate::utils::ensure_ok;
 use crate::utils::with_spinner;
 
 #[derive(Args, Debug)]
 pub(crate) struct MigrateArgs {
     /// The program to import from: `anki`
-    #[arg(short, long)]
+    #[arg(short, long, default_value = "anki")]
     pub(crate) adapter: String,
+    /// Import an Anki `.apkg` package directly (Basic, Reversed, Typed, and Cloze notes, media,
+    /// and review history) without needing Anki or `AnkiConnect` running
+    #[arg(long)]
+    pub(crate) apkg: Option<PathBuf>,
+    /// With `--apkg`, skip importing Anki's review history so all cards start as new
+    #[arg(long, requires = "apkg")]
+    pub(crate) no_history: bool,
+    /// With `--apkg`, add this tag to every imported note
+    #[arg(long, requires = "apkg")]
+    pub(crate) tag: Option<String>,
     /// Print what would be imported, and change nothing in spares or Anki
     #[arg(short, long)]
     pub(crate) dry_run: bool,
+}
+
+/// Imports an Anki `.apkg` file through the host's `POST /api/notes/import/apkg` endpoint.
+pub(crate) async fn import_apkg_file(
+    base_url: &str,
+    client: &Client,
+    path: &Path,
+    with_history: bool,
+    tag: Option<&str>,
+    dry_run: bool,
+) -> Result<(), String> {
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    let mut query: Vec<(&str, String)> = vec![
+        ("with_history", with_history.to_string()),
+        ("dry_run", dry_run.to_string()),
+    ];
+    if let Some(tag) = tag {
+        query.push(("tag", tag.to_string()));
+    }
+    let url = format!("{base_url}/api/notes/import/apkg");
+    let label = if dry_run {
+        "Checking Anki package"
+    } else {
+        "Importing Anki package"
+    };
+    let res: ImportApkgResponse = with_spinner(label, async {
+        let response = client
+            .post(url)
+            .query(&query)
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let response = ensure_ok(response).await.map_err(|e| e.to_string())?;
+        response.json().await.map_err(|e| e.to_string())
+    })
+    .await?;
+
+    let verb = if dry_run { "Would import" } else { "Imported" };
+    println!(
+        "{verb} {} note(s), {} card(s), {} review(s), and {} media file(s) from {}.",
+        res.note_count,
+        res.card_count,
+        res.review_count,
+        res.media_count,
+        path.display()
+    );
+    if res.skipped_notes > 0 {
+        println!("Skipped {} note(s).", res.skipped_notes);
+    }
+    if !res.parsers_added.is_empty() {
+        println!("Added parser(s): {}", res.parsers_added.join(", "));
+    }
+    for warning in &res.warnings {
+        eprintln!("Warning: {warning}");
+    }
+    Ok(())
 }
 
 fn migration_func(
