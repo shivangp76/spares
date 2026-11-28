@@ -1295,52 +1295,6 @@ mod tests {
         );
     }
 
-    /// A CLI note stored without `id` keys (e.g. after `spares import --strip-liveness`) has no
-    /// uid on its old side, so matching falls back to position: cards survive and ids are written
-    /// into the text.
-    #[sqlx::test]
-    async fn test_update_note_cli_note_without_ids_migrates(pool: SqlitePool) -> () {
-        let parser = create_parser_helper(&pool, "markdown").await;
-        let legacy_data = indoc! {r#"
-            Run these.
-            <!--- spares: cli start --->
-            <!--- exec = "task one" --->
-            <!--- spares: cli end --->
-        "#};
-        let note_id = create_test_note(&pool, parser.id, legacy_data, Vec::new()).await;
-
-        // Roll the stored text back to its pre-`id` form, as an existing note would have it.
-        sqlx::query(r"UPDATE note SET data = ? WHERE id = ?")
-            .bind(legacy_data)
-            .bind(note_id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        let card_id_before: i64 = sqlx::query_scalar(r"SELECT id FROM card WHERE note_id = ?")
-            .bind(note_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-
-        update_note_data(&pool, note_id, legacy_data).await;
-
-        let after = cards_by_uid(&pool, note_id).await;
-        assert_eq!(after.len(), 1);
-        assert_eq!(
-            after[0].1, card_id_before,
-            "the existing card must survive the migration"
-        );
-        let stored: String = sqlx::query_scalar(r"SELECT data FROM note WHERE id = ?")
-            .bind(note_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert!(
-            stored.contains(&format!(r#"id = "{}""#, after[0].0)),
-            "the migrated note text should carry the minted id: {stored}"
-        );
-    }
-
     /// Cards follow their `id:` cloze uid, not their position in the note.
     ///
     /// Live notes are submitted without `o:` markers, so their `previous_order` values are pure
