@@ -227,7 +227,7 @@ async fn note_matches(
                         .map(crate::schema::note::LinkedNote::new)
                         .collect()
                 }),
-                row.card_count as usize,
+                usize::try_from(row.card_count).unwrap_or(0),
             ),
             parser_name: row.name,
             last_reviewed: row

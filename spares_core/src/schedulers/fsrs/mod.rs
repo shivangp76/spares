@@ -310,7 +310,9 @@ impl SrsScheduler for Fsrs {
             if model.version() == ModelVersion::Fsrs7 {
                 elapsed.num_fractional_days() as f32
             } else {
-                elapsed.num_days() as f32
+                #[expect(clippy::cast_precision_loss, reason = "days since previous review")]
+                let days = elapsed.num_days() as f32;
+                days
             }
         });
         let memory = (state != State::New).then(|| memory_state(card));

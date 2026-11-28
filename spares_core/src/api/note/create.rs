@@ -88,8 +88,18 @@ pub async fn validate_tags(db: &SqlitePool, tags_by_note: Vec<&Vec<String>>) -> 
     Ok(())
 }
 
-#[expect(clippy::too_many_lines)]
 pub async fn create_notes(
+    db: &SqlitePool,
+    body: CreateNotesRequest,
+    at: DateTime<Utc>,
+    all_parsers: &[fn() -> Box<dyn Parseable>],
+    log: bool,
+) -> Result<NotesResponse, Error> {
+    Box::pin(create_notes_inner(db, body, at, all_parsers, log)).await
+}
+
+#[expect(clippy::too_many_lines)]
+async fn create_notes_inner(
     db: &SqlitePool,
     body: CreateNotesRequest,
     at: DateTime<Utc>,

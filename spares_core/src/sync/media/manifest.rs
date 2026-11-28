@@ -219,7 +219,7 @@ mod tests {
         let request = ChangedFilesRequest {
             buckets: first.buckets,
         };
-        assert!(manifest.changed(&request).unwrap().files.is_empty());
+        assert_eq!(manifest.changed(&request).unwrap().files, Vec::new());
         std::fs::write(root.path().join("one.html"), "edited").unwrap();
         std::fs::remove_file(root.path().join("notes/two.svg")).unwrap();
         manifest.mark(Path::new("one.html"));

@@ -185,8 +185,12 @@ async fn find(host: &Host, who: &str) -> Result<accounts::User, Error> {
 }
 
 /// Runs an admin command, printing what it did.
-#[allow(clippy::too_many_lines, reason = "one arm per command")]
 pub async fn run(args: HostArgs) -> Result<(), Error> {
+    Box::pin(run_inner(args)).await
+}
+
+#[allow(clippy::too_many_lines, reason = "one arm per command")]
+async fn run_inner(args: HostArgs) -> Result<(), Error> {
     let root = args.root.unwrap_or_else(super::default_root);
     match args.command {
         HostCommand::Init {

@@ -416,12 +416,13 @@ impl<'de> Evaluator<'de> {
             .fetch_one(&mut *tx)
             .await
             .map_err(error)?;
-        let ids = if offset < total as usize {
+        let total = usize::try_from(total).unwrap_or(0);
+        let ids = if offset < total {
             sqlx::query_scalar(AssertSqlSafe(format!(
                 "SELECT id FROM ({sql}) LIMIT ? OFFSET ?"
             )))
-            .bind(limit as i64)
-            .bind(offset as i64)
+            .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+            .bind(i64::try_from(offset).unwrap_or(i64::MAX))
             .fetch_all(&mut *tx)
             .await
             .map_err(error)?
@@ -429,7 +430,7 @@ impl<'de> Evaluator<'de> {
             Vec::new()
         };
         tx.commit().await.map_err(error)?;
-        Ok((total as usize, ids))
+        Ok((total, ids))
     }
 
     pub(crate) async fn get_card_ids(self, db: &SqlitePool) -> Result<Vec<CardId>, crate::Error> {
@@ -1287,6 +1288,23 @@ impl FieldType {
     }
 }
 
+fn unknown_field_error(f: &str) -> Error {
+    let similar = similar_fields(f);
+    let all = FIELDS.iter().map(|field| field.name).collect::<Vec<_>>();
+    if similar.is_empty() {
+        miette!(
+            help = format!("The fields are {}", all.join(", ")),
+            "Unknown field `{f}`",
+        )
+    } else {
+        miette!(
+            help = "`spares note search --fields` lists the fields",
+            "Unknown field `{f}`: did you mean {}?",
+            or_list(&similar),
+        )
+    }
+}
+
 impl Field {
     fn from_str(value_str: &str) -> Result<Field, Error> {
         if value_str.is_empty() {
@@ -1377,22 +1395,7 @@ impl Field {
             "sort_by_asc" => Ok(Field::SortAsc(String::new())),
             "sort_by_desc" => Ok(Field::SortDesc(String::new())),
             "limit" => Ok(Field::Limit),
-            f => {
-                let similar = similar_fields(f);
-                let all = FIELDS.iter().map(|field| field.name).collect::<Vec<_>>();
-                Err(if similar.is_empty() {
-                    miette!(
-                        help = format!("The fields are {}", all.join(", ")),
-                        "Unknown field `{f}`",
-                    )
-                } else {
-                    miette!(
-                        help = "`spares note search --fields` lists the fields",
-                        "Unknown field `{f}`: did you mean {}?",
-                        or_list(&similar),
-                    )
-                })
-            }
+            f => Err(unknown_field_error(f)),
         }
     }
 
@@ -1743,10 +1746,7 @@ impl TableRequirements {
     fn analyze_field(field: Field) -> TableRequirements {
         let mut req = TableRequirements::default();
         match field {
-            Field::Note(note_field) => match note_field {
-                NoteField::ParserName => req.needs_parser = true,
-                _ => {}
-            },
+            Field::Note(NoteField::ParserName) => req.needs_parser = true,
             Field::Card(card_field) => match card_field {
                 // `c.count` only queries `n.id` in a correlated subquery.
                 CardField::Count => {}
@@ -1758,7 +1758,7 @@ impl TableRequirements {
             },
             // Sort fields don't have requirements until we know the target field name,
             // which is determined during evaluation, not parsing
-            Field::SortAsc(_) | Field::SortDesc(_) | Field::Limit => {}
+            Field::Note(_) | Field::SortAsc(_) | Field::SortDesc(_) | Field::Limit => {}
         }
         req
     }

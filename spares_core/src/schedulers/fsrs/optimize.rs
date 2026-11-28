@@ -167,9 +167,11 @@ fn card_items(
             rating,
             delta_t: elapsed,
         });
+        #[expect(clippy::cast_precision_loss, reason = "days between reviews")]
+        let days_f32 = days as f32;
         by_days.push(FSRSReview {
             rating,
-            delta_t: days as f32,
+            delta_t: days_f32,
         });
         if !first {
             items.items.push(FSRSItem {
@@ -328,6 +330,7 @@ mod tests {
         }
     }
 
+    #[expect(clippy::cast_sign_loss, reason = "non-negative day count")]
     fn deltas(item: &FSRSItem) -> Vec<(u32, u32)> {
         item.reviews
             .iter()
