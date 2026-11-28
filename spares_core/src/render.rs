@@ -297,12 +297,13 @@ impl Renderer {
                 "this host doesn't render with {engine}; browsers render these notes"
             )));
         }
+        let extra_readable = program_readable_paths(command.get_program());
         let mut sandboxed = match self.sandbox()? {
             Sandbox::SandboxExec => {
                 let mut wrapped = Command::new("/usr/bin/sandbox-exec");
                 wrapped
                     .arg("-p")
-                    .arg(self.sandbox_exec_profile())
+                    .arg(self.sandbox_exec_profile_with(&extra_readable))
                     .arg(command.get_program())
                     .args(command.get_args());
                 wrapped
@@ -310,7 +311,7 @@ impl Renderer {
             Sandbox::Bubblewrap => {
                 let mut wrapped = Command::new("bwrap");
                 wrapped
-                    .args(self.bubblewrap_args(command.get_current_dir()))
+                    .args(self.bubblewrap_args_with(command.get_current_dir(), &extra_readable))
                     .arg("--")
                     .arg(command.get_program())
                     .args(command.get_args());
@@ -399,6 +400,10 @@ impl Renderer {
     /// The `sandbox-exec` profile: everything but the network, reading files outside the
     /// readable directories, and writing outside the writable ones.
     pub fn sandbox_exec_profile(&self) -> String {
+        self.sandbox_exec_profile_with(&[])
+    }
+
+    fn sandbox_exec_profile_with(&self, extra_readable: &[PathBuf]) -> String {
         let subpaths = |dirs: &[PathBuf]| {
             dirs.iter()
                 .flat_map(|dir| {
@@ -412,15 +417,26 @@ impl Renderer {
                 })
         };
         let system: Vec<PathBuf> = MACOS_SYSTEM_DIRS.iter().map(PathBuf::from).collect();
+        let extra: Vec<PathBuf> = extra_readable
+            .iter()
+            .filter(|path| {
+                !MACOS_SYSTEM_DIRS
+                    .iter()
+                    .any(|dir| path.starts_with(Path::new(dir)))
+                    && !self.readable.iter().any(|dir| path.starts_with(dir))
+            })
+            .cloned()
+            .collect();
         format!(
             "(version 1)\n\
              (allow default)\n\
              (deny network*)\n\
-             (deny file-read-data (require-not (require-any (literal \"/\"){}{}{})))\n\
+             (deny file-read-data (require-not (require-any (literal \"/\"){}{}{}{})))\n\
              (deny file-write* (require-not (require-any{} (literal \"/dev/null\") (literal \
              \"/dev/tty\") (subpath \"/dev/fd\"))))\n",
             subpaths(&system),
             subpaths(&self.readable),
+            subpaths(&extra),
             subpaths(&self.writable),
             subpaths(&self.writable),
         )
@@ -429,6 +445,14 @@ impl Renderer {
     /// bubblewrap's arguments: a new mount namespace with the system's directories read-only,
     /// the readable directories read-only, the writable ones writable, and no network.
     pub fn bubblewrap_args(&self, current_dir: Option<&Path>) -> Vec<String> {
+        self.bubblewrap_args_with(current_dir, &[])
+    }
+
+    fn bubblewrap_args_with(
+        &self,
+        current_dir: Option<&Path>,
+        extra_readable: &[PathBuf],
+    ) -> Vec<String> {
         let mut args: Vec<String> = [
             "--unshare-all",
             "--die-with-parent",
@@ -452,6 +476,17 @@ impl Renderer {
         for dir in &self.readable {
             let dir = dir.to_string_lossy().into_owned();
             args.extend(["--ro-bind-try".to_string(), dir.clone(), dir]);
+        }
+        for path in extra_readable {
+            if LINUX_SYSTEM_DIRS
+                .iter()
+                .any(|dir| path.starts_with(Path::new(dir)))
+                || self.readable.iter().any(|dir| path.starts_with(dir))
+            {
+                continue;
+            }
+            let path = path.to_string_lossy().into_owned();
+            args.extend(["--ro-bind-try".to_string(), path.clone(), path]);
         }
         for dir in &self.writable {
             let dir = dir.to_string_lossy().into_owned();
@@ -781,9 +816,48 @@ fn sbpl_string(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    path.is_file()
+}
+
+fn resolve_program(program: &std::ffi::OsStr) -> Option<PathBuf> {
+    let path = Path::new(program);
+    if path.components().count() > 1 {
+        return is_executable_file(path)
+            .then(|| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
+    }
+    let path_var = std::env::var_os("PATH")?;
+    std::env::split_paths(&path_var)
+        .map(|dir| dir.join(program))
+        .find(|candidate| is_executable_file(candidate))
+        .map(|found| std::path::absolute(&found).unwrap_or(found))
+}
+
+/// The executable itself (and its symlink target, if any), so tools installed under `$HOME` such as
+/// `~/.local/bin/pandoc` or `~/.cargo/bin/typst` remain executable inside `bwrap` without exposing
+/// the rest of `$HOME`.
+fn program_readable_paths(program: &std::ffi::OsStr) -> Vec<PathBuf> {
+    let Some(resolved) = resolve_program(program) else {
+        return Vec::new();
+    };
+    let mut paths = vec![resolved.clone()];
+    if let Ok(real) = resolved.canonicalize()
+        && real != resolved
+    {
+        paths.push(real);
+    }
+    paths
+}
+
 fn which(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+    resolve_program(std::ffi::OsStr::new(program)).is_some()
 }
 
 /// PDF engines that a pandoc defaults file is allowed to name.
@@ -965,6 +1039,23 @@ mod tests {
         assert!(joined.contains("--bind /srv/spares/users/a/files /srv/spares/users/a/files"));
         assert!(joined.ends_with("--chdir /srv/spares/users/a/cards"));
         assert!(!joined.contains("--share-net"));
+
+        // Executables under $HOME are bound individually, without exposing the parent directory,
+        // while system executables are already covered by the system binds.
+        let extra = [
+            PathBuf::from("/usr/bin/pandoc"),
+            PathBuf::from("/home/me/.local/bin/pandoc"),
+        ];
+        let bwrap = renderer.bubblewrap_args_with(None, &extra).join(" ");
+        assert!(
+            bwrap.contains("--ro-bind-try /home/me/.local/bin/pandoc /home/me/.local/bin/pandoc")
+        );
+        assert!(!bwrap.contains("--ro-bind-try /home/me/.local/bin /home/me/.local/bin"));
+        assert!(!bwrap.contains("--ro-bind-try /usr/bin/pandoc"));
+
+        let sbpl = renderer.sandbox_exec_profile_with(&extra);
+        assert!(sbpl.contains("(subpath \"/home/me/.local/bin/pandoc\")"));
+        assert!(!sbpl.contains("(subpath \"/usr/bin/pandoc\")"));
     }
 
     fn preview_dir(test: &str) -> PathBuf {

@@ -323,8 +323,12 @@ fn run_worker(config: &str) -> i32 {
             return 2;
         }
     };
-    // Typst recurses deeply, on this thread and on Rayon's.
+    // Typst recurses deeply, on this thread and on Rayon's. Each render slot already runs its own
+    // worker, so default to 1 Rayon thread (still honoring `RAYON_NUM_THREADS`): on Linux,
+    // `RLIMIT_AS` (2 GiB by default) counts every thread's 64 MiB virtual stack, which otherwise
+    // exhausts virtual memory on multi-core machines.
     let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(worker_rayon_threads())
         .stack_size(64 << 20)
         .build_global();
     std::thread::Builder::new()
@@ -363,6 +367,19 @@ fn serve(config: &WorkerConfig) -> i32 {
         }
     }
     0
+}
+
+/// How many Rayon threads a Typst worker uses: `RAYON_NUM_THREADS` if set to a positive number,
+/// else `1` (see [`run_worker`]).
+fn worker_rayon_threads() -> usize {
+    parse_rayon_threads(std::env::var("RAYON_NUM_THREADS").ok().as_deref())
+}
+
+fn parse_rayon_threads(value: Option<&str>) -> usize {
+    value
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|&threads| threads > 0)
+        .unwrap_or(1)
 }
 
 /// Seconds of CPU this process has used
@@ -675,5 +692,14 @@ mod tests {
         );
         assert!(!output.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rayon_threads_default_to_one() {
+        assert_eq!(parse_rayon_threads(None), 1);
+        assert_eq!(parse_rayon_threads(Some("")), 1);
+        assert_eq!(parse_rayon_threads(Some("0")), 1);
+        assert_eq!(parse_rayon_threads(Some("nope")), 1);
+        assert_eq!(parse_rayon_threads(Some("3")), 3);
     }
 }
