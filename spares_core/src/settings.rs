@@ -30,6 +30,11 @@
 //! after, so it can be undone like any other change. Undo applies the change in reverse key by key
 //! ([`merge3`]), and refuses if a key it would change has changed again since.
 //!
+//! The web app's preferences, under `[web]` ([`update_web_settings`]), are the exception: they are
+//! written as they are changed, without an event, and undoing another change leaves them alone.
+//! The TOML editor's save from a text that changed since (`PUT /api/settings` with a `base`)
+//! merges the same way, so a preference written meanwhile doesn't make it fail.
+//!
 //! The row syncs like the other tables (`usn`, see [`crate::sync`]). When both sides changed it
 //! since the last sync, the two texts are merged key by key against the last synced one
 //! ([`merge3`]): a key changed on one side takes that side's value, and a key changed on both
@@ -822,7 +827,9 @@ async fn change_response(
     })
 }
 
-/// Answers `PUT /api/settings`.
+/// Answers `PUT /api/settings`. If the settings changed since `base` (a web preference written
+/// from another tab, say), the changes made since are kept, merged key by key ([`merge3`]), and
+/// it refuses only if a key was changed on both sides differently.
 pub async fn replace_settings(
     db: &SqlitePool,
     request: ReplaceSettingsRequest,
@@ -832,7 +839,14 @@ pub async fn replace_settings(
     let change = edit(db, true, |doc| {
         let current = doc.to_string();
         match &request.base {
-            Some(base) if *base != current => changed_since = Some(current),
+            Some(base) if *base != current => {
+                let (merged, conflicts) = merge3(base, &request.text, &current, Prefer::Local)?;
+                if conflicts.is_empty() {
+                    *doc = parse_document(&merged, "the collection's settings")?;
+                } else {
+                    changed_since = Some(current);
+                }
+            }
             _ => *doc = new,
         }
         Ok(())
@@ -849,20 +863,66 @@ pub async fn update_settings(
     db: &SqlitePool,
     request: UpdateSettingsRequest,
 ) -> Result<SettingsChangeResponse, Error> {
+    let values = toml_values(request, &[])?;
+    let change = set_values(db, &values).await?;
+    change_response(db, &change).await
+}
+
+/// Answers `PATCH /api/settings/web`: sets or removes the web app's preferences, the keys of
+/// `[web]` (see [`SparesExternalConfig::web`](crate::config::SparesExternalConfig::web)), whose
+/// paths are given without the `web`. Not logged, as a preference is changed again rather than
+/// undone, so it has no `event_id`. Undoing another change leaves these alone, as undo only
+/// changes the keys its change did.
+pub async fn update_web_settings(
+    db: &SqlitePool,
+    request: UpdateSettingsRequest,
+) -> Result<SettingsChangeResponse, Error> {
+    let values = toml_values(request, &["web"])?;
+    let mut items = Vec::with_capacity(values.len());
+    for (path, value) in values {
+        if path.len() < 2 || path.iter().any(String::is_empty) {
+            return Err(invalid("a web preference's name can't be empty"));
+        }
+        let item = match value {
+            None => None,
+            Some(value) => Some(
+                parse_value(&value).map_err(|e| invalid(format!("`{}`: {e}", path.join("."))))?,
+            ),
+        };
+        items.push((path, item));
+    }
+    let change = edit(db, false, move |doc| {
+        for (path, item) in items {
+            set_item(doc, &path, item);
+        }
+        Ok(())
+    })
+    .await?;
+    change_response(db, &change).await
+}
+
+/// A setting's path and its value as TOML, `None` to remove it.
+type TomlValue = (Vec<String>, Option<String>);
+
+/// The values of `request` as TOML (`None` to remove), at their paths after `prefix`.
+fn toml_values(request: UpdateSettingsRequest, prefix: &[&str]) -> Result<Vec<TomlValue>, Error> {
     let mut values = Vec::with_capacity(request.values.len());
     for value in request.values {
+        let key: Vec<String> = prefix
+            .iter()
+            .map(ToString::to_string)
+            .chain(value.key)
+            .collect();
         let toml = match (value.toml, value.value) {
             (Some(toml), _) => Some(toml),
             (None, None | Some(Value::Null)) => None,
             (None, Some(json)) => Some(
-                json_to_toml(&json)
-                    .map_err(|e| invalid(format!("`{}`: {e}", value.key.join("."))))?,
+                json_to_toml(&json).map_err(|e| invalid(format!("`{}`: {e}", key.join("."))))?,
             ),
         };
-        values.push((value.key, toml));
+        values.push((key, toml));
     }
-    let change = set_values(db, &values).await?;
-    change_response(db, &change).await
+    Ok(values)
 }
 
 /// A JSON value written as TOML.

@@ -1269,6 +1269,27 @@ pub struct SparesExternalConfig {
     /// Exams, or other dates by which a set of cards should be known, by name:
     /// `[goals.<name>]`. Empty by default. See [`Goal`].
     pub goals: IndexMap<String, Goal>,
+    /// The web app's preferences, which every browser shares: the note editors' options under
+    /// `[web.editor]` (`vim_keybindings`, `line_numbers`, `spellcheck`, `close_brackets`, `font`,
+    /// `font_size`), `show_review_timer`, `read_aloud`, the tables' columns (`notes_columns`,
+    /// `cards_columns`) and how the graph is drawn (`graph`). The web app writes them as they are
+    /// changed there (`PATCH /api/settings/web`, not logged for undo); a key left out takes the
+    /// browser's default.
+    ///
+    /// Unlike every other table here, its keys aren't checked: they are the web app's, which
+    /// checks each value as it reads it and uses its default for one it doesn't know. Only
+    /// preferences go here, things chosen to be the same everywhere, not state the app records as
+    /// it is used (which panel is open, the last search): that stays in the browser.
+    ///
+    /// ```toml
+    /// [web]
+    /// show_review_timer = false
+    ///
+    /// [web.editor]
+    /// vim_keybindings = { fine = true, coarse = false } # with a mouse, and on touchscreens
+    /// font_size = 14
+    /// ```
+    pub web: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A `[goals.<name>]` table of the settings: a set of cards to know by a date, like an exam's.
@@ -1467,6 +1488,7 @@ impl Default for SparesExternalConfig {
             .to_string(),
             tts_command: None,
             goals: IndexMap::new(),
+            web: serde_json::Map::new(),
         }
     }
 }

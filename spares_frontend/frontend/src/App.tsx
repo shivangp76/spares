@@ -1,10 +1,11 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import { AskDialogHost } from "./components/AskDialog";
 import Navbar from "./components/Navbar";
 import Skeleton from "./components/Skeleton";
 import { useAuth } from "./hooks/useAuth";
 import { DEMO } from "./demo";
+import { startWebPreferences } from "./webPreferences";
 
 // Pages are loaded on demand so a page doesn't wait for the others' code, e.g. the note editor
 const CardsPage = lazy(() => import("./pages/CardsPage"));
@@ -34,9 +35,12 @@ function PageSkeleton() {
   );
 }
 
-/** The navbar above every page but the login, kept between pages so its buttons don't flicker. */
+/** The navbar above every page but the login, kept between pages so its buttons don't flicker.
+    While logged in, the preferences every browser shares are kept in step with the host's. */
 function NavbarLayout() {
   const { credentials, logout } = useAuth();
+  const accountId = credentials?.accountId;
+  useEffect(() => (accountId ? startWebPreferences() : undefined), [accountId]);
   const page = (
     <Suspense fallback={<PageSkeleton />}>
       <Outlet />

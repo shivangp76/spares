@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useDataVersion } from "../dataVersion";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { loginPath } from "../login";
+import { readGraphSettings, storeGraphSettings } from "../preferences";
 import { ApiError, getNote, getNoteGraph } from "../api/client";
 import { NavbarHelp } from "../components/Navbar";
 import NoteDetail from "../components/NoteDetail";
@@ -83,35 +84,42 @@ function countRelations(nodes: GraphNode[]): Record<GraphRelation, number> {
 const plural = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
 
-/** How this browser draws the graph, kept apart from the URL, which says what it shows. */
-const SETTINGS_KEY = "spares_graph_settings";
-
+/** How the graph is drawn, kept apart from the URL, which says what it shows. Every browser shares
+    it (`web.graph` in the settings, see `preferences.ts`). */
 interface GraphSettings {
   display: GraphDisplay;
   forces: GraphForces;
 }
 
+/** `defaults` with the values of `stored` of the same type, so a hand-edited value that isn't one
+    of them leaves its default. */
+function known<T extends object>(defaults: T, stored: unknown): T {
+  if (typeof stored !== "object" || stored === null) return defaults;
+  const picked = Object.entries(stored).filter(
+    ([key, value]) =>
+      key in defaults &&
+      typeof value === typeof (defaults as Record<string, unknown>)[key],
+  );
+  return { ...defaults, ...Object.fromEntries(picked) };
+}
+
 function loadSettings(): GraphSettings {
   try {
-    const stored = JSON.parse(
-      localStorage.getItem(SETTINGS_KEY) ?? "{}",
-    ) as Partial<GraphSettings>;
+    const stored = JSON.parse(readGraphSettings() ?? "{}") as Partial<
+      Record<keyof GraphSettings, unknown>
+    >;
     return {
-      display: { ...DEFAULT_DISPLAY, ...stored.display },
-      forces: { ...DEFAULT_FORCES, ...stored.forces },
+      display: known(DEFAULT_DISPLAY, stored.display),
+      forces: known(DEFAULT_FORCES, stored.forces),
     };
   } catch {
-    // Without storage, or with something else stored, the defaults are used
+    // With something else stored, the defaults are used
     return { display: DEFAULT_DISPLAY, forces: DEFAULT_FORCES };
   }
 }
 
 function saveSettings(settings: GraphSettings): void {
-  try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  } catch {
-    // Without storage the settings last until the page is left
-  }
+  storeGraphSettings(JSON.stringify(settings));
 }
 
 const GUIDE_KEY = "spares_graph_guide_open";

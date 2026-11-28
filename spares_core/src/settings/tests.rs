@@ -363,3 +363,193 @@ fn setting_a_value_keeps_the_comments_around_it() {
         "# My settings\nnew_cards_daily_limit = 25 # a few\n\n# order\n[queue]\nreview_order = \"random\"\n"
     );
 }
+
+fn web_values(values: &[(&[&str], serde_json::Value)]) -> UpdateSettingsRequest {
+    UpdateSettingsRequest {
+        values: values
+            .iter()
+            .map(|(key, value)| SettingValue {
+                key: key.iter().map(ToString::to_string).collect(),
+                value: Some(value.clone()),
+                toml: None,
+            })
+            .collect(),
+    }
+}
+
+async fn event_count(pool: &SqlitePool) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM event")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The web app's preferences go under `[web]`, whatever their path, without an undo event, and a
+/// removed one takes the tables it leaves empty with it.
+#[sqlx::test]
+async fn web_preferences_are_written_unlogged_under_web(pool: SqlitePool) {
+    in_collection(&pool, Some(FILE), Some(SETTINGS), |collection| async move {
+        let pool = collection.db.clone();
+        let events = event_count(&pool).await;
+        let response = update_web_settings(
+            &pool,
+            web_values(&[
+                (&["editor", "font_size"], serde_json::json!(14)),
+                (
+                    &["editor", "vim_keybindings", "fine"],
+                    serde_json::json!(true),
+                ),
+                (&["show_review_timer"], serde_json::json!(false)),
+                (&["queue", "review_order"], serde_json::json!("random")),
+            ]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.event_id, None);
+        assert_eq!(event_count(&pool).await, events, "not logged");
+        let config = read_external_config().unwrap();
+        assert_eq!(
+            serde_json::Value::Object(config.web),
+            serde_json::json!({
+                "editor": { "font_size": 14, "vim_keybindings": { "fine": true } },
+                "show_review_timer": false,
+                "queue": { "review_order": "random" },
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(config.queue.review_order).unwrap(),
+            "retrievability",
+            "only [web] is written"
+        );
+        assert!(
+            response.settings.text.starts_with("# My settings\n"),
+            "comments kept"
+        );
+
+        update_web_settings(
+            &pool,
+            web_values(&[
+                (&["editor", "font_size"], serde_json::Value::Null),
+                (
+                    &["editor", "vim_keybindings", "fine"],
+                    serde_json::Value::Null,
+                ),
+            ]),
+        )
+        .await
+        .unwrap();
+        let web = read_external_config().unwrap().web;
+        assert!(!web.contains_key("editor"), "{web:?}");
+
+        for key in [&[][..], &[""], &["editor", ""]] {
+            let error = update_web_settings(&pool, web_values(&[(key, serde_json::json!(1))]))
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("empty"), "{error}");
+        }
+    })
+    .await;
+}
+
+/// Undoing a change of other settings leaves the preferences written since alone.
+#[sqlx::test]
+async fn undo_leaves_web_preferences_alone(pool: SqlitePool) {
+    in_collection(&pool, Some(FILE), Some(SETTINGS), |collection| async move {
+        let pool = collection.db.clone();
+        let change = set_values(
+            &pool,
+            &[(vec!["new_cards_daily_limit".into()], Some("25".into()))],
+        )
+        .await
+        .unwrap();
+        update_web_settings(
+            &pool,
+            web_values(&[(&["read_aloud"], serde_json::json!(false))]),
+        )
+        .await
+        .unwrap();
+        undo_event(
+            &pool,
+            UndoEventRequest {
+                event_id: change.event_id,
+                undo_group: false,
+            },
+        )
+        .await
+        .unwrap();
+        let config = read_external_config().unwrap();
+        assert_eq!(config.new_cards_daily_limit, 15);
+        assert_eq!(
+            config.web.get("read_aloud"),
+            Some(&serde_json::json!(false))
+        );
+    })
+    .await;
+}
+
+/// The TOML editor's save from an older text keeps what changed since, and refuses only when a
+/// key it changes was changed differently since.
+#[sqlx::test]
+async fn replacing_from_an_older_text_merges(pool: SqlitePool) {
+    in_collection(&pool, Some(FILE), Some(SETTINGS), |collection| async move {
+        let pool = collection.db.clone();
+        update_web_settings(
+            &pool,
+            web_values(&[(&["read_aloud"], serde_json::json!(false))]),
+        )
+        .await
+        .unwrap();
+        let edited = SETTINGS.replace("15 # a few a day", "25 # a few a day");
+        let response = replace_settings(
+            &pool,
+            ReplaceSettingsRequest {
+                text: edited.clone(),
+                base: Some(SETTINGS.to_string()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.changed_keys, ["new_cards_daily_limit"]);
+        let config = read_external_config().unwrap();
+        assert_eq!(config.new_cards_daily_limit, 25);
+        assert_eq!(
+            config.web.get("read_aloud"),
+            Some(&serde_json::json!(false))
+        );
+        assert!(response.settings.text.contains("25 # a few a day"));
+
+        // Changed differently since: nothing changes
+        let other = SETTINGS.replace("15 # a few a day", "30");
+        let current = response.settings.text.clone();
+        let error = replace_settings(
+            &pool,
+            ReplaceSettingsRequest {
+                text: other,
+                base: Some(SETTINGS.to_string()),
+            },
+        )
+        .await
+        .unwrap_err();
+        match error {
+            ReplaceError::ChangedSince(text) => assert_eq!(text, current),
+            ReplaceError::Other(e) => panic!("{e}"),
+        }
+        assert_eq!(read_external_config().unwrap().new_cards_daily_limit, 25);
+    })
+    .await;
+}
+
+/// A sync's merge takes each side's change of a web preference, down to the pointer kind.
+#[test]
+fn a_merge_takes_each_sides_web_preferences() {
+    let base = "[web.editor]\nvim_keybindings = { fine = false, coarse = false }\nfont_size = 13\n";
+    let local = "[web.editor]\nvim_keybindings = { fine = true, coarse = false }\nfont_size = 14\n";
+    let remote =
+        "[web.editor]\nvim_keybindings = { fine = false, coarse = true }\nfont_size = 16\n";
+    let (merged, conflicts) = merge3(base, local, remote, Prefer::Remote).unwrap();
+    assert_eq!(conflicts, ["web.editor.font_size"]);
+    assert_eq!(
+        merged,
+        "[web.editor]\nvim_keybindings = { fine = true, coarse = true }\nfont_size = 16\n"
+    );
+}

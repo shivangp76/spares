@@ -219,6 +219,8 @@ spares config edit                               # in $VISUAL or $EDITOR
 
 A device that keeps a copy changes them offline too, and the change syncs. When two devices change the same setting before syncing, the later change wins; changes to different settings are combined. Every change can be undone (`spares event undo`, or Undo on the page).
 
+The web app's preferences are kept there too, under `[web]`, so every browser shares them: the note editors' options (Vim keys, line numbers, spelling, brackets, font and size, in `[web.editor]`), the review timer, reading aloud, the tables' columns and how the graph is drawn. Vim keys are kept apart for browsers with a mouse and for touchscreens. A change to them isn't an undoable change, and `spares config unset web.<key>` puts one back to each browser's default. What depends on the screen (page width, zoom, theme, swiping to rate) stays in each browser.
+
 What belongs to one machine stays in its collection's `config.toml` (`config/config.toml` in the collection's directory): the `[sync]` table, `audio_player`, `tts_command` and `render_browser_parsers`. A collection setting written into `config.toml` is an error that names it: set it on the Settings page or with `spares config edit` instead.
 
 ### Where files are written

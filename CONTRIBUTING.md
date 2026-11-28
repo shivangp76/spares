@@ -138,7 +138,7 @@ The server has no environment variable for `frontend_dir`. For before/after scre
 
 With Playwright (`playwright-core`, pointing `executablePath` at the headless shell from `bunx playwright-core install chromium-headless-shell`):
 
-- Log in with `page.request.post("/api/auth/login", {data: {user, password}})`, then set localStorage `spares_credentials` to `{serverUrl, csrfToken, user, schedulerName}`. `schedulerName` must be a real one (e.g. `fsrs`, from `/api/schedulers`), or Statistics fails. Set `spares_vim_keybindings` to `"true"` to test Vim mode.
+- Log in with `page.request.post("/api/auth/login", {data: {user, password}})`, then set localStorage `spares_credentials` to `{serverUrl, csrfToken, user, schedulerName}`. `schedulerName` must be a real one (e.g. `fsrs`, from `/api/schedulers`), or Statistics fails. Set `spares_vim_keybindings` to `"true"` to test Vim mode (the first load writes it into the collection's `[web.editor]`, see `webPreferences.ts`, so use a scratch host).
 - With a Bearer token instead of a password: `extraHTTPHeaders: {authorization: "Bearer …"}` on the context works when the scratch host serves the app itself. Otherwise `page.route("http://app.test/**")` can serve the built files and forward `/api` with the header; then `csrfToken` only needs to be non-empty.
 - `page.route` can also fake an API response, to show a state the data can't.
 - WebKit keeps OPFS (a device's copy) only in `launchPersistentContext`.

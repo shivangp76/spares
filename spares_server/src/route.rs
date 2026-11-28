@@ -480,6 +480,11 @@ fn shared_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
                 .put(crate::handlers::settings::replace_settings_handler)
                 .patch(crate::handlers::settings::update_settings_handler),
         )
+        // The web app's preferences, changed without an undo event
+        .route(
+            "/api/settings/web",
+            patch(crate::handlers::settings::update_web_settings_handler),
+        )
         // Parser
         .route("/api/parsers", post(create_parser_handler))
         .route("/api/parsers/{id}", get(get_parser_handler))
@@ -1158,11 +1163,32 @@ mod tests {
         assert_eq!(changed["settings"]["values"]["new_cards_daily_limit"], 20);
         let text = changed["settings"]["text"].as_str().unwrap().to_string();
 
-        // A change made from settings that changed since is refused
-        let stale = serde_json::json!({ "text": "load_balance = false\n", "base": "x = 1\n" });
+        // A change made from settings that changed since is refused if a key it changes was
+        // changed differently since
+        let stale = serde_json::json!({
+            "text": "[queue]\nreview_order = \"random\"\n",
+            "base": "[queue]\nreview_order = \"due\"\n",
+        });
         let (status, _, body) = send(&router, request("PUT"), Some(stale)).await;
         assert_eq!(status, StatusCode::CONFLICT, "{body}");
         assert_eq!(body["current"], text.as_str());
+
+        // The web app's preferences are written without an undo event
+        let web = serde_json::json!({ "values": [
+            { "key": ["editor", "font_size"], "value": 14 },
+        ] });
+        let web_request = Request::builder()
+            .method("PATCH")
+            .uri("/api/settings/web")
+            .header(AUTHORIZATION, &token);
+        let (status, _, changed) = send(&router, web_request, Some(web)).await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+        assert_eq!(changed["event_id"], serde_json::Value::Null);
+        assert_eq!(
+            changed["settings"]["values"]["web"]["editor"]["font_size"],
+            14
+        );
+        let text = changed["settings"]["text"].as_str().unwrap().to_string();
         let invalid = serde_json::json!({ "text": "new_cards_daily_limit = -1\n", "base": text });
         let (status, _, body) = send(&router, request("PUT"), Some(invalid)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
