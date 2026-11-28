@@ -107,6 +107,15 @@ impl ReadWriteValue {
             ReadWriteValue::Different { read, .. } => read.contains(&value),
         }
     }
+
+    pub fn strip_read_prefix<'a>(&self, value: &'a str) -> Option<&'a str> {
+        match self {
+            ReadWriteValue::Same(s) => value.strip_prefix(s),
+            ReadWriteValue::Different { read, .. } => {
+                read.iter().find_map(|prefix| value.strip_prefix(prefix))
+            }
+        }
+    }
 }
 
 // Ideally would like to use serde here (see <https://stackoverflow.com/questions/71031746/how-to-get-renamed-enum-name-from-enum-value>), but then this wouldn't be customizable for each parser.
@@ -178,6 +187,16 @@ pub fn get_adapter_note_id_key(adapter_name: &str) -> String {
         NOTE_ID_KEY.to_string()
     } else {
         format!("{}-{}", adapter_name, NOTE_ID_KEY)
+    }
+}
+
+fn parse_setting_bool(value: &str) -> Result<bool, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "true" | "y" | "yes" | "1" => Ok(true),
+        "false" | "n" | "no" | "0" => Ok(false),
+        other => Err(format!(
+            "`{other}` is not a boolean (use `true`/`false` or `y`/`n`)"
+        )),
     }
 }
 
@@ -254,11 +273,12 @@ pub fn parse_note_settings(
     let mut temp_note_id: Option<NoteId> = None;
     for (settings_indices, mut key, value) in all_settings_split {
         let mut settings_to_change: Vec<&mut NoteSettings> = vec![local_settings];
-        if key.starts_with(global_prefix.get_write()) {
-            key = &key[global_prefix.get_write().len()..];
+        if let Some(stripped) = global_prefix.strip_read_prefix(key) {
+            key = stripped;
             settings_to_change.push(global_settings);
         }
-        for settings in settings_to_change {
+        for (idx, settings) in settings_to_change.into_iter().enumerate() {
+            let record_errors = idx == 0;
             if action_key.matches_read(key) {
                 if action_add_key.matches_read(value) {
                     temp_action = Some(ActionKind::Add);
@@ -266,7 +286,7 @@ pub fn parse_note_settings(
                     temp_action = Some(ActionKind::Update);
                 } else if action_delete_key.matches_read(value) {
                     temp_action = Some(ActionKind::Delete);
-                } else {
+                } else if record_errors {
                     settings.errors_and_warnings.push(LibraryError::Note(
                         NoteErrorKind::InvalidSettings {
                             description: format!("The action `{value}` is not supported."),
@@ -279,6 +299,7 @@ pub fn parse_note_settings(
             } else if tags_keys.matches_read(key) {
                 if let Err(items) =
                     parse_settings_list(value, &mut settings.tags, true, groupings_all)
+                    && record_errors
                 {
                     settings.errors_and_warnings.extend(
                         items
@@ -294,6 +315,7 @@ pub fn parse_note_settings(
             } else if keywords_keys.matches_read(key) {
                 if let Err(items) =
                     parse_settings_list(value, &mut settings.keywords, false, groupings_all)
+                    && record_errors
                 {
                     settings.errors_and_warnings.extend(
                         items
@@ -306,7 +328,7 @@ pub fn parse_note_settings(
                             .collect::<Vec<_>>(),
                     );
                 }
-                if settings.keywords.iter().any(|x| x.contains("TODO")) {
+                if record_errors && settings.keywords.iter().any(|x| x.contains("TODO")) {
                     settings.errors_and_warnings.push(LibraryError::Note(
                         NoteErrorKind::SettingsWarning {
                             description: "The field `keywords` contains TODO.".to_string(),
@@ -316,12 +338,25 @@ pub fn parse_note_settings(
                     ));
                 }
             } else if is_suspended_key.matches_read(key) {
-                settings.is_suspended = true;
+                match parse_setting_bool(value) {
+                    Ok(is_suspended) => settings.is_suspended = is_suspended,
+                    Err(e) if record_errors => {
+                        settings.errors_and_warnings.push(LibraryError::Note(
+                            NoteErrorKind::InvalidSettings {
+                                description: format!("Failed to parse is-suspended: {e}"),
+                                advice: None,
+                                src: data.to_string(),
+                                at: settings_indices.clone().into(),
+                            },
+                        ));
+                    }
+                    Err(_) => {}
+                }
             } else if front_conceal_key.matches_read(key) {
                 let front_conceal_res = FrontConceal::from_str(value);
                 match front_conceal_res {
                     Ok(front_conceal) => settings.front_conceal = front_conceal,
-                    Err(e) => {
+                    Err(e) if record_errors => {
                         settings.errors_and_warnings.push(LibraryError::Note(
                             NoteErrorKind::InvalidSettings {
                                 description: format!("Failed to parse front conceal: {}", e),
@@ -331,28 +366,43 @@ pub fn parse_note_settings(
                             },
                         ));
                     }
+                    Err(_) => {}
                 }
             } else if back_reveal_key.matches_read(key) {
                 let back_reveal_res = BackReveal::from_str(value);
                 match back_reveal_res {
                     Ok(back_reveal) => settings.back_reveal = back_reveal,
-                    Err(e) => {
+                    Err(e) if record_errors => {
                         settings.errors_and_warnings.push(LibraryError::Note(
                             NoteErrorKind::InvalidSettings {
-                                description: format!("Failed to parse front conceal: {}", e),
+                                description: format!("Failed to parse back reveal: {}", e),
                                 advice: None,
                                 src: data.to_string(),
                                 at: settings_indices.clone().into(),
                             },
                         ));
                     }
+                    Err(_) => {}
                 }
             } else if back_emphasis_key.matches_read(key) {
-                settings.back_emphasis = true;
+                match parse_setting_bool(value) {
+                    Ok(back_emphasis) => settings.back_emphasis = back_emphasis,
+                    Err(e) if record_errors => {
+                        settings.errors_and_warnings.push(LibraryError::Note(
+                            NoteErrorKind::InvalidSettings {
+                                description: format!("Failed to parse back emphasis: {e}"),
+                                advice: None,
+                                src: data.to_string(),
+                                at: settings_indices.clone().into(),
+                            },
+                        ));
+                    }
+                    Err(_) => {}
+                }
             } else if type_answer_key.matches_read(key) {
                 match TypeAnswer::from_str(value) {
                     Ok(type_answer) => settings.type_answer = Some(type_answer),
-                    Err(e) => {
+                    Err(e) if record_errors => {
                         settings.errors_and_warnings.push(LibraryError::Note(
                             NoteErrorKind::InvalidSettings {
                                 description: format!("Failed to parse type answer: {}", e),
@@ -362,6 +412,7 @@ pub fn parse_note_settings(
                             },
                         ));
                     }
+                    Err(_) => {}
                 }
             } else if custom_data_key.matches_read(key) {
                 let parsed_custom_data: Result<CustomData, _> = serde_json::from_str(value);
@@ -369,7 +420,7 @@ pub fn parse_note_settings(
                     Ok(custom_data) => {
                         settings.custom_data.extend(custom_data);
                     }
-                    Err(e) => {
+                    Err(e) if record_errors => {
                         settings.errors_and_warnings.push(LibraryError::Note(
                             NoteErrorKind::InvalidSettings {
                                 description: format!("Failed to parse custom data: {}", e),
@@ -379,6 +430,7 @@ pub fn parse_note_settings(
                             },
                         ));
                     }
+                    Err(_) => {}
                 }
             } else if tts_key.matches_read(key) {
                 match TtsSetting::from_str(value) {
@@ -387,7 +439,7 @@ pub fn parse_note_settings(
                             .custom_data
                             .insert(TtsSetting::KEY.to_string(), Value::String(tts.to_string()));
                     }
-                    Err(e) => {
+                    Err(e) if record_errors => {
                         settings.errors_and_warnings.push(LibraryError::Note(
                             NoteErrorKind::InvalidSettings {
                                 description: format!("Failed to parse text to speech: {}", e),
@@ -397,6 +449,7 @@ pub fn parse_note_settings(
                             },
                         ));
                     }
+                    Err(_) => {}
                 }
             } else if live_sync_name_key.matches_read(key) {
                 settings.custom_data.insert(
@@ -407,15 +460,6 @@ pub fn parse_note_settings(
                 settings
                     .custom_data
                     .insert(key.to_string(), Value::String(value.to_string()));
-                // let adding_to_custom_data_str = if default_adapter {
-                //     "Added to custom_data."
-                // } else {
-                //     ""
-                // };
-                // settings.warnings.push(format!(
-                //     "The key {} is not supported. {}",
-                //     key, adding_to_custom_data_str
-                // ));
             }
         }
         if let Some(note_id_str_value) = local_settings

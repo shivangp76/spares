@@ -295,7 +295,7 @@ fn complete_note(
     }
 
     // Get embedded keywords
-    match extract_and_combine_keywords(parser, new_data.as_str(), &local_settings.keywords) {
+    match extract_and_combine_keywords(output_parser, new_data.as_str(), &local_settings.keywords) {
         Ok(k) => {
             local_settings.keywords = k.into_iter().map(|(r, _embedded)| r).collect::<Vec<_>>();
         }

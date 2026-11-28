@@ -131,8 +131,8 @@ impl Parseable for MarkdownParser {
     fn get_clozes(&self, data: &str) -> Result<Vec<ClozeMatch>, LibraryError> {
         let mut all_clozes = Vec::new();
         let mut cloze_parser = ClozeParser::new(data);
-        while let Some(cloze) = cloze_parser.next_cloze() {
-            all_clozes.push(cloze.clone());
+        while let Some(cloze) = cloze_parser.next_cloze()? {
+            all_clozes.push(cloze);
         }
         Ok(all_clozes.into_iter().flatten().collect::<Vec<_>>())
     }
@@ -1014,7 +1014,7 @@ fn without_cloze_delimiters(card_data: &str) -> String {
 fn replace_cloze_delimiters(data: &str, start: &str, end: &str) -> String {
     let mut delimiters = Vec::new();
     let mut cloze_parser = ClozeParser::new(data);
-    while let Some(clozes) = cloze_parser.next_cloze() {
+    while let Ok(Some(clozes)) = cloze_parser.next_cloze() {
         for cloze in clozes {
             delimiters.extend([(cloze.start_match, start), (cloze.end_match, end)]);
         }

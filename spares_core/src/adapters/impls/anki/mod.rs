@@ -147,7 +147,7 @@ pub fn to_anki_fields(
             .data
             .iter()
             .position(|p| matches!(*p, NotePart::ClozeStart(_)))
-            .unwrap_or(cards.len());
+            .unwrap_or(first_card.data.len());
         let front_data =
             AnkiAdapter::note_parts_to_data(&first_card.data[..first_cloze_index], parser);
         let front = to_anki_html(front_data.as_str(), is_latex);

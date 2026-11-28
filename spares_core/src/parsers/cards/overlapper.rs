@@ -215,13 +215,27 @@ pub fn apply_overlapper_groupings(
     let assignments = generate_overlapper_groups(n, config, start_group);
 
     for (ov_pos, &cloze_idx) in ov_indices.iter().enumerate() {
+        let original = all_clozes[cloze_idx].1.first().cloned();
         let new_settings: Vec<ClozeGroupingSettings> = assignments[ov_pos]
             .iter()
             .map(|a| {
-                let mut settings = ClozeGroupingSettings::default_from_grouping(
-                    ClozeGrouping::Auto(a.card_group),
-                    None,
-                );
+                let mut settings = if let Some(orig) = &original {
+                    let mut cloned = orig.clone();
+                    cloned.grouping = ClozeGrouping::Auto(a.card_group);
+                    // Overlapper cards are always forward-only (reverse flags are ignored).
+                    cloned.include_forward_card = true;
+                    cloned.include_backward_card = false;
+                    if !a.is_first_prompt {
+                        cloned.orders = None;
+                        cloned.inherit = None;
+                    }
+                    cloned
+                } else {
+                    ClozeGroupingSettings::default_from_grouping(
+                        ClozeGrouping::Auto(a.card_group),
+                        None,
+                    )
+                };
                 settings.hidden_no_answer = a.is_hidden;
                 settings.skip_serialization = !a.is_first_prompt;
                 settings

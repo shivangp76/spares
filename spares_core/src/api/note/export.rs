@@ -50,6 +50,7 @@ fn is_tag_or_under(tag: &str, name: &str) -> bool {
 pub(crate) fn is_state_tag(tag: &str, config: &SparesExternalConfig) -> bool {
     tag == config.flagged_tag_name
         || tag == config.leech.tag_name
+        || tag == config.queue.tag_buried.tag
         || tag == SYNC_CONFLICT_TAG
         || tag.starts_with("live:")
 }
@@ -62,6 +63,10 @@ fn to_share(
     media: &mut MediaBundle,
 ) -> Result<GenerateNoteFilesRequest, Error> {
     request.tags.retain(|tag| !is_state_tag(tag, config));
+    for tags in request.card_tags.values_mut() {
+        tags.retain(|tag| !is_state_tag(tag, config));
+    }
+    request.card_tags.retain(|_, tags| !tags.is_empty());
     request.custom_data = CustomData::default();
     request.note_data = remove_cloze_uid_from_note_data(parser, &request.note_data)?.0;
     request.note_data = media.bundle(&request.note_data)?;
@@ -92,11 +97,12 @@ pub async fn export_notes(
             None::<HashMap<_, _, _>>.as_ref(),
         );
         let request = if share {
-            if request
+            let has_private_tag = request
                 .tags
                 .iter()
-                .any(|tag| is_tag_or_under(tag, &config.private_tag_name))
-            {
+                .chain(request.card_tags.values().flatten())
+                .any(|tag| is_tag_or_under(tag, &config.private_tag_name));
+            if has_private_tag {
                 private_notes_left_out += 1;
                 continue;
             }
@@ -109,6 +115,12 @@ pub async fn export_notes(
             .entry(&render_note_data.parser_name)
             .or_default()
             .push(request);
+    }
+
+    let mut ext_counts: HashMap<&str, usize> = HashMap::new();
+    for parser_name in grouped_requests.keys() {
+        let parser = find_parser(parser_name, all_parsers)?;
+        *ext_counts.entry(parser.file_extension()).or_default() += 1;
     }
 
     let mut files = HashMap::new();
@@ -137,7 +149,13 @@ pub async fn export_notes(
                 source: e,
             })?;
         let rendered = export_template_contents.replace(&body_placeholder, &file_data);
-        files.insert(parser.file_extension().to_string(), rendered);
+        let ext = parser.file_extension();
+        let key = if ext_counts.get(ext).copied().unwrap_or(0) > 1 {
+            format!("{parser_name}.{ext}")
+        } else {
+            ext.to_string()
+        };
+        files.insert(key, rendered);
     }
     let (media, missing_media) = media.finish();
     Ok(ExportNotesResponse {

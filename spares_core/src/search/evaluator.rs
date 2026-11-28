@@ -315,7 +315,13 @@ impl<'de> Evaluator<'de> {
                  the {item_label} they find are combined:"
             );
             let (without_limit, _) = strip_top_level_limit(&token_tree);
-            for disjunct in to_dnf(push_cloze_negations(without_limit, false)) {
+            for disjunct in to_dnf(push_cloze_negations(without_limit, false)).map_err(|msg| {
+                crate::Error::Library(crate::LibraryError::Search {
+                    message: msg,
+                    span: None,
+                    query_field: None,
+                })
+            })? {
                 let _ = write!(
                     out,
                     "\n{}\n",
@@ -595,7 +601,13 @@ impl<'de> Evaluator<'de> {
         }
 
         let (without_limit, _) = strip_top_level_limit(token_tree);
-        let disjuncts = to_dnf(push_cloze_negations(without_limit, false));
+        let disjuncts = to_dnf(push_cloze_negations(without_limit, false)).map_err(|msg| {
+            crate::Error::Library(crate::LibraryError::Search {
+                message: msg,
+                span: None,
+                query_field: None,
+            })
+        })?;
         let all_parsers = get_all_parsers();
         let error = |source| crate::Error::Sqlx { source };
         let mut tx = db.begin().await.map_err(error)?;
@@ -695,7 +707,13 @@ impl<'de> Evaluator<'de> {
             .map_err(search_error(query))?;
 
         let (without_limit, _) = strip_top_level_limit(token_tree);
-        let disjuncts = to_dnf(push_cloze_negations(without_limit, false));
+        let disjuncts = to_dnf(push_cloze_negations(without_limit, false)).map_err(|msg| {
+            crate::Error::Library(crate::LibraryError::Search {
+                message: msg,
+                span: None,
+                query_field: None,
+            })
+        })?;
         let mut seen_ids: HashSet<CardId> = HashSet::new();
         let mut matched_ids: Vec<CardId> = Vec::new();
         let mut contexts = HashMap::new();
@@ -3839,20 +3857,37 @@ fn push_cloze_negations(tree: TokenTree<'_>, negated: bool) -> TokenTree<'_> {
 ///
 /// This is used so that `c.cloze` post-filtering can be applied per-conjunction,
 /// preserving correct AND/OR semantics across compound queries.
-fn to_dnf(tree: TokenTree<'_>) -> Vec<TokenTree<'_>> {
+const MAX_DNF_CONJUNCTS: usize = 256;
+
+fn to_dnf(tree: TokenTree<'_>) -> Result<Vec<TokenTree<'_>>, String> {
     match tree {
         // A limited group compiles to its own subquery, so distributing into it would change
         // which items its limit keeps.
-        TokenTree::Cons(Op::Group, _) if tree_has_limit(&tree) => vec![tree],
+        TokenTree::Cons(Op::Group, _) if tree_has_limit(&tree) => Ok(vec![tree]),
         TokenTree::Cons(Op::Or, children) => {
             // Each child is its own set of disjuncts — collect them all.
-            children.into_iter().flat_map(to_dnf).collect()
+            let mut out = Vec::new();
+            for child in children {
+                let disjuncts = to_dnf(child)?;
+                if out.len().saturating_add(disjuncts.len()) > MAX_DNF_CONJUNCTS {
+                    return Err(format!(
+                        "Query with `c.cloze` expands to more than {MAX_DNF_CONJUNCTS} OR branches; simplify it."
+                    ));
+                }
+                out.extend(disjuncts);
+            }
+            Ok(out)
         }
         TokenTree::Cons(Op::And | Op::Group, children) => {
             // Distribute AND over the disjuncts of each child (cross-product).
             let mut conjuncts: Vec<Vec<TokenTree<'_>>> = vec![vec![]];
             for child in children {
-                let child_disjuncts = to_dnf(child);
+                let child_disjuncts = to_dnf(child)?;
+                if conjuncts.len().saturating_mul(child_disjuncts.len()) > MAX_DNF_CONJUNCTS {
+                    return Err(format!(
+                        "Query with `c.cloze` expands to more than {MAX_DNF_CONJUNCTS} OR branches; simplify it."
+                    ));
+                }
                 conjuncts = conjuncts
                     .into_iter()
                     .flat_map(|conj| {
@@ -3864,7 +3899,7 @@ fn to_dnf(tree: TokenTree<'_>) -> Vec<TokenTree<'_>> {
                     })
                     .collect();
             }
-            conjuncts
+            Ok(conjuncts
                 .into_iter()
                 .map(|mut conj| {
                     if conj.len() == 1 {
@@ -3873,10 +3908,10 @@ fn to_dnf(tree: TokenTree<'_>) -> Vec<TokenTree<'_>> {
                         TokenTree::Cons(Op::And, conj)
                     }
                 })
-                .collect()
+                .collect())
         }
         // Atoms and all other Cons nodes (comparisons, Minus) are literals.
-        other => vec![other],
+        other => Ok(vec![other]),
     }
 }
 
@@ -6052,7 +6087,7 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
             .parse_expression()
             .unwrap();
         // Distributing would split the limited group into `dog` and `cat limit=3`.
-        assert_eq!(to_dnf(tree).len(), 1);
+        assert_eq!(to_dnf(tree).unwrap().len(), 1);
     }
 
     #[test]
@@ -6207,7 +6242,7 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
             .parser
             .parse_expression()
             .unwrap();
-        let disjuncts = to_dnf(tree);
+        let disjuncts = to_dnf(tree).unwrap();
         assert_eq!(disjuncts.len(), 1);
 
         // AND — stays as one conjunction, not split.
@@ -6215,7 +6250,7 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
             .parser
             .parse_expression()
             .unwrap();
-        let disjuncts = to_dnf(tree);
+        let disjuncts = to_dnf(tree).unwrap();
         assert_eq!(disjuncts.len(), 1);
 
         // OR — two disjuncts.
@@ -6223,7 +6258,7 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
             .parser
             .parse_expression()
             .unwrap();
-        let disjuncts = to_dnf(tree);
+        let disjuncts = to_dnf(tree).unwrap();
         assert_eq!(disjuncts.len(), 2);
 
         // (A AND c.cloze~b) OR C — two disjuncts.
@@ -6231,7 +6266,7 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
             .parser
             .parse_expression()
             .unwrap();
-        let disjuncts = to_dnf(tree);
+        let disjuncts = to_dnf(tree).unwrap();
         assert_eq!(disjuncts.len(), 2);
         // First disjunct contains cloze, second does not.
         assert!(has_cloze_field(&disjuncts[0]));
@@ -6246,7 +6281,7 @@ n.data REGEXP text(word cat)) AND (c.due <= 100) ORDER BY c.due ASC, n.created_a
             .parser
             .parse_expression()
             .unwrap();
-        let disjuncts = to_dnf(tree);
+        let disjuncts = to_dnf(tree).unwrap();
         assert_eq!(disjuncts.len(), 2);
 
         let sql0 = Evaluator::build_query_from_tree(

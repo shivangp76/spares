@@ -345,12 +345,35 @@ pub fn construct_cloze_string(
     parts.join(settings_delim)
 }
 
+fn parse_cloze_bool(
+    key: &str,
+    value: &str,
+    data: &str,
+    card_settings_indices: &Range<usize>,
+) -> Result<bool, LibraryError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "true" | "y" | "yes" | "1" => Ok(true),
+        "false" | "n" | "no" | "0" => Ok(false),
+        other => Err(LibraryError::Card(CardErrorKind::InvalidSettings {
+            description: format!(
+                "The setting `{key}:{other}` is invalid: expected a boolean (`true`/`false` or `y`/`n`)."
+            ),
+            src: data.to_string(),
+            at: card_settings_indices.clone().into(),
+        })),
+    }
+}
+
 fn parse_grouping(
     input: &str,
     current_grouping_number: &mut u32,
     groupings_all: &str,
 ) -> Vec<ClozeGrouping> {
-    let values = input.split(',').collect::<Vec<_>>();
+    let values: Vec<&str> = input
+        .split(',')
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .collect();
     if values.contains(&groupings_all) {
         vec![ClozeGrouping::All]
     } else if values.is_empty() {
@@ -471,12 +494,13 @@ fn parse_grouping_settings(
         }
         let parsed = (|| -> Result<(), LibraryError> {
             if key == include_reverse_key {
-                include_reverse = true;
+                include_reverse = parse_cloze_bool(key, value, data, card_settings_indices)?;
             } else if key == reverse_only_key {
-                reverse_only = true;
+                reverse_only = parse_cloze_bool(key, value, data, card_settings_indices)?;
             } else if key == is_suspended_key {
-                // A negative option is provided to allow unsuspending a card when updating a note.
-                current_grouping_settings.is_suspended = Some(*value != "n");
+                // A negative option (`s:n`, `s:false`) allows unsuspending a card when updating a note.
+                current_grouping_settings.is_suspended =
+                    Some(parse_cloze_bool(key, value, data, card_settings_indices)?);
             } else if key == hint_key {
                 settings.hint = Some(unquote_setting_value(value));
             } else if key == tts_key {
@@ -491,7 +515,8 @@ fn parse_grouping_settings(
                     })
                 })?);
             } else if key == hidden_no_answer_key {
-                current_grouping_settings.hidden_no_answer = true;
+                current_grouping_settings.hidden_no_answer =
+                    parse_cloze_bool(key, value, data, card_settings_indices)?;
             } else if key == front_conceal_key {
                 current_grouping_settings.front_conceal =
                     FrontConceal::from_str(value).map_err(|e| {
@@ -519,7 +544,8 @@ fn parse_grouping_settings(
             } else if key == back_emphasis_key {
                 // Written back as `be:true` or `be:false` (see `construct_cloze_string`). Like `s:n`,
                 // `be:n` turns it off too, e.g. on an image occlusion that emphasizes by default.
-                current_grouping_settings.back_emphasis = !matches!(*value, "false" | "n");
+                current_grouping_settings.back_emphasis =
+                    parse_cloze_bool(key, value, data, card_settings_indices)?;
             } else if key == type_answer_key {
                 current_grouping_settings.type_answer =
                     Some(TypeAnswer::from_str(value).map_err(|e| {
@@ -534,7 +560,7 @@ fn parse_grouping_settings(
             } else if key == reverse_tags_key {
                 current_grouping_settings.reverse_tags = Some(parse_tag_list(value));
             } else if key == overlapper_key {
-                settings.is_overlapper = true;
+                settings.is_overlapper = parse_cloze_bool(key, value, data, card_settings_indices)?;
             } else if key == inherit_key || key == move_card_key {
                 if current_grouping_settings.inherit.is_some() {
                     return Err(LibraryError::Card(CardErrorKind::InvalidSettings {

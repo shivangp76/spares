@@ -14,7 +14,6 @@ use crate::parsers::ClozeData;
 use crate::parsers::ClozeGrouping;
 use crate::parsers::ClozeGroupingSettings;
 use crate::parsers::ClozeHiddenReplacement;
-use crate::parsers::ClozeSettings;
 use crate::parsers::DEFAULT_BACK_EMPHASIS;
 use crate::parsers::NotePart;
 use crate::parsers::Parseable;
@@ -63,6 +62,13 @@ pub fn get_cards(
     add_order: bool,
     move_files: bool,
 ) -> Result<Vec<CardData>, LibraryError> {
+    let overlapper = if crate::collection::current().is_some() {
+        crate::config::read_external_config()
+            .ok()
+            .map(|c| c.overlapper)
+    } else {
+        Some(OverlapperConfig::default())
+    };
     get_cards_main(
         parser,
         to_parser,
@@ -75,7 +81,7 @@ pub fn get_cards(
             DEFAULT_BACK_EMPHASIS,
             None,
         ),
-        None,
+        overlapper.as_ref(),
         false,
     )
 }
@@ -305,7 +311,6 @@ pub fn get_cards_main(
             skip_serialization: _,
             from_all_groupings: _,
         } = &settings;
-        let ClozeSettings { hint, .. } = &clozes.first().unwrap().0.settings;
         // A card is known by the uid of the cloze it is made from in its own right, not that of a
         // cloze in all groupings, which all of its cards would share
         let cloze_uid = &cloze_uid;
@@ -330,12 +335,18 @@ pub fn get_cards_main(
         }
         assert!(!directions.is_empty());
 
+        // Fallback hint from the first active (non-hidden) cloze in this grouping, so `f:all`
+        // clozes injected from earlier cards never clobber this card's hint, while grouped clozes
+        // without their own hint still inherit the grouping's first hint.
+        let group_hint: Option<String> = clozes
+            .iter()
+            .find(|(_, gs)| !gs.hidden_no_answer)
+            .and_then(|(c, _)| c.settings.hint.clone());
         // Create cards
         let clozes_num = clozes.len();
         let mut is_first_direction = true;
         for dir in directions {
-            // Inline closures capture `hint` and `dir` without heap allocation.
-            let outer = |text: String, hidden: bool| -> NotePart {
+            let outer = |text: String, hidden: bool, hint: Option<&String>| -> NotePart {
                 match dir {
                     Direction::Forward => NotePart::SurroundingData(text),
                     Direction::Backward => {
@@ -344,13 +355,15 @@ pub fn get_cards_main(
                         } else {
                             NotePart::ClozeData(
                                 text,
-                                ClozeHiddenReplacement::ToAnswer { hint: hint.clone() },
+                                ClozeHiddenReplacement::ToAnswer {
+                                    hint: hint.cloned(),
+                                },
                             )
                         }
                     }
                 }
             };
-            let inner = |text: String, hidden: bool| -> NotePart {
+            let inner = |text: String, hidden: bool, hint: Option<&String>| -> NotePart {
                 match dir {
                     Direction::Forward => {
                         if hidden {
@@ -358,7 +371,9 @@ pub fn get_cards_main(
                         } else {
                             NotePart::ClozeData(
                                 text,
-                                ClozeHiddenReplacement::ToAnswer { hint: hint.clone() },
+                                ClozeHiddenReplacement::ToAnswer {
+                                    hint: hint.cloned(),
+                                },
                             )
                         }
                     }
@@ -368,8 +383,13 @@ pub fn get_cards_main(
             let mut card_data: Vec<NotePart> = Vec::new();
             for (i, (cloze, grouping_settings)) in clozes.iter().enumerate() {
                 let hidden = grouping_settings.hidden_no_answer;
+                let cloze_hint = cloze.settings.hint.as_ref().or(group_hint.as_ref());
                 if i == 0 && cloze.start_delim.start > 0 {
-                    card_data.push(outer(data[..cloze.start_delim.start].to_string(), hidden));
+                    card_data.push(outer(
+                        data[..cloze.start_delim.start].to_string(),
+                        hidden,
+                        cloze_hint,
+                    ));
                 }
                 if let Some(image_occlusion_cloze) = &cloze.image_occlusion {
                     let cloze_indices = if let ImageOcclusionClozeIndex::MultipleIndices(ref x) =
@@ -390,6 +410,7 @@ pub fn get_cards_main(
                     card_data.push(inner(
                         data[cloze.start_delim.end..cloze.end_delim.start].to_string(),
                         hidden,
+                        cloze_hint,
                     ));
                     card_data.push(NotePart::ClozeEnd(
                         data[cloze.end_delim.start..cloze.end_delim.end].to_string(),
@@ -404,6 +425,7 @@ pub fn get_cards_main(
                     card_data.push(outer(
                         data[cloze.end_delim.end..clozes_end].to_string(),
                         hidden,
+                        cloze_hint,
                     ));
                 }
             }
