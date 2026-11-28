@@ -976,7 +976,7 @@ pub async fn import_uploaded(
         refuse_note_ids(&bundle, &all_parsers)?;
         for (name, contents) in &bundle.files {
             let name = format!("{}/{name}", upload.name);
-            if parser_of(&name, &all_parsers).is_none() {
+            if parser_of(&name, contents, &all_parsers).is_none() {
                 response.skipped_files.push(name);
                 continue;
             }

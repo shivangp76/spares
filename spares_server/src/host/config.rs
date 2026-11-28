@@ -205,10 +205,10 @@ bind = "{bind}"
 # closed, invite or open
 signups = "closed"
 # max_open_collections = 64
-# max_connections_per_collection = 4
+# max_connections_per_collection = 8
 # idle_minutes = 30
-# session_days = 30
-# sync_at_once = 8
+# session_days = 365
+# sync_at_once = 4
 
 [email]
 # A command that sends the message on its standard input, e.g. "sendmail -t". Open signups and

@@ -74,7 +74,12 @@ pub fn write_bundle(export: &ExportNotesResponse) -> Result<Vec<u8>, Error> {
         })
     };
     for (extension, contents) in export.files.iter().collect::<BTreeMap<_, _>>() {
-        add(&format!("export.{extension}"), contents.as_bytes())?;
+        let name = if extension.contains('.') {
+            extension.clone()
+        } else {
+            format!("export.{extension}")
+        };
+        add(&name, contents.as_bytes())?;
     }
     for media in &export.media {
         let path = media.relative_path();
@@ -212,7 +217,7 @@ pub fn refuse_note_ids(
 ) -> Result<(), Error> {
     let adapter = get_adapter_from_string("spares")?;
     for (file_name, contents) in &bundle.files {
-        let Some(parser) = parser_of(file_name, all_parsers) else {
+        let Some(parser) = parser_of(file_name, contents, all_parsers) else {
             continue;
         };
         let notes = get_notes(
@@ -233,16 +238,42 @@ pub fn refuse_note_ids(
     Ok(())
 }
 
-/// The parser whose files have the extension of `name`
+/// The parser that reads `name` with `contents`: among parsers whose file extension matches
+/// `name`, prefers the one whose `start_end_regex` matches `contents` (telling parsers that share
+/// an extension, such as `markdown` and `markdown-language-tools`, apart), then a parser named by
+/// the file stem, else the first matching extension.
 pub(crate) fn parser_of(
     name: &str,
+    contents: &str,
     all_parsers: &[fn() -> Box<dyn Parseable>],
 ) -> Option<Box<dyn Parseable>> {
     let extension = Path::new(name).extension()?.to_str()?;
-    all_parsers
+    let mut matches: Vec<Box<dyn Parseable>> = all_parsers
         .iter()
         .map(|parser| parser())
-        .find(|parser| parser.file_extension() == extension)
+        .filter(|parser| parser.file_extension() == extension)
+        .collect();
+    if matches.len() <= 1 {
+        return matches.pop();
+    }
+    if let Some(pos) = matches
+        .iter()
+        .position(|parser| parser.start_end_regex().is_match(contents).unwrap_or(false))
+    {
+        return Some(matches.swap_remove(pos));
+    }
+    let stem = Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let stem = stem.strip_prefix("export.").unwrap_or(stem);
+    if let Some(pos) = matches
+        .iter()
+        .position(|parser| parser.get_parser_name() == stem)
+    {
+        return Some(matches.swap_remove(pos));
+    }
+    Some(matches.remove(0))
 }
 
 /// The id of the parser `name` in the collection, which is added if it has none
@@ -352,7 +383,7 @@ pub async fn import_shared(
     let mut parsed = Vec::new();
     let mut errors = Vec::new();
     for (file_name, contents) in &bundle.files {
-        let Some(parser) = parser_of(file_name, all_parsers) else {
+        let Some(parser) = parser_of(file_name, contents, all_parsers) else {
             if bundle.media.is_empty() && bundle.files.len() == 1 {
                 return Err(invalid(format!(
                     "No parser reads {file_name}: shared notes are in .md, .typ or .tex files"
@@ -596,6 +627,66 @@ mod tests {
         assert_eq!(
             bundle.media.keys().collect::<Vec<_>>(),
             ["media/audio/a-0123456789ab.mp3"]
+        );
+    }
+
+    #[cfg(feature = "language-tools")]
+    #[sqlx::test]
+    async fn test_import_shared_distinguishes_markdown_and_language_tools(pool: SqlitePool) {
+        let parsers = crate::parsers::get_all_parsers();
+        let lang_tools = "<!--- spares: start markdown-language-tools --->\n\n\
+                          <!--- # action: add --->\n\
+                          <!--- # tags: ja --->\n\
+                          <!--- spares: note start --->\n\
+                          {{ 食[た]べる }} means to eat\n\
+                          <!--- spares: note end --->\n\n\
+                          <!--- spares: end markdown-language-tools --->\n";
+        let export = ExportNotesResponse {
+            files: HashMap::from([
+                ("markdown.md".to_string(), SHARED.to_string()),
+                (
+                    "markdown-language-tools.md".to_string(),
+                    lang_tools.to_string(),
+                ),
+            ]),
+            ..ExportNotesResponse::default()
+        };
+        let zip = write_bundle(&export).unwrap();
+        let bundle = read_bundle(&zip).unwrap();
+        assert!(bundle.files.contains_key("markdown.md"));
+        assert!(bundle.files.contains_key("markdown-language-tools.md"));
+
+        let imported = import_shared(&pool, "shared.zip", &zip, Utc::now(), &parsers)
+            .await
+            .unwrap();
+        assert_eq!(imported.note_count, 2);
+        let mut added = imported.parsers_added;
+        added.sort();
+        assert_eq!(added, ["markdown", "markdown-language-tools"]);
+
+        // Single-file export.md carrying markdown-language-tools markers also picks it
+        let single = import_shared(
+            &pool,
+            "export.md",
+            lang_tools.as_bytes(),
+            Utc::now(),
+            &parsers,
+        )
+        .await
+        .unwrap();
+        assert_eq!(single.note_count, 1);
+        let parser_names: Vec<String> = sqlx::query_scalar(
+            "SELECT p.name FROM note n JOIN parser p ON p.id = n.parser_id ORDER BY n.id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            parser_names
+                .iter()
+                .filter(|name| name.as_str() == "markdown-language-tools")
+                .count(),
+            2
         );
     }
 }

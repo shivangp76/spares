@@ -128,7 +128,7 @@ Spares uses about 15 MB of memory idle and 30 MB while sending the whole databas
 A single `spares_server` host can serve multiple isolated accounts, each with its own SQLite database, media, and settings under `<SPARES_ROOT>/users/<id>/`. Configuration lives in `<SPARES_ROOT>/host.toml` (documented on `spares_server::host::HostConfig`):
 
 - **Signup policy (`signups`):** `"closed"` (default; only `spares host add-user` creates accounts), `"invite"` (requires a single-use code from `spares host invite`), or `"open"` (self-signup with email verification).
-- **Email (`[email]`):** required for `"open"` signups and self-service password resets (`smtp_host`, `from`, `smtp_user`, `smtp_password`). Set `public_url` so emailed links point to your HTTPS address.
+- **Email (`[email]`):** required for `"open"` signups and self-service password resets (`command`, such as `"sendmail -t"`, and `from`). Set `public_url` so emailed links point to your HTTPS address.
 - **Limits (`[limits]`):** default per-user storage quota, request rate limit, upload body limits, search timeout, and concurrent renders; override per account with `spares host limits <user>`.
 - **Backups and migration:** `spares host backup <dir>` snapshots every account, `accounts.sqlite`, and `host.toml` while the server is running. `spares host export <user>` and `spares host import <archive> <user>` move individual accounts between hosts.
 
