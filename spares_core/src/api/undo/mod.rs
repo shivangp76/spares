@@ -212,7 +212,7 @@ async fn revert_events(db: &SqlitePool, events: &[Event]) -> Result<Vec<i64>, Er
             group_id = Some(new_event.id);
             new_event.group_id = group_id;
         }
-        apply_event(db, &new_event).await?;
+        Box::pin(apply_event(db, &new_event)).await?;
         new_event_ids.push(new_event.id);
     }
     Ok(new_event_ids)

@@ -59,7 +59,7 @@ pub async fn sync_now(
         Err(e @ Error::SyncUnreachable(_)) => return Err(e),
         Err(e) => error!("Failed to send images and audio to {url}: {e}"),
     }
-    let report = sync(db, &remote, mode, temp_dir).await?;
+    let report = Box::pin(sync(db, &remote, mode, temp_dir)).await?;
     // Before the files of changed notes are regenerated, which may name them
     let replaced = match receive_media(&remote).await {
         Ok(ReceivedMedia { received: 0, .. }) => Vec::new(),
@@ -72,11 +72,11 @@ pub async fn sync_now(
             Vec::new()
         }
     };
-    after_sync(db, &report.notes_changed, &report.notes_deleted).await;
+    Box::pin(after_sync(db, &report.notes_changed, &report.notes_deleted)).await;
     if report.render_settings_changed {
-        render_out_of_date(db).await;
+        Box::pin(render_out_of_date(db)).await;
     }
-    render_notes_naming(db, &replaced).await;
+    Box::pin(render_notes_naming(db, &replaced)).await;
     // Automatic sync sends local changes within a minute, so a sync that only sent is routine.
     let level = if report.pulled > 0 || !report.conflicts.is_empty() {
         Level::Info

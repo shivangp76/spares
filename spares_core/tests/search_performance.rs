@@ -1,4 +1,4 @@
-//! Run with SPARES_TEST_MODE=1 cargo test --release -p spares_core --test search_performance -- --ignored --nocapture
+//! Run with `SPARES_TEST_MODE=1 cargo test --release -p spares_core --test search_performance -- --ignored --nocapture`
 use std::future::Future;
 use std::time::Instant;
 
@@ -39,7 +39,7 @@ async fn search_and_queue() {
         .await
         .unwrap();
     sqlx::migrate!().run(&db).await.unwrap();
-    let now = DateTime::from_timestamp(1760486400, 0).unwrap();
+    let now = DateTime::from_timestamp(1_760_486_400, 0).unwrap();
     let data = ("word αβγ ".repeat(120) + "{{ answer }} ").repeat(8);
     sqlx::query("INSERT INTO parser (id,name, usn) VALUES (1,'markdown', -1)")
         .execute(&db)

@@ -1024,7 +1024,7 @@ pub(crate) fn cards_equal(a: &CardRecord, b: &CardRecord) -> bool {
         && a.tags == b.tags
 }
 
-/// Merges a card changed on both sides. Its scheduling (due, stability, stability_fast, difficulty, state) is
+/// Merges a card changed on both sides. Its scheduling (due, stability, `stability_fast`, difficulty, state) is
 /// taken as a whole from one side: the one that changed it, or if both did, the one with the
 /// newer review (else the newer change). If both reviewed it, the returned flag asks for the
 /// memory state to be replayed from both sides' reviews.

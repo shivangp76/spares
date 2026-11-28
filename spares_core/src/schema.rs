@@ -1188,6 +1188,7 @@ pub mod review {
     /// `GET /api/scheduler/{name}/optimize/status` (see
     /// [`optimize_status`](crate::api::scheduler::optimize_status)).
     #[derive(Debug, Default, Deserialize, Serialize)]
+    #[expect(clippy::struct_excessive_bools, reason = "JSON response fields")]
     pub struct OptimizeStatusResponse {
         /// Whether the scheduler has parameters to optimize. Without, the rest is empty.
         pub optimizable: bool,

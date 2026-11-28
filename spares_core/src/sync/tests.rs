@@ -1541,7 +1541,7 @@ async fn simultaneous_enrollments_get_distinct_replicas() {
     };
     let (phone, tablet) = tokio::try_join!(enroll("phone"), enroll("tablet")).unwrap();
     let mut numbers = [phone.replica, tablet.replica];
-    numbers.sort();
+    numbers.sort_unstable();
     assert_eq!(numbers, [2, 3]);
 }
 
