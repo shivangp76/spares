@@ -103,6 +103,7 @@ import {
   useVimKeybindings,
 } from "../preferences";
 import { useCaptureTags } from "../quickCapture";
+import { quoteSearchString } from "../searchCompletion";
 import { swipeRating, useSwipeToRate as useCardSwipe, type SwipeOffset } from "../swipe";
 import {
   type GetReviewCardResponse,
@@ -1713,7 +1714,7 @@ export default function ReviewPage() {
 
   async function browseKeyword(keyword: string) {
     try {
-      const notes = await searchNotes(`linked_to_keyword="${keyword}"`);
+      const notes = await searchNotes(`linked_to_keyword=${quoteSearchString(keyword)}`);
       setKeywordResults({ keyword, notes });
     } catch (e) {
       setStatus(errorMessage(e));

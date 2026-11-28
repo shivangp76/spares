@@ -28,6 +28,7 @@ import {
   visibleKeywordMarks,
   keywordOwners,
 } from "./keywordDecorations";
+import { quoteSearchValue } from "./searchCompletion";
 import { inheritAt, linkArgsAt, linkAt } from "./typstRefs";
 import { formatNoteId, parseNoteId } from "./utils";
 
@@ -46,7 +47,10 @@ const KEYWORDS_MAX_AGE_MS = 30_000;
 function indexKeywords(list: [number, string][]) {
   return { list, owners: keywordOwners(list) };
 }
-let keywords: { at: number; list: Promise<ReturnType<typeof indexKeywords>> } | null = null;
+let keywords: {
+  at: number;
+  list: Promise<ReturnType<typeof indexKeywords>>;
+} | null = null;
 
 function allKeywords() {
   if (!keywords || Date.now() - keywords.at > KEYWORDS_MAX_AGE_MS) {
@@ -160,7 +164,14 @@ async function inheritCompletions(context: CompletionContext): Promise<Completio
   }
   // Nothing typed yet: wait for the id or some of the note's text
   if (at.text === "" && !context.explicit) return null;
-  const words = at.text.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  // Quote logical keywords (`and`, `or`, `not`) so free text typed after `inh:` never fails to parse.
+  const words = at.text
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(quoteSearchValue)
+    .join(" ");
   const [byId, found] = await Promise.all([
     /^[a-z]{1,6}$/i.test(at.text)
       ? getNote(parseNoteId(at.text) ?? -1).catch(() => null)

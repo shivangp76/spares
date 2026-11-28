@@ -312,6 +312,7 @@ export default function GraphPage() {
 
   const [query, setQuery] = useState(searchQuery);
   const [searchError, setSearchError] = useState<SearchInputError | null>(null);
+  const [groupErrors, setGroupErrors] = useState<Record<number, SearchInputError>>({});
   const [graph, setGraph] = useState<NoteGraphResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -372,14 +373,26 @@ export default function GraphPage() {
         setGraph(data);
         setError(null);
         setSearchError(null);
+        setGroupErrors({});
         if (searchQuery.trim()) saveRecent(searchQuery);
       })
       .catch((e) => {
         if (cancelled) return;
         setError(errorMessage(e));
-        setSearchError(
-          e instanceof ApiError && e.span ? { query: searchQuery, span: e.span } : null,
-        );
+        const groupMatch =
+          e instanceof ApiError && e.queryField ? /^groups\[(\d+)\]$/.exec(e.queryField) : null;
+        if (groupMatch && e instanceof ApiError && e.span) {
+          const idx = Number(groupMatch[1]);
+          setSearchError(null);
+          setGroupErrors({
+            [idx]: { query: groupQueries[idx] ?? "", span: e.span },
+          });
+        } else {
+          setGroupErrors({});
+          setSearchError(
+            e instanceof ApiError && e.span ? { query: searchQuery, span: e.span } : null,
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -780,6 +793,7 @@ export default function GraphPage() {
                   onSubmit={(q) =>
                     saveGroups(groupDrafts.map((g, j) => (j === i ? { ...g, query: q } : g)))
                   }
+                  error={groupErrors[i] ?? null}
                   placeholder="e.g. tag=exam"
                   ariaLabel={`Query of group ${i + 1}, applied with Enter`}
                   style={{ minWidth: 140, maxWidth: 220 }}

@@ -190,6 +190,7 @@ function noteColumns(
     {
       id: "cards",
       label: "Cards",
+      sortField: "c.count",
       hideNarrow: true,
       render: (note) => note.card_count,
     },
