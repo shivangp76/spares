@@ -87,6 +87,7 @@ mod native {
     use crate::adapters::impls::anki::ANKI_ADAPTER_NAME;
     use crate::adapters::impls::anki::apkg_fields::FieldContext;
     use crate::adapters::impls::anki::apkg_fields::field_to_markdown;
+    use crate::adapters::impls::anki::apkg_occlusion;
     use crate::adapters::impls::anki::database::parse_anki_revlog_rows;
     use crate::adapters::impls::anki::types::DbRevLogRow;
     use crate::api::card::update_cards;
@@ -97,7 +98,11 @@ mod native {
     use crate::model::Card;
     use crate::model::DEFAULT_DESIRED_RETENTION;
     use crate::model::NOTE_ID_KEY;
+    use crate::parsers::BackReveal;
     use crate::parsers::get_all_parsers;
+    use crate::parsers::image_occlusion::ConstructImageOcclusionType;
+    use crate::parsers::image_occlusion::ImageOcclusionData;
+    use crate::parsers::image_occlusion::back_emphasis_image_occlusion_default;
     use crate::parsers::tts::TtsSetting;
     use crate::schema::card::CardsSelector;
     use crate::schema::card::SpecialStateUpdate;
@@ -640,6 +645,8 @@ mod native {
         warnings: Vec<String>,
         /// Media warned about already
         warned: HashSet<String>,
+        /// Image occlusions stored, each an image and its clozes SVG
+        occlusions: usize,
     }
 
     impl FieldContext for MediaStore<'_> {
@@ -665,6 +672,39 @@ mod native {
             if let Some(path) = self.stored.get(&key) {
                 return Some(path.clone());
             }
+            let bytes = self.read(original_name)?;
+            let Some(hashed_name) = hashed_media_name(original_name, &bytes) else {
+                self.warn_once(
+                    original_name,
+                    format!(
+                        "Skipped media `{original_name}`: spares stores media by their extension, \
+                         and it has none"
+                    ),
+                );
+                return None;
+            };
+            let stored_path = if self.dry_run {
+                hashed_name
+            } else {
+                match store_media(kind, &hashed_name, &bytes) {
+                    Ok(path) => crate::parsers::media_paths::to_portable_media_path(&path)
+                        .unwrap_or(path)
+                        .display()
+                        .to_string(),
+                    Err(e) => {
+                        self.warnings
+                            .push(format!("Skipped media `{original_name}`: {e}"));
+                        return None;
+                    }
+                }
+            };
+            self.stored.insert(key, stored_path.clone());
+            Some(stored_path)
+        }
+
+        /// The bytes of the package's media file `original_name`, counted towards the package's
+        /// limit. Warns if it can't.
+        fn read(&mut self, original_name: &str) -> Option<Vec<u8>> {
             // As named, or percent-encoded as some add-ons write names
             let decoded = percent_decode(original_name);
             let Some((entry_name, is_zstd)) = self
@@ -706,33 +746,7 @@ mod native {
                 ));
                 return None;
             }
-            let Some(hashed_name) = hashed_media_name(original_name, &bytes) else {
-                self.warn_once(
-                    original_name,
-                    format!(
-                        "Skipped media `{original_name}`: spares stores media by their extension, \
-                         and it has none"
-                    ),
-                );
-                return None;
-            };
-            let stored_path = if self.dry_run {
-                hashed_name
-            } else {
-                match store_media(kind, &hashed_name, &bytes) {
-                    Ok(path) => crate::parsers::media_paths::to_portable_media_path(&path)
-                        .unwrap_or(path)
-                        .display()
-                        .to_string(),
-                    Err(e) => {
-                        self.warnings
-                            .push(format!("Skipped media `{original_name}`: {e}"));
-                        return None;
-                    }
-                }
-            };
-            self.stored.insert(key, stored_path.clone());
-            Some(stored_path)
+            Some(bytes)
         }
     }
 
@@ -786,6 +800,85 @@ mod native {
         request: CreateNoteRequest,
         /// Maps Anki `card.ord` -> spares 1-based card order.
         ord_to_order: HashMap<i64, u32>,
+        /// How many cards it has, if its text can't say: an image occlusion in a dry run, whose
+        /// files aren't stored
+        expected_cards: Option<usize>,
+    }
+
+    /// The text of an image occlusion note, the cards of its Anki card ords, and how many cards it
+    /// has in a dry run
+    type OcclusionNote = (String, HashMap<i64, u32>, Option<usize>);
+
+    /// An Anki Image Occlusion note's text (see [`super::apkg_occlusion`]), the cards of its
+    /// Anki card ords, and how many cards it has in a dry run. Its fields are Occlusion, Image,
+    /// Header, Back Extra and Comments.
+    fn image_occlusion_note(
+        anki_id: i64,
+        raw_fields: &[&str],
+        fields: &[String],
+        media: &mut MediaStore<'_>,
+    ) -> Result<OcclusionNote, Skipped> {
+        let skip = |why: &str| Skipped::Because(format!("Skipped Anki note {anki_id}: {why}"));
+        let (shapes, warnings) = apkg_occlusion::parse_occlusions(raw_fields[0]);
+        for warning in warnings {
+            media.warn(format!("Anki note {anki_id}: {warning}"));
+        }
+        if shapes.is_empty() {
+            return Err(skip("its image occlusion has no shapes"));
+        }
+        let img_re = get_or_compile_regex(r#"(?i)<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']"#)
+            .map_err(|e| skip(&e.to_string()))?;
+        let src = raw_fields
+            .get(1)
+            .and_then(|field| img_re.captures(field).ok().flatten())
+            .and_then(|caps| caps.get(1))
+            .map(|m| crate::adapters::impls::anki::apkg_fields::decode_html_entities(m.as_str()))
+            .ok_or_else(|| skip("its image occlusion has no image"))?;
+        let bytes = media
+            .read(&src)
+            .ok_or_else(|| skip(&format!("its image `{src}` isn't in the package")))?;
+        let (width, height) = image::ImageReader::new(Cursor::new(&bytes))
+            .with_guessed_format()
+            .ok()
+            .and_then(|reader| reader.into_dimensions().ok())
+            .ok_or_else(|| skip(&format!("its image `{src}` can't be read")))?;
+        let numbers = apkg_occlusion::numbers(&shapes);
+        let ord_to_order: HashMap<i64, u32> = numbers
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (i64::from(*n) - 1, u32::try_from(i + 1).unwrap_or(u32::MAX)))
+            .collect();
+
+        let (snippet, expected_cards) = if media.dry_run {
+            (String::new(), Some(numbers.len()))
+        } else {
+            let svg = apkg_occlusion::clozes_svg(&shapes, width, height);
+            let (original_image_filepath, clozes_filepath) =
+                crate::api::image_occlusion::store_image_occlusion_files(&bytes, &src, &svg)
+                    .map_err(|e| skip(&e.to_string()))?;
+            media.occlusions += 1;
+            let data = ImageOcclusionData {
+                original_image_filepath,
+                clozes_filepath,
+                front_conceal: apkg_occlusion::front_conceal(&shapes),
+                back_reveal: BackReveal::image_occlusion_default(),
+                back_emphasis: back_emphasis_image_occlusion_default(),
+            };
+            let parser = crate::parsers::find_parser("markdown", &get_all_parsers())
+                .map_err(|e| skip(&e.to_string()))?;
+            (
+                parser.construct_image_occlusion(&data, ConstructImageOcclusionType::Note),
+                None,
+            )
+        };
+        // The header above the image, Back Extra and Comments below it
+        let field = |i: usize| fields.get(i).map_or("", String::as_str);
+        let data = [field(2), snippet.trim(), field(3), field(4)]
+            .into_iter()
+            .filter(|part| !part.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        Ok((data, ord_to_order, expected_cards))
     }
 
     /// Why a note of the package isn't imported
@@ -821,7 +914,13 @@ mod native {
         let mut fields = Vec::with_capacity(raw_fields.len());
         let mut tts_settings = Vec::new();
         let mut cloze_numbers = Vec::new();
+        // An image occlusion's shapes and image are read by `image_occlusion_note`
+        let is_occlusion = model.is_some_and(|m| m.kind == ModelKind::ImageOcclusion);
         for (i, raw) in raw_fields.iter().enumerate() {
+            if is_occlusion && i < 2 {
+                fields.push(String::new());
+                continue;
+            }
             let converted = field_to_markdown(raw, is_cloze && i == 0, media);
             if i == 0 {
                 cloze_numbers.clone_from(&converted.cloze_numbers);
@@ -844,7 +943,12 @@ mod native {
         }
         let first_field = fields.first().map_or("", String::as_str);
 
-        let (note_data, ord_to_order) = if is_cloze {
+        let mut expected_cards = None;
+        let (note_data, ord_to_order) = if is_occlusion {
+            let (data, map, count) = image_occlusion_note(row.id, &raw_fields, &fields, media)?;
+            expected_cards = count;
+            (data, map)
+        } else if is_cloze {
             let mut body = first_field.to_string();
             let orders = cloze_numbers;
             if orders.is_empty() {
@@ -978,6 +1082,7 @@ mod native {
                 custom_data,
             },
             ord_to_order,
+            expected_cards,
         })
     }
 
@@ -1069,6 +1174,7 @@ mod native {
             dry_run: options.dry_run,
             warnings: Vec::new(),
             warned: HashSet::new(),
+            occlusions: 0,
         };
 
         let mut converted = Vec::new();
@@ -1116,7 +1222,7 @@ mod native {
             ));
         }
 
-        let media_count = media.stored.len();
+        let media_count = media.stored.len() + media.occlusions;
         let mut warnings = note_warnings;
         warnings.extend(media.warnings);
         if converted.is_empty() {
@@ -1133,7 +1239,9 @@ mod native {
             let md = crate::parsers::find_parser("markdown", &all_parsers)?;
             let mut card_count = 0usize;
             for note in &converted {
-                if let Ok(cards) =
+                if let Some(expected) = note.expected_cards {
+                    card_count += expected;
+                } else if let Ok(cards) =
                     crate::parsers::get_cards(md.as_ref(), None, &note.request.data, false, false)
                 {
                     card_count += cards.len();

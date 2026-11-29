@@ -316,6 +316,105 @@ async fn fields_mean_what_anki_showed(_pool: SqlitePool) {
 }
 
 #[sqlx::test]
+async fn image_occlusions_become_spares_image_occlusions(_pool: SqlitePool) {
+    for (format, bytes) in ALL {
+        let (pool, response) = import(bytes, &ImportApkgOptions::default()).await;
+        let notes = notes(&pool).await;
+        let occlusion = find(&notes, "Label the parts");
+        // The header, then the image occlusion
+        assert!(
+            occlusion
+                .data
+                .starts_with("Label the parts\n\n<!--- spares: image occlusion start --->"),
+            "{format}: {}",
+            occlusion.data
+        );
+        // Anki's c1 and c2
+        assert_eq!(occlusion.cards.len(), 2, "{format}: {}", occlusion.data);
+        assert_eq!(occlusion.tags, ["anatomy"], "{format}");
+        // Every shape has `oi=1`, which hides the other cards' shapes: spares' default
+        assert!(
+            occlusion
+                .data
+                .contains(r#"front_conceal = "all_groupings""#),
+            "{format}: {}",
+            occlusion.data
+        );
+
+        // The clozes SVG, the size of the 200 x 100 image, with Anki's fractions as pixels
+        let re = crate::helpers::get_or_compile_regex(r#"clozes_filepath = "([^"]+)""#).unwrap();
+        let caps = re.captures(occlusion.data.as_str()).unwrap().unwrap();
+        let path = crate::parsers::media_paths::resolve_portable_media_path(&caps[1])
+            .unwrap_or_else(|| caps[1].into());
+        let svg = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            svg.contains(r#"width="200" height="100""#),
+            "{format}: {svg}"
+        );
+        assert!(
+            svg.contains(r#"data-cloze-settings="o:1" x="20" y="10" width="60" height="20""#),
+            "{format}: {svg}"
+        );
+        assert!(
+            svg.contains(r#"data-cloze-settings="o:2" cx="120" cy="60" rx="20" ry="10""#),
+            "{format}: {svg}"
+        );
+        // Counted with the other media
+        assert_eq!(response.media_count, 4, "{format}");
+    }
+}
+
+#[sqlx::test]
+async fn image_occlusions_that_cant_be_drawn_are_skipped_with_a_warning(_pool: SqlitePool) {
+    const IO: i64 = 600;
+    let mut package = LegacyPackage::new();
+    package.model(
+        IO,
+        "Image Occlusion",
+        1,
+        &["Occlusion", "Image", "Header", "Back Extra", "Comments"],
+        &["{{cloze:Occlusion}}"],
+    );
+    let rect = "{{c1::image-occlusion:rect:left=.1:top=.1:width=.2:height=.2:oi=1}}";
+    // No image in the package, no image at all, an image that isn't one, and no shapes
+    package.note(1, IO, &[rect, r#"<img src="gone.png">"#, "", "", ""], &[0]);
+    package.note(2, IO, &[rect, "", "", "", ""], &[0]);
+    package.note(3, IO, &[rect, r#"<img src="bad.png">"#, "", "", ""], &[0]);
+    package.note(
+        4,
+        IO,
+        &["{{c1::text}}", r#"<img src="bad.png">"#, "", "", ""],
+        &[0],
+    );
+    package
+        .media
+        .push(("bad.png".to_string(), b"not an image".to_vec()));
+    let (_, response) = import(&package.build().await, &ImportApkgOptions::default()).await;
+    assert_eq!(
+        (response.note_count, response.skipped_notes),
+        (0, 4),
+        "{response:?}"
+    );
+    for (i, why) in [
+        "isn't in the package",
+        "has no image",
+        "can't be read",
+        "has no shapes",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(
+            response
+                .warnings
+                .iter()
+                .any(|w| w.contains(&format!("note {}", i + 1)) && w.contains(why)),
+            "{why}: {response:?}"
+        );
+    }
+}
+
+#[sqlx::test]
 async fn decks_and_tags_become_tags(_pool: SqlitePool) {
     for (format, bytes) in ALL {
         let (pool, _) = import(

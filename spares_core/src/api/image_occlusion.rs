@@ -189,7 +189,7 @@ pub(crate) fn check_clozes_svg(clozes_svg: &str) -> Result<(), Error> {
 /// `read_image_occlusion_data` expects them, and returns their paths.
 ///
 /// `image_filename` is only used for the stem and extension of the stored name.
-fn store_image_occlusion_files(
+pub(crate) fn store_image_occlusion_files(
     image: &[u8],
     image_filename: &str,
     clozes_svg: &str,

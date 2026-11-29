@@ -50,6 +50,8 @@ mod api;
 pub mod apkg;
 #[cfg(not(target_family = "wasm"))]
 mod apkg_fields;
+#[cfg(not(target_family = "wasm"))]
+mod apkg_occlusion;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod apkg_tests;
 pub mod backend;
