@@ -97,6 +97,14 @@ fn error_to_response(e: Error) -> (StatusCode, Json<Value>) {
         Error::Library(LibraryError::Note(NoteErrorKind::NotFound { .. })) => {
             Some(StatusCode::NOT_FOUND)
         }
+        Error::Sqlx {
+            source: sqlx::Error::RowNotFound,
+        } => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "message": "Not found" })),
+            );
+        }
         _ => None,
     };
     if let Some(status) = status {

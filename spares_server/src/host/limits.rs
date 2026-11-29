@@ -87,6 +87,7 @@ impl Limits {
         if path == "/api/sync/push"
             || path == "/api/sync/full"
             || path == "/api/notes/import"
+            || path == "/api/notes/import/apkg"
             || path == "/api/language-tools/dictionaries"
         {
             Some(self.sync_body_mb.saturating_mul(MB))
@@ -113,6 +114,7 @@ impl Limits {
                 || path == "/api/audio"
                 || path == "/api/image-occlusions"
                 || path == "/api/notes/import"
+                || path == "/api/notes/import/apkg"
                 || path == "/api/notes/share/import"
                 || path == "/api/language-tools/dictionaries")
     }
