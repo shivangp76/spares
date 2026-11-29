@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs scripts/ci/check.sh on a commit, in the CI workspace (scripts/ci/in_workspace.sh), unless
+# Runs `cargo xtask check` (xtask/src/check.rs) on a commit, in the CI workspace (scripts/ci/in_workspace.sh), unless
 # its tree has passed already:
 #
 #   scripts/ci/check_rev.sh [--browsers "chromium webkit firefox"] [--force] [<rev>]
@@ -65,7 +65,7 @@ mkdir -p "$ci_home/logs"
 log=$ci_home/logs/$commit.log
 echo "Checking $summary in $ci_home/workspace (browsers: $browsers; log: $log)" >&2
 start=$(date +%s)
-if "$here/in_workspace.sh" "$commit" scripts/ci/check.sh --browsers "$browsers" 2>&1 | tee "$log" >&2; then
+if "$here/in_workspace.sh" "$commit" cargo xtask check --browsers "$browsers" 2>&1 | tee "$log" >&2; then
   mkdir -p "$passed"
   touch "$passed/base"
   for browser in $browsers; do

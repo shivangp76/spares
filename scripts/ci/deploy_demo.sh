@@ -14,7 +14,7 @@
 # laptop).
 #
 # GitHub serves the branch once Settings → Pages → Source is "Deploy from a branch", `gh-pages`,
-# `/`. Needs what check.sh does, plus LaTeX with luatexja and the Japanese and Chinese fonts.
+# `/`. Needs what `cargo xtask check` does, plus LaTeX with luatexja and the Japanese and Chinese fonts.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

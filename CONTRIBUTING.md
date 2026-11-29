@@ -95,14 +95,14 @@ bunx playwright-core install chromium-headless-shell webkit firefox  # once
 bun run build && bun run e2e
 ```
 
-`scripts/ci/check.sh` runs these with the rest of the checks (see [Checks, the demo's deploy and releases](#checks-the-demos-deploy-and-releases)). To time a broad keyword search on 10,000 notes through the host and through an offline Chromium copy, run this after building the frontend:
+`cargo xtask check` runs these with the rest of the checks (see [Checks, the demo's deploy and releases](#checks-the-demos-deploy-and-releases)). To time a broad keyword search on 10,000 notes through the host and through an offline Chromium copy, run this after building the frontend:
 
 ```sh
 cd spares_frontend/frontend
 SPARES_SEARCH_BENCH=1 bun e2e/local_copy.ts chromium
 ```
 
-Dictionary lookup on the cards of the `markdown-language-tools` parser has an end-to-end test of its own, outside `bun run e2e`, which `scripts/ci/check.sh` runs after it. With `SPARES_E2E_SHOTS=<dir>` it saves a screenshot of each step:
+Dictionary lookup on the cards of the `markdown-language-tools` parser has an end-to-end test of its own, outside `bun run e2e`, which `cargo xtask check` runs after it. With `SPARES_E2E_SHOTS=<dir>` it saves a screenshot of each step:
 
 ```sh
 bun e2e/language_tools.ts chromium   # or webkit, firefox
@@ -182,16 +182,16 @@ It runs only by hand, not in CI. Afterwards it checks the README against what it
 These run on the maintainer's machine, not in GitHub Actions. `.github/workflows/checks.yml` runs the checks only on pull requests from forks, and when run by hand (`gh workflow run checks.yml`), the one way left to test on Linux (bubblewrap renders).
 
 ```sh
-scripts/ci/check.sh                     # the checks, in this checkout (--browsers, --no-e2e)
-cargo xtask check [rev]                 # the checks on a commit (@- by default), in the CI workspace
-cargo xtask check --browsers "chromium webkit firefox" --force main@origin
+cargo xtask check                       # the checks, in this checkout (--browsers, --no-e2e)
+cargo xtask check-rev [rev]             # the checks on a commit (@- by default), in the CI workspace
+cargo xtask check-rev --browsers "chromium webkit firefox" --force main@origin
 cargo xtask deploy-demo [--no-push] [rev]   # build, test and publish the demo (main@origin by default)
 cargo xtask release [--dry-run] v1.2.3 [rev]   # binaries, web app, GitHub Release, Homebrew formula
 ```
 
-The checks are those `checks.yml` runs: the Rust workspace's tests and clippy, without `language-tools` too, spares_wasm's build for wasm, the web app's unit tests, lint and `tsc -b`, then the end-to-end tests (`bun run e2e` and `e2e/language_tools.ts`) in Chromium, or the browsers `--browsers` (or `SPARES_CI_BROWSERS`) names. `cargo xtask check` runs them on a commit in the CI workspace, a jj workspace named `spares-ci` in `~/.cache/spares-ci/workspace` (`SPARES_CI_HOME`), which keeps its builds between runs and which nothing else edits, so the commit is checked as it is. It remembers the trees that passed, so checking one again is instant; logs are in `~/.cache/spares-ci/logs`. One run happens at a time, and others wait.
+The checks are those `checks.yml` runs: the Rust workspace's tests and clippy, without `language-tools` too, spares_wasm's build for wasm, the web app's unit tests, lint and `tsc -b`, then the end-to-end tests (`bun run e2e` and `e2e/language_tools.ts`) in Chromium, or the browsers `--browsers` (or `SPARES_CI_BROWSERS`) names. `cargo xtask check-rev` runs them on a commit in the CI workspace, a jj workspace named `spares-ci` in `~/.cache/spares-ci/workspace` (`SPARES_CI_HOME`), which keeps its builds between runs and which nothing else edits, so the commit is checked as it is. It remembers the trees that passed, so checking one again is instant; logs are in `~/.cache/spares-ci/logs`. One run happens at a time, and others wait.
 
-**The push gate.** After `scripts/ci/install_push_gate.sh` (once per clone), a push that would move `main`, with `jj git push` or `git push`, first runs `cargo xtask check` on the commit it moves `main` to, and fails if the checks fail. jj doesn't run git hooks, so the gate is the `git` jj runs (`git.executable-path` in the repository's jj config); `scripts/ci/push_gate.sh` explains it. Pushes of other branches, and fetches, go straight through. A full run takes 10 to 20 minutes, so where commands have a time limit (an agent's shell), run `cargo xtask check <rev>` first, in the background, then push. `SPARES_PUSH_UNCHECKED=1 jj git push …` skips the checks when `main` must move now.
+**The push gate.** After `scripts/ci/install_push_gate.sh` (once per clone), a push that would move `main`, with `jj git push` or `git push`, first runs `cargo xtask check-rev` on the commit it moves `main` to, and fails if the checks fail. jj doesn't run git hooks, so the gate is the `git` jj runs (`git.executable-path` in the repository's jj config); `scripts/ci/push_gate.sh` explains it. Pushes of other branches, and fetches, go straight through. A full run takes 10 to 20 minutes, so where commands have a time limit (an agent's shell), run `cargo xtask check-rev <rev>` first, in the background, then push. `SPARES_PUSH_UNCHECKED=1 jj git push …` skips the checks when `main` must move now.
 
 **The demo** is published as the only commit of the `gh-pages` branch, which Pages serves (Settings → Pages → Source: Deploy from a branch, `gh-pages`, `/`). The maintainer's laptop rebuilds it weekly with a launchd job, which also runs the checks in all three browsers on `main@origin`.
 
@@ -233,7 +233,7 @@ Many documented modules are private to their crate, so `--document-private-items
 
 ## Submitting Changes
 
-1. Ensure all tests pass (`scripts/ci/check.sh`)
+1. Ensure all tests pass (`cargo xtask check`)
 2. Format your code
 3. Update documentation if needed
 4. Commit your changes with a descriptive message
