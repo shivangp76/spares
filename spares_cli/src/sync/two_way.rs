@@ -29,6 +29,7 @@ pub(crate) async fn sync_cloud(
     client: &Client,
     mode: SyncMode,
 ) -> Result<(), String> {
+    check_host_has_upstream(base_url, client).await?;
     let config = read_external_config().map_err(|e| e.to_string())?;
     if config.sync.url.is_none() {
         return Err(
@@ -99,6 +100,40 @@ pub(crate) async fn sync_cloud(
         pushed.render_if_changed().await?;
     }
     Ok(())
+}
+
+/// Fails, naming the host, if `base_url` (the host the CLI talks to, which runs the sync) has no
+/// upstream. This machine's `config.toml` may name one while the CLI talks to another host, such
+/// as the upstream itself after `spares login` made it the default, which would otherwise answer
+/// only that `sync.url` is not set.
+async fn check_host_has_upstream(base_url: &str, client: &Client) -> Result<(), String> {
+    let response = client
+        .get(format!("{base_url}/api/sync/status"))
+        .send()
+        .await
+        .map_err(|e| format!("Is the spares server at {base_url} running? {e}"))?;
+    if !response.status().is_success() {
+        // The sync's own request says why.
+        return Ok(());
+    }
+    let status: Value = response.json().await.unwrap_or_default();
+    // A collection that can't be opened has no `sync_url` key at all: not known to be the root.
+    if !matches!(status.get("sync_url"), Some(Value::Null)) {
+        return Ok(());
+    }
+    let hint = match crate::local::local_host(&spares_server::host::default_root()) {
+        Ok(local) if local != base_url => {
+            format!(" To sync this machine's host, pass `--host {local}`.")
+        }
+        _ => String::new(),
+    };
+    Err(format!(
+        "{base_url} has no upstream to sync with (no `sync.url` in its config.toml): it is the \
+         root of its sync chain. `spares sync cloud` has the host the CLI talks to sync with its \
+         upstream; that host is `--host`, else SPARES_HOST, else `default` in {} (which the last \
+         `spares login` set).{hint}",
+        crate::login::credentials_file().display()
+    ))
 }
 
 /// `spares sync cloud --dry-run`: checks where the files would go and lists what would be copied
