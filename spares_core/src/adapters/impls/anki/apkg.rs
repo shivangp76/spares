@@ -110,6 +110,7 @@ mod native {
     use crate::api::note::create_notes;
     use crate::api::note::share_bundle::parser_id;
     use crate::api::review::submit_study_action;
+    use crate::api::undo::undo_event;
     use crate::helpers::get_or_compile_regex;
     use crate::model::Card;
     use crate::model::DEFAULT_DESIRED_RETENTION;
@@ -125,8 +126,10 @@ mod native {
     use crate::schema::note::CreateNoteRequest;
     use crate::schema::note::CreateNotesRequest;
     use crate::schema::note::UpdateTags;
+    use crate::schema::review::RatingSubmission;
     use crate::schema::review::StudyAction;
     use crate::schema::review::SubmitStudyActionRequest;
+    use crate::schema::undo::UndoEventRequest;
     use crate::sync::media::MediaKind;
     use crate::sync::media::store_media;
 
@@ -866,6 +869,7 @@ mod native {
             .collect();
 
         let (snippet, expected_cards) = if media.dry_run {
+            media.occlusions += 1;
             (String::new(), Some(numbers.len()))
         } else {
             let svg = apkg_occlusion::clozes_svg(&shapes, width, height);
@@ -1274,61 +1278,34 @@ mod native {
         }
 
         let all_parsers = get_all_parsers();
-        if options.dry_run {
-            let md = crate::parsers::find_parser("markdown", &all_parsers)?;
-            let mut card_count = 0usize;
-            for note in &converted {
-                if let Some(expected) = note.expected_cards {
-                    card_count += expected;
-                } else if let Ok(cards) =
-                    crate::parsers::get_cards(md.as_ref(), None, &note.request.data, false, false)
-                {
-                    card_count += cards.len();
-                }
-            }
-            let review_count: i64 = if options.with_history {
-                sqlx::query_scalar("SELECT COUNT(*) FROM revlog WHERE ease BETWEEN 1 AND 4")
-                    .fetch_one(&anki_pool)
-                    .await
-                    .unwrap_or(0)
-            } else {
-                0
-            };
-            anki_pool.close().await;
-            return Ok(ImportApkgResponse {
-                note_count: converted.len(),
-                card_count,
-                review_count: usize::try_from(review_count).unwrap_or(0),
-                media_count,
-                skipped_notes,
-                duplicate_notes,
-                parsers_added: Vec::new(),
-                event_ids: Vec::new(),
-                warnings,
-            });
-        }
-
-        let mut parsers_added = Vec::new();
-        let md_parser_id = parser_id(db, "markdown", &mut parsers_added).await?;
-
-        // Filter out notes that fail to produce cards (rather than aborting an entire deck).
+        // Notes whose text makes no cards are left out, rather than failing the whole package,
+        // in a dry run as in an import
         let md_parser = crate::parsers::find_parser("markdown", &all_parsers)?;
-        let mut valid_converted = Vec::with_capacity(converted.len());
+        let mut valid = Vec::with_capacity(converted.len());
+        let mut card_count = 0usize;
         for note in converted {
-            match crate::parsers::get_cards(
-                md_parser.as_ref(),
-                None,
-                &note.request.data,
-                false,
-                false,
-            ) {
-                Ok(cards) if !cards.is_empty() => valid_converted.push(note),
-                Ok(_) => {
+            let cards = match note.expected_cards {
+                Some(expected) => Ok(expected),
+                None => crate::parsers::get_cards(
+                    md_parser.as_ref(),
+                    None,
+                    &note.request.data,
+                    false,
+                    false,
+                )
+                .map(|cards| cards.len()),
+            };
+            match cards {
+                Ok(0) => {
                     skipped_notes += 1;
                     warnings.push(format!(
-                        "Skipped Anki note {}: produced no cards",
+                        "Skipped Anki note {}: it makes no cards",
                         note.anki_note_id
                     ));
+                }
+                Ok(count) => {
+                    card_count += count;
+                    valid.push(note);
                 }
                 Err(e) => {
                     skipped_notes += 1;
@@ -1336,19 +1313,53 @@ mod native {
                 }
             }
         }
-        if valid_converted.is_empty() {
+
+        if options.dry_run || valid.is_empty() {
+            // The reviews an import would replay: those of cards it makes
+            let mut review_count = 0usize;
+            if options.with_history {
+                for note in &valid {
+                    for anki_card in cards_by_note.get(&note.anki_note_id).into_iter().flatten() {
+                        if note.ord_to_order.contains_key(&anki_card.ord) {
+                            match anki_reviews(&anki_pool, anki_card.id, 0).await? {
+                                Ok(reviews) => review_count += reviews.len(),
+                                Err(e) => warnings.push(format!(
+                                    "Skipped reviews for Anki card {}: {e}",
+                                    anki_card.id
+                                )),
+                            }
+                        }
+                    }
+                }
+            }
+            // The parser an import would add
+            let has_markdown: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM parser WHERE name = 'markdown'")
+                    .fetch_optional(db)
+                    .await
+                    .map_err(|e| Error::Sqlx { source: e })?;
+            let parsers_added = if has_markdown.is_none() && !valid.is_empty() {
+                vec!["markdown".to_string()]
+            } else {
+                Vec::new()
+            };
             anki_pool.close().await;
             return Ok(ImportApkgResponse {
+                note_count: valid.len(),
+                card_count,
+                review_count,
+                media_count,
                 skipped_notes,
                 duplicate_notes,
                 parsers_added,
+                event_ids: Vec::new(),
                 warnings,
-                ..ImportApkgResponse::default()
             });
         }
 
-        let requests: Vec<CreateNoteRequest> =
-            valid_converted.iter().map(|c| c.request.clone()).collect();
+        let mut parsers_added = Vec::new();
+        let md_parser_id = parser_id(db, "markdown", &mut parsers_added).await?;
+        let requests: Vec<CreateNoteRequest> = valid.iter().map(|c| c.request.clone()).collect();
         let created = create_notes(
             db,
             CreateNotesRequest {
@@ -1361,9 +1372,125 @@ mod native {
         )
         .await?;
 
+        // Every change the import makes is one undo, led by the notes' creation
+        let mut events: Vec<i64> = created.event_id.into_iter().collect();
+        let applied = apply_cards(
+            db,
+            &anki_pool,
+            &valid,
+            &created.notes,
+            &cards_by_note,
+            options,
+            at,
+            &mut events,
+            &mut warnings,
+        )
+        .await;
+        anki_pool.close().await;
+        let grouped = group_events(db, &events).await;
+        match applied.and_then(|counts| grouped.map(|()| counts)) {
+            Ok((card_count, review_count)) => Ok(ImportApkgResponse {
+                note_count: created.notes.len(),
+                card_count,
+                review_count,
+                media_count,
+                skipped_notes,
+                duplicate_notes,
+                parsers_added,
+                event_ids: events.first().copied().into_iter().collect(),
+                warnings,
+            }),
+            // All or nothing: what it imported is undone
+            Err(error) => {
+                if let Some(&leader) = events.first() {
+                    // Grouped now if the grouping failed, so the undo takes it all
+                    let _ = group_events(db, &events).await;
+                    if let Err(undo_error) = undo_event(
+                        db,
+                        UndoEventRequest {
+                            event_id: Some(leader),
+                            undo_group: true,
+                        },
+                    )
+                    .await
+                    {
+                        return Err(adapter_error(format!(
+                            "Importing the package failed ({error}), and so did removing what it \
+                             had imported ({undo_error}): undo event {leader} to remove it"
+                        )));
+                    }
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// The reviews of the Anki card `anki_card_id` to replay on the card `card_id`, or why they
+    /// can't be
+    async fn anki_reviews(
+        anki_pool: &SqlitePool,
+        anki_card_id: i64,
+        card_id: i64,
+    ) -> Result<Result<Vec<(RatingSubmission, DateTime<Utc>)>, String>, Error> {
+        let revlog_rows: Vec<DbRevLogRow> =
+            sqlx::query_as("SELECT * FROM revlog WHERE cid = ? ORDER BY id ASC")
+                .bind(anki_card_id)
+                .fetch_all(anki_pool)
+                .await
+                .map_err(|e| Error::Sqlx { source: e })?;
+        Ok(parse_anki_revlog_rows(&revlog_rows, card_id))
+    }
+
+    /// Puts `events` in the group of the first, so undoing it undoes them all, with the groups
+    /// they lead
+    async fn group_events(db: &SqlitePool, events: &[i64]) -> Result<(), Error> {
+        let Some((&leader, others)) = events.split_first() else {
+            return Ok(());
+        };
+        for chunk in others.chunks(400) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let sql = format!(
+                "UPDATE event SET group_id = ? WHERE id = ? OR id IN ({placeholders}) \
+                 OR group_id IN ({placeholders})"
+            );
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(leader)
+                .bind(leader);
+            for id in chunk {
+                query = query.bind(id);
+            }
+            for id in chunk {
+                query = query.bind(id);
+            }
+            query
+                .execute(db)
+                .await
+                .map_err(|e| Error::Sqlx { source: e })?;
+        }
+        Ok(())
+    }
+
+    /// Replays the reviews of each of `notes`' Anki cards on the card it became, and sets their
+    /// flags, states and desired retention. Returns how many cards and reviews there were, and
+    /// adds the events it made to `events`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the import's state, passed down once"
+    )]
+    async fn apply_cards(
+        db: &SqlitePool,
+        anki_pool: &SqlitePool,
+        notes: &[ConvertedNote],
+        created: &[crate::schema::note::NoteResponse],
+        cards_by_note: &HashMap<i64, Vec<&ApkgCardRow>>,
+        options: &ImportApkgOptions,
+        at: DateTime<Utc>,
+        events: &mut Vec<i64>,
+        warnings: &mut Vec<String>,
+    ) -> Result<(usize, usize), Error> {
         let mut card_count = 0usize;
         let mut review_count = 0usize;
-        for (conv, created_note) in valid_converted.iter().zip(&created.notes) {
+        for (conv, created_note) in notes.iter().zip(created) {
             let spares_cards: Vec<Card> =
                 sqlx::query_as(r#"SELECT * FROM card WHERE note_id = ? ORDER BY "order" ASC"#)
                     .bind(created_note.id)
@@ -1377,28 +1504,24 @@ mod native {
             let anki_cards = cards_by_note
                 .get(&conv.anki_note_id)
                 .map_or(&[][..], Vec::as_slice);
-            for (idx, anki_card) in anki_cards.iter().enumerate() {
-                let target_card = conv
+            for anki_card in anki_cards {
+                // A card of a cloze merged into another has none of its own
+                let Some(card) = conv
                     .ord_to_order
                     .get(&anki_card.ord)
                     .and_then(|o| by_order.get(o).copied())
-                    .or_else(|| spares_cards.get(idx));
-                let Some(card) = target_card else {
+                else {
                     continue;
                 };
 
                 // Reviews first: a card is suspended or buried after them, as in Anki
                 if options.with_history {
-                    let revlog_rows: Vec<DbRevLogRow> =
-                        sqlx::query_as("SELECT * FROM revlog WHERE cid = ? ORDER BY id ASC")
-                            .bind(anki_card.id)
-                            .fetch_all(&anki_pool)
-                            .await
-                            .map_err(|e| Error::Sqlx { source: e })?;
-                    match parse_anki_revlog_rows(&revlog_rows, card.id) {
+                    #[cfg(test)]
+                    fail_point::reached(review_count)?;
+                    match anki_reviews(anki_pool, anki_card.id, card.id).await? {
                         Ok(reviews) => {
                             for (rating_submission, reviewed_at) in reviews {
-                                submit_study_action(
+                                let response = submit_study_action(
                                     db,
                                     SubmitStudyActionRequest {
                                         scheduler_name: "fsrs".to_string(),
@@ -1408,6 +1531,7 @@ mod native {
                                     reviewed_at,
                                 )
                                 .await?;
+                                events.extend(response.event_id);
                                 review_count += 1;
                             }
                         }
@@ -1438,7 +1562,7 @@ mod native {
                     .and_then(crate::model::CardFlag::from_u8)
                     .filter(|f| *f != crate::model::CardFlag::None);
                 if desired_retention.is_some() || special_state.is_some() || flag.is_some() {
-                    update_cards(
+                    let response = update_cards(
                         db,
                         UpdateCardsRequest {
                             selector: CardsSelector::Ids(vec![card.id]),
@@ -1452,22 +1576,36 @@ mod native {
                         false,
                     )
                     .await?;
+                    events.extend(response.event_id);
                 }
             }
         }
+        Ok((card_count, review_count))
+    }
 
-        anki_pool.close().await;
-        Ok(ImportApkgResponse {
-            note_count: created.notes.len(),
-            card_count,
-            review_count,
-            media_count,
-            skipped_notes,
-            duplicate_notes,
-            parsers_added,
-            event_ids: created.event_id.into_iter().collect(),
-            warnings,
-        })
+    /// A failure partway through an import, for the tests of what it leaves
+    #[cfg(test)]
+    pub(in crate::adapters::impls::anki) mod fail_point {
+        use std::cell::Cell;
+
+        thread_local! {
+            static AFTER_REVIEWS: Cell<Option<usize>> = const { Cell::new(None) };
+        }
+
+        /// Makes imports on this thread fail once they have replayed `reviews` reviews
+        pub(in crate::adapters::impls::anki) fn fail_after_reviews(reviews: Option<usize>) {
+            AFTER_REVIEWS.with(|cell| cell.set(reviews));
+        }
+
+        pub(super) fn reached(reviews: usize) -> Result<(), crate::Error> {
+            if AFTER_REVIEWS
+                .with(Cell::get)
+                .is_some_and(|after| reviews >= after)
+            {
+                return Err(super::adapter_error("the test's failure"));
+            }
+            Ok(())
+        }
     }
 
     #[cfg(test)]
@@ -1838,5 +1976,7 @@ mod native {
     }
 }
 
+#[cfg(all(test, not(target_family = "wasm")))]
+pub(in crate::adapters::impls::anki) use native::fail_point;
 #[cfg(not(target_family = "wasm"))]
 pub use native::import_apkg;
