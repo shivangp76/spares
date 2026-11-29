@@ -62,7 +62,7 @@ pub enum HostCommand {
         /// What the device is called in the account's list of devices
         #[arg(long, default_value = "spares CLI")]
         name: String,
-        /// `all`, or `sync` for another host that only syncs
+        /// `all`, `sync` (for another host that only syncs), or `read` (read-only)
         #[arg(long, default_value = "all")]
         scope: super::auth::Scope,
     },

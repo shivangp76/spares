@@ -110,6 +110,14 @@ pub(crate) async fn authenticate(
                 if device.scope == Scope::Sync && !sync_scope_allowed(request.uri().path()) {
                     return forbidden("this device's token can only sync");
                 }
+                if device.scope == Scope::Read
+                    && !matches!(
+                        *request.method(),
+                        Method::GET | Method::HEAD | Method::OPTIONS
+                    )
+                {
+                    return forbidden("this device's token is read-only");
+                }
                 Auth {
                     user,
                     device: Some(device),
