@@ -115,11 +115,13 @@ impl Bundle {
 
     /// Builds spares from the checkout at `repo` for `server` (as user@host), as the "Building"
     /// step. `connect` tells what the server is. It runs alongside building the frontend, and
-    /// alongside compiling the server too when it has the target it had the last time.
+    /// alongside compiling the server too when it has the target it had the last time. `profile`
+    /// is how the server is compiled.
     pub(super) async fn build(
         progress: &Progress,
         repo: &Path,
         server: &str,
+        profile: Profile,
         connect: impl FnOnce() -> Result<Server, Error> + Send,
     ) -> Result<Self, Error> {
         progress.step("Building", &format!("spares for {server}"));
@@ -179,12 +181,12 @@ impl Bundle {
                 let _part = progress.background(&format!("Connecting to {server}"));
                 connect()
             });
-            let compiled = last.map(|target| (target, compile(progress, repo, target)));
+            let compiled = last.map(|target| (target, compile(progress, repo, target, profile)));
             let connected = join(connected)?;
             connected.target.remember(server);
             match compiled {
                 Some((target, compiled)) if target == connected.target => compiled?,
-                _ => compile(progress, repo, connected.target)?,
+                _ => compile(progress, repo, connected.target, profile)?,
             }
             join(built_frontend)?;
             Ok::<_, Error>(connected)
@@ -202,7 +204,8 @@ impl Bundle {
         fs::copy(
             repo.join("target")
                 .join(target.triple)
-                .join("release/spares_server"),
+                .join(profile.dir())
+                .join("spares_server"),
             dir.join("spares_server"),
         )
         .into_diagnostic()?;
@@ -252,10 +255,42 @@ fn missing_tool_hint(command: &str) -> String {
     }
 }
 
-/// Compiles `spares_server` for `target`, into `target/<triple>/release` of `repo`.
-fn compile(progress: &Progress, repo: &Path, target: Target) -> Result<(), Error> {
+/// How the server is compiled
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Profile {
+    /// The release profile with fat LTO and one codegen unit: the fastest server, and the
+    /// slowest compile (about 7 minutes)
+    Full,
+    /// The `deploy-fast` profile of the workspace's Cargo.toml (`spares deploy update --fast`):
+    /// no cross-crate LTO, several codegen units and incremental compiles, so a change to
+    /// spares rebuilds in a minute or two, for a somewhat slower server. It has its own
+    /// directory in `target`, so switching between the two doesn't rebuild either from scratch.
+    Fast,
+}
+
+impl Profile {
+    /// Its directory in `target/<triple>`
+    fn dir(self) -> &'static str {
+        match self {
+            Self::Full => "release",
+            Self::Fast => "deploy-fast",
+        }
+    }
+}
+
+/// Compiles `spares_server` for `target`, into `target/<triple>/<profile>` of `repo`.
+fn compile(
+    progress: &Progress,
+    repo: &Path,
+    target: Target,
+    profile: Profile,
+) -> Result<(), Error> {
     let triple = target.triple;
-    progress.part(&format!("Compiling spares_server for {triple}"));
+    let how = match profile {
+        Profile::Full => "",
+        Profile::Fast => " (fast)",
+    };
+    progress.part(&format!("Compiling spares_server for {triple}{how}"));
     run(Command::new("rustup")
         .args(["target", "add", triple])
         .stdout(Stdio::null()))?;
@@ -263,14 +298,26 @@ fn compile(progress: &Progress, repo: &Path, target: Target) -> Result<(), Error
     // anyway, it compiles about a quarter faster. Fat LTO and one codegen unit make the server
     // faster at the cost of a longer compile, here rather than in the workspace's release
     // profile so local builds and ones on a small VPS stay quick.
-    run(Command::new("cargo")
-        .args(["zigbuild", "--release", "-p", "spares_server", "--target"])
+    let mut cargo = Command::new("cargo");
+    cargo
+        .args([
+            "zigbuild",
+            "-p",
+            "spares_server",
+            "--profile",
+            profile.dir(),
+            "--target",
+        ])
         .arg(format!("{triple}.2.31"))
-        .env("CARGO_PROFILE_RELEASE_DEBUG", "false")
-        .env("CARGO_PROFILE_RELEASE_STRIP", "debuginfo")
-        .env("CARGO_PROFILE_RELEASE_LTO", "fat")
-        .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1")
-        .current_dir(repo))
+        .current_dir(repo);
+    if profile == Profile::Full {
+        cargo
+            .env("CARGO_PROFILE_RELEASE_DEBUG", "false")
+            .env("CARGO_PROFILE_RELEASE_STRIP", "debuginfo")
+            .env("CARGO_PROFILE_RELEASE_LTO", "fat")
+            .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1");
+    }
+    run(&mut cargo)
 }
 
 /// The result of a scoped thread, passing on its panic

@@ -25,6 +25,15 @@ debug = false
 inherits = "release"
 debug = true
 
+# `spares deploy update --fast`: the server compiled quickly, without the fat LTO and single
+# codegen unit a full deploy uses, and incrementally, so a change to spares rebuilds in a minute or
+# two (see `spares_cli`'s `deploy::bundle::Profile`).
+[profile.deploy-fast]
+inherits = "release"
+debug = false
+strip = "debuginfo"
+incremental = true
+
 # The browser build of `spares_wasm`, which the web app downloads: small rather than fast.
 [profile.wasm]
 inherits = "release"
