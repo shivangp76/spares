@@ -868,3 +868,152 @@ async fn note_types_are_read_by_their_templates(_pool: SqlitePool) {
     assert_eq!(response.warnings.len(), 1, "{response:?}");
     assert!(response.warnings[0].contains("Three ways"), "{response:?}");
 }
+
+/// What a collection holds, to compare before and after
+async fn counts(pool: &SqlitePool) -> (i64, i64, i64) {
+    let count = |sql: &'static str| async move {
+        sqlx::query_scalar::<_, i64>(sql)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    (
+        count("SELECT COUNT(*) FROM note").await,
+        count("SELECT COUNT(*) FROM card").await,
+        count("SELECT COUNT(*) FROM review_log WHERE kind = 0").await,
+    )
+}
+
+#[sqlx::test]
+async fn a_dry_run_says_what_the_import_would_do_and_does_nothing(_pool: SqlitePool) {
+    for (format, bytes) in ALL {
+        for with_history in [true, false] {
+            let options = ImportApkgOptions {
+                with_history,
+                ..ImportApkgOptions::default()
+            };
+            let pool = collection().await;
+            let dry = import_apkg(
+                &pool,
+                bytes,
+                &ImportApkgOptions {
+                    dry_run: true,
+                    ..options.clone()
+                },
+                Utc::now(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(counts(&pool).await, (0, 0, 0), "{format}");
+            let events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(events, 0, "{format}");
+            let real = import_apkg(&pool, bytes, &options, Utc::now())
+                .await
+                .unwrap();
+            assert_eq!(
+                (
+                    dry.note_count,
+                    dry.card_count,
+                    dry.review_count,
+                    dry.media_count,
+                    dry.skipped_notes,
+                    dry.duplicate_notes
+                ),
+                (
+                    real.note_count,
+                    real.card_count,
+                    real.review_count,
+                    real.media_count,
+                    real.skipped_notes,
+                    real.duplicate_notes
+                ),
+                "{format}, history {with_history}: {dry:?} {real:?}"
+            );
+            assert_eq!(dry.warnings, real.warnings, "{format}");
+            assert_eq!(dry.parsers_added, real.parsers_added, "{format}");
+        }
+    }
+    // Notes that make no cards, and reviews of cards that aren't made, aren't counted either
+    let mut package = LegacyPackage::new();
+    package.note(1, BASIC, &["front", "back"], &[0]);
+    package.note(2, CLOZE, &["{{c1::a}}", ""], &[0, 1]);
+    package.revlog.push((1_700_000_000_000, 10, 3, 1, 0));
+    package.revlog.push((1_700_000_100_000, 20, 3, 1, 0));
+    // Anki card 21 (ord 1, a `c2` the note no longer has)
+    package.revlog.push((1_700_000_200_000, 21, 3, 1, 0));
+    let package = package.build().await;
+    let pool = collection().await;
+    let dry_run = ImportApkgOptions {
+        dry_run: true,
+        ..ImportApkgOptions::default()
+    };
+    let dry = import_apkg(&pool, &package, &dry_run, Utc::now())
+        .await
+        .unwrap();
+    let real = import_apkg(&pool, &package, &ImportApkgOptions::default(), Utc::now())
+        .await
+        .unwrap();
+    assert_eq!((dry.card_count, dry.review_count), (2, 2), "{dry:?}");
+    assert_eq!((real.card_count, real.review_count), (2, 2), "{real:?}");
+}
+
+#[sqlx::test]
+async fn one_undo_takes_back_the_whole_import(_pool: SqlitePool) {
+    for (format, bytes) in SCHEDULED {
+        let pool = collection().await;
+        let imported = import_apkg(&pool, bytes, &ImportApkgOptions::default(), Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(imported.event_ids.len(), 1, "{format}: {imported:?}");
+        assert_eq!(counts(&pool).await, (11, 20, 6), "{format}");
+        crate::api::undo::undo_event(
+            &pool,
+            crate::schema::undo::UndoEventRequest {
+                event_id: Some(imported.event_ids[0]),
+                undo_group: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(counts(&pool).await, (0, 0, 0), "{format}");
+        // And importing again after the undo imports them again
+        let again = import_apkg(&pool, bytes, &ImportApkgOptions::default(), Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(
+            (again.note_count, again.duplicate_notes),
+            (11, 0),
+            "{format}"
+        );
+    }
+}
+
+#[sqlx::test]
+async fn an_import_failing_partway_leaves_nothing(_pool: SqlitePool) {
+    let pool = collection().await;
+    super::apkg::fail_point::fail_after_reviews(Some(3));
+    let failed = import_apkg(
+        &pool,
+        EVERYTHING_LEGACY,
+        &ImportApkgOptions::default(),
+        Utc::now(),
+    )
+    .await;
+    super::apkg::fail_point::fail_after_reviews(None);
+    let error = failed.unwrap_err().to_string();
+    assert!(error.contains("the test's failure"), "{error}");
+    assert_eq!(counts(&pool).await, (0, 0, 0));
+    // So it can be imported again, completely
+    let imported = import_apkg(
+        &pool,
+        EVERYTHING_LEGACY,
+        &ImportApkgOptions::default(),
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!((imported.note_count, imported.review_count), (11, 6));
+}
