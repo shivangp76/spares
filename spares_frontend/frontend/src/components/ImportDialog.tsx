@@ -6,6 +6,7 @@ import {
   importShared,
   importTable,
 } from "../api/client";
+import { apkgSummary } from "../apkgSummary";
 import { runOnServer } from "../local/copy";
 import type {
   ImportApkgResponse,
@@ -34,24 +35,6 @@ const SOURCES: { source: Source; label: string }[] = [
  *   optionally review history
  */
 type Mode = "shared" | "collection" | "apkg";
-
-/** What importing an Anki package did, in a sentence or a few. */
-function apkgSummary(imported: ImportApkgResponse, name: string): string {
-  const parts = [
-    `Imported ${imported.note_count} note(s), ${imported.card_count} card(s), ${imported.review_count} review(s), and ${imported.media_count} media file(s) from ${name}.`,
-  ];
-  if (imported.parsers_added.length > 0)
-    parts.push(`Added the parser(s) ${tagList(imported.parsers_added)}.`);
-  if (imported.duplicate_notes > 0)
-    parts.push(
-      `Left out ${imported.duplicate_notes} note(s) imported from it before.`,
-    );
-  if (imported.skipped_notes > 0)
-    parts.push(`Skipped ${imported.skipped_notes} note(s).`);
-  if (imported.warnings.length > 0)
-    parts.push(imported.warnings.slice(0, 3).join(" "));
-  return parts.join(" ");
-}
 
 /** What importing shared notes did, in a sentence or a few. */
 function sharedSummary(imported: ImportSharedResponse, name: string): string {
@@ -218,6 +201,10 @@ export default function ImportDialog({
   const [apkgTag, setApkgTag] = useState("");
   const [parsers, setParsers] = useState<string[]>([]);
   const [preview, setPreview] = useState<ImportResponse | null>(null);
+  /** A dry run of each Anki package: its name, and what importing it would do */
+  const [apkgPreview, setApkgPreview] = useState<
+    { name: string; result: ImportApkgResponse }[] | null
+  >(null);
   const [done, setDone] = useState<ImportResponse | null>(null);
   const [busy, setBusy] = useState<"preview" | "import" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -243,6 +230,7 @@ export default function ImportDialog({
   function change(update: () => void) {
     update();
     setPreview(null);
+    setApkgPreview(null);
     setDone(null);
     setError(null);
   }
@@ -277,6 +265,20 @@ export default function ImportDialog({
 
   const runPreview = () =>
     run("preview", async () => {
+      if (mode === "apkg") {
+        const results = [];
+        for (const file of files)
+          results.push({
+            name: file.name,
+            result: await importApkg(file, {
+              withHistory: apkgWithHistory,
+              tag: apkgTag,
+              dryRun: true,
+            }),
+          });
+        setApkgPreview(results);
+        return;
+      }
       setPreview(await importFiles(files, options(true)));
     });
 
@@ -457,8 +459,9 @@ export default function ImportDialog({
                 <span>
                   Anki package (<code>.apkg</code>)
                   <span style={hint}>
-                    Basic, Reversed, Typed, and Cloze notes, embedded images and
-                    audio, deck tags, and optional review history.
+                    Basic, Reversed, Typed, Cloze, and Image Occlusion notes,
+                    embedded images and audio, deck tags, flags, and optional
+                    review history. Notes imported before are left out.
                   </span>
                 </span>
               </label>
@@ -608,6 +611,31 @@ export default function ImportDialog({
                 )}
               </div>
             )}
+            {mode === "apkg" && apkgPreview && (
+              <div style={{ marginTop: 12, fontSize: 14 }}>
+                {apkgPreview.map(({ name, result }) => (
+                  <div key={name} style={{ marginTop: 8 }}>
+                    {apkgSummary(result, name, true)}
+                    {result.warnings.length > 0 && (
+                      <ul
+                        style={{
+                          margin: "4px 0 0",
+                          paddingLeft: 20,
+                          fontSize: 13,
+                          color: "var(--text-muted)",
+                          maxHeight: 160,
+                          overflowY: "auto",
+                        }}
+                      >
+                        {result.warnings.map((warning, i) => (
+                          <li key={i}>{warning}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             {error && (
               <p
                 role="alert"
@@ -636,7 +664,7 @@ export default function ImportDialog({
               >
                 {done ? "Close" : "Cancel"}
               </button>
-              {mode === "collection" && !done && (
+              {(mode === "collection" || mode === "apkg") && !done && (
                 <button
                   onClick={() => void runPreview()}
                   disabled={busy !== null || files.length === 0}

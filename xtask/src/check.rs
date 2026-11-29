@@ -7,8 +7,9 @@
 //! 2. `spares_wasm`, checked for `wasm32-unknown-unknown`.
 //! 3. The web app's unit tests, eslint and `tsc -b`.
 //! 4. The end-to-end tests, unless `--no-e2e`: `bun run build`, the browser's Markdown rendering
-//!    against the server's (`pandocWasm.test.ts`), then `bun run e2e` and `e2e/language_tools.ts`
-//!    in each browser of `--browsers` (Chromium by default; `SPARES_CI_BROWSERS` sets it too).
+//!    against the server's (`pandocWasm.test.ts`), then `bun run e2e`, `e2e/language_tools.ts` and
+//!    `e2e/anki_import.ts` in each browser of `--browsers` (Chromium by default;
+//!    `SPARES_CI_BROWSERS` sets it too).
 //!
 //! It stops at the first failure. To check a commit rather than the working copy, and for the push
 //! gate, use `cargo xtask check-rev`, which runs this in a workspace of its own
@@ -238,6 +239,12 @@ fn e2e_checks(mut runner: Runner, browsers: &[String]) -> Result<()> {
             FRONTEND,
             "bun",
             &["e2e/language_tools.ts", browser],
+        )?;
+        runner.run(
+            &format!("Importing an Anki package in {browser}"),
+            FRONTEND,
+            "bun",
+            &["e2e/anki_import.ts", browser],
         )?;
     }
     Ok(())
