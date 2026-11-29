@@ -85,9 +85,10 @@ mod native {
     use crate::Error;
     use crate::LibraryError;
     use crate::adapters::impls::anki::ANKI_ADAPTER_NAME;
+    use crate::adapters::impls::anki::apkg_fields::FieldContext;
+    use crate::adapters::impls::anki::apkg_fields::field_to_markdown;
     use crate::adapters::impls::anki::database::parse_anki_revlog_rows;
     use crate::adapters::impls::anki::types::DbRevLogRow;
-    use crate::adapters::impls::anki::utils::take_anki_tts;
     use crate::api::card::update_cards;
     use crate::api::note::create_notes;
     use crate::api::note::share_bundle::parser_id;
@@ -630,84 +631,6 @@ mod native {
         }
     }
 
-    /// Converts Anki cloze syntax `{{c1::answer}}` / `{{c1::answer::hint}}` to spares Markdown
-    /// clozes `{{[o:1] answer }}` / `{{[o:1;h:hint] answer }}`.
-    pub(crate) fn convert_anki_clozes(text: &str) -> (String, Vec<u32>) {
-        let bytes = text.as_bytes();
-        let mut out = String::with_capacity(text.len() + 32);
-        let mut orders = Vec::new();
-        let mut i = 0;
-        while i < bytes.len() {
-            if text[i..].starts_with("{{c") {
-                let digit_start = i + 3;
-                let mut digit_end = digit_start;
-                while digit_end < bytes.len() && bytes[digit_end].is_ascii_digit() {
-                    digit_end += 1;
-                }
-                if digit_end > digit_start
-                    && text[digit_end..].starts_with("::")
-                    && let Ok(order) = text[digit_start..digit_end].parse::<u32>()
-                    && order > 0
-                {
-                    let body_start = digit_end + 2;
-                    // Find matching `}}`, allowing single `{`/`}` (e.g. LaTeX math `$x^{2}$`).
-                    let mut depth = 0usize;
-                    let mut j = body_start;
-                    let mut close_pos = None;
-                    while j < bytes.len() {
-                        if text[j..].starts_with("{{") {
-                            depth += 1;
-                            j += 2;
-                        } else if text[j..].starts_with("}}") {
-                            if depth == 0 {
-                                close_pos = Some(j);
-                                break;
-                            }
-                            depth -= 1;
-                            j += 2;
-                        } else {
-                            let ch = text[j..].chars().next().unwrap();
-                            j += ch.len_utf8();
-                        }
-                    }
-                    if let Some(end) = close_pos {
-                        let inner = &text[body_start..end];
-                        let (answer, hint) = match inner.rsplit_once("::") {
-                            Some((ans, h)) if !h.trim().is_empty() => (ans, Some(h.trim())),
-                            _ => (inner, None),
-                        };
-                        let settings = match hint {
-                            Some(h) => {
-                                let clean_hint =
-                                    h.replace([']', ';', '\n', '\r'], " ").trim().to_string();
-                                if clean_hint.is_empty() {
-                                    format!("o:{order}")
-                                } else {
-                                    format!("o:{order};h:{clean_hint}")
-                                }
-                            }
-                            None => format!("o:{order}"),
-                        };
-                        if !orders.contains(&order) {
-                            orders.push(order);
-                        }
-                        out.push_str("{{[");
-                        out.push_str(&settings);
-                        out.push_str("] ");
-                        out.push_str(answer);
-                        out.push_str(" }}");
-                        i = end + 2;
-                        continue;
-                    }
-                }
-            }
-            let ch = text[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-        (out, orders)
-    }
-
     struct MediaStore<'a> {
         zip: ZipArchive<Cursor<&'a [u8]>>,
         index: &'a HashMap<String, (String, bool)>,
@@ -715,15 +638,47 @@ mod native {
         total_bytes: u64,
         dry_run: bool,
         warnings: Vec<String>,
+        /// Media warned about already
+        warned: HashSet<String>,
+    }
+
+    impl FieldContext for MediaStore<'_> {
+        fn media(&mut self, kind: MediaKind, name: &str) -> Option<String> {
+            self.resolve(kind, name)
+        }
+
+        fn warn(&mut self, warning: String) {
+            self.warnings.push(warning);
+        }
     }
 
     impl MediaStore<'_> {
+        /// Warns about `name` once, however many notes name it
+        fn warn_once(&mut self, name: &str, warning: String) {
+            if self.warned.insert(name.to_string()) {
+                self.warnings.push(warning);
+            }
+        }
+
         fn resolve(&mut self, kind: MediaKind, original_name: &str) -> Option<String> {
             let key = (kind, original_name.to_string());
             if let Some(path) = self.stored.get(&key) {
                 return Some(path.clone());
             }
-            let (entry_name, is_zstd) = self.index.get(original_name)?.clone();
+            // As named, or percent-encoded as some add-ons write names
+            let decoded = percent_decode(original_name);
+            let Some((entry_name, is_zstd)) = self
+                .index
+                .get(original_name)
+                .or_else(|| decoded.as_deref().and_then(|name| self.index.get(name)))
+                .cloned()
+            else {
+                self.warn_once(
+                    original_name,
+                    format!("Media `{original_name}` is named by a note but isn't in the package"),
+                );
+                return None;
+            };
             let raw = match read_zip_entry(&mut self.zip, &entry_name, MAX_APKG_MEDIA_FILE_SIZE) {
                 Ok(b) => b,
                 Err(e) => {
@@ -751,7 +706,16 @@ mod native {
                 ));
                 return None;
             }
-            let hashed_name = hashed_media_name(original_name, &bytes)?;
+            let Some(hashed_name) = hashed_media_name(original_name, &bytes) else {
+                self.warn_once(
+                    original_name,
+                    format!(
+                        "Skipped media `{original_name}`: spares stores media by their extension, \
+                         and it has none"
+                    ),
+                );
+                return None;
+            };
             let stored_path = if self.dry_run {
                 hashed_name
             } else {
@@ -772,7 +736,31 @@ mod native {
         }
     }
 
-    fn hashed_media_name(original: &str, bytes: &[u8]) -> Option<String> {
+    /// `name` with its `%XX` escapes decoded, if it has any and they are UTF-8
+    pub(super) fn percent_decode(name: &str) -> Option<String> {
+        if !name.contains('%') {
+            return None;
+        }
+        let bytes = name.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%'
+                && let Some(hex) = bytes.get(i + 1..i + 3)
+                && let Ok(hex) = std::str::from_utf8(hex)
+                && let Ok(byte) = u8::from_str_radix(hex, 16)
+            {
+                out.push(byte);
+                i += 3;
+            } else {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8(out).ok()
+    }
+
+    pub(super) fn hashed_media_name(original: &str, bytes: &[u8]) -> Option<String> {
         let path = Path::new(original);
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         let raw_stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("media");
@@ -791,103 +779,6 @@ mod native {
         let stem = &stem[..stem.len().min(48)];
         let hash = blake3::hash(bytes).to_hex();
         Some(format!("{stem}-{}.{ext}", &hash[..HASH_PREFIX_LEN]))
-    }
-
-    fn decode_html_entities(input: &str) -> String {
-        let mut s = input
-            .replace("&nbsp;", " ")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&apos;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">");
-        // Decode numeric entities like `&#123;` or `&#x1F600;` before `&amp;` so `&amp;#39;` stays literal.
-        let num_re = get_or_compile_regex(r"&#(?:x([0-9a-fA-F]+)|([0-9]+));").unwrap();
-        s = num_re
-            .replace_all(&s, |caps: &fancy_regex::Captures<'_, str>| {
-                let code = caps
-                    .get(1)
-                    .and_then(|m| u32::from_str_radix(m.as_str(), 16).ok())
-                    .or_else(|| caps.get(2).and_then(|m| m.as_str().parse::<u32>().ok()));
-                code.and_then(char::from_u32)
-                    .map_or_else(|| caps[0].to_string(), |c| c.to_string())
-            })
-            .into_owned();
-        s.replace("&amp;", "&")
-    }
-
-    /// Converts an Anki HTML field to Markdown, resolving embedded images and `[sound:...]` clips.
-    fn anki_field_to_markdown(raw: &str, media: &mut MediaStore<'_>) -> (String, Vec<TtsSetting>) {
-        let (mut text, tts, _) = take_anki_tts(raw);
-
-        // Replace `<img ... src="foo.png" ...>` with Markdown image links.
-        let img_re =
-            get_or_compile_regex(r#"(?i)<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>"#).unwrap();
-        text = img_re
-            .replace_all(&text, |caps: &fancy_regex::Captures<'_, str>| {
-                let src = decode_html_entities(&caps[1]);
-                match media.resolve(MediaKind::Image, &src) {
-                    Some(path) => format!("![]({path})"),
-                    None => format!("![]({src})"),
-                }
-            })
-            .into_owned();
-
-        // Replace `[sound:clip.mp3]` with spares audio links `[clip.mp3](<path>)`.
-        let sound_re = get_or_compile_regex(r"\[sound:([^\]]+)\]").unwrap();
-        text = sound_re
-            .replace_all(&text, |caps: &fancy_regex::Captures<'_, str>| {
-                let name = decode_html_entities(caps[1].trim());
-                match media.resolve(MediaKind::Audio, &name) {
-                    Some(path) => format!("[{name}]({path})"),
-                    None => String::new(),
-                }
-            })
-            .into_owned();
-
-        // MathJax and Anki LaTeX delimiters -> Markdown math.
-        let math_display_re = get_or_compile_regex(r"(?s)\\\[(.*?)\\\]").unwrap();
-        text = math_display_re
-            .replace_all(&text, "$$$$$1$$$$")
-            .into_owned();
-        let math_inline_re = get_or_compile_regex(r"(?s)\\\((.*?)\\\)").unwrap();
-        text = math_inline_re.replace_all(&text, "$$$1$$").into_owned();
-        let anki_latex_display_re = get_or_compile_regex(r"(?is)\[\$\$\](.*?)\[/\$\$\]").unwrap();
-        text = anki_latex_display_re
-            .replace_all(&text, "$$$$$1$$$$")
-            .into_owned();
-        let anki_latex_inline_re = get_or_compile_regex(r"(?is)\[\$\](.*?)\[/\$\]").unwrap();
-        text = anki_latex_inline_re
-            .replace_all(&text, "$$$1$$")
-            .into_owned();
-        let anki_latex_block_re = get_or_compile_regex(r"(?is)\[latex\](.*?)\[/latex\]").unwrap();
-        text = anki_latex_block_re.replace_all(&text, "$1").into_owned();
-
-        // Common HTML structure -> Markdown.
-        let br_re = get_or_compile_regex(r"(?i)<br\s*/?>").unwrap();
-        text = br_re.replace_all(&text, "\n").into_owned();
-        let block_end_re = get_or_compile_regex(r"(?i)</(?:div|p|tr|h[1-6]|blockquote)>").unwrap();
-        text = block_end_re.replace_all(&text, "\n").into_owned();
-        let li_re = get_or_compile_regex(r"(?i)<li\b[^>]*>").unwrap();
-        text = li_re.replace_all(&text, "\n- ").into_owned();
-        let bold_re =
-            get_or_compile_regex(r"(?is)<(?:b|strong)\b[^>]*>(.*?)</(?:b|strong)>").unwrap();
-        text = bold_re.replace_all(&text, "**$1**").into_owned();
-        let italic_re = get_or_compile_regex(r"(?is)<(?:i|em)\b[^>]*>(.*?)</(?:i|em)>").unwrap();
-        text = italic_re.replace_all(&text, "*$1*").into_owned();
-        let code_re = get_or_compile_regex(r"(?is)<code\b[^>]*>(.*?)</code>").unwrap();
-        text = code_re.replace_all(&text, "`$1`").into_owned();
-
-        // Strip any remaining HTML tags (but keep `<...>` only if it doesn't look like an HTML tag).
-        let tag_re = get_or_compile_regex(r"(?s)</?[a-zA-Z][^>]*>").unwrap();
-        text = tag_re.replace_all(&text, "").into_owned();
-
-        text = decode_html_entities(&text);
-
-        // Collapse excessive blank lines.
-        let multi_nl_re = get_or_compile_regex(r"\n{3,}").unwrap();
-        text = multi_nl_re.replace_all(&text, "\n\n").into_owned();
-        (text.trim().to_string(), tts)
     }
 
     struct ConvertedNote {
@@ -916,24 +807,46 @@ mod native {
         media: &mut MediaStore<'_>,
     ) -> Result<ConvertedNote, Skipped> {
         let raw_fields: Vec<&str> = row.flds.split('\u{1f}').collect();
-        let mut fields = Vec::with_capacity(raw_fields.len());
-        let mut tts_settings = Vec::new();
-        for f in raw_fields {
-            let (converted, tts) = anki_field_to_markdown(f, media);
-            fields.push(converted);
-            tts_settings.extend(tts);
-        }
-
-        let first_field = fields.first().map_or("", String::as_str);
-        if first_field.contains("Please update to the latest Anki version") {
+        let raw_first = raw_fields.first().copied().unwrap_or_default();
+        if raw_first.contains("Please update to the latest Anki version") {
             return Err(Skipped::Placeholder);
         }
+        // A note of an unknown note type is a cloze note if it has Anki's clozes
+        let is_cloze = match model {
+            Some(model) => model.kind != ModelKind::Normal,
+            None => get_or_compile_regex(r"\{\{c\d+::")
+                .is_ok_and(|re| re.is_match(raw_first).unwrap_or(false)),
+        };
 
-        let has_anki_cloze = first_field.contains("{{c") && first_field.contains("::");
-        let is_cloze = model.is_some_and(|m| m.kind != ModelKind::Normal) || has_anki_cloze;
+        let mut fields = Vec::with_capacity(raw_fields.len());
+        let mut tts_settings = Vec::new();
+        let mut cloze_numbers = Vec::new();
+        for (i, raw) in raw_fields.iter().enumerate() {
+            let converted = field_to_markdown(raw, is_cloze && i == 0, media);
+            if i == 0 {
+                cloze_numbers.clone_from(&converted.cloze_numbers);
+                if !converted.merged.is_empty() {
+                    media.warn(format!(
+                        "Anki note {}: the clozes c{} are inside math with another cloze in a way \
+                         spares can't split, so they are part of that cloze's card",
+                        row.id,
+                        converted
+                            .merged
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", c")
+                    ));
+                }
+            }
+            fields.push(converted.text);
+            tts_settings.extend(converted.tts);
+        }
+        let first_field = fields.first().map_or("", String::as_str);
 
         let (note_data, ord_to_order) = if is_cloze {
-            let (mut body, orders) = convert_anki_clozes(first_field);
+            let mut body = first_field.to_string();
+            let orders = cloze_numbers;
             if orders.is_empty() {
                 return Err(Skipped::Because(format!(
                     "Skipped Anki note {}: its note type `{}` is a cloze type, but its first field \
@@ -1155,6 +1068,7 @@ mod native {
             total_bytes: 0,
             dry_run: options.dry_run,
             warnings: Vec::new(),
+            warned: HashSet::new(),
         };
 
         let mut converted = Vec::new();
@@ -1414,15 +1328,29 @@ mod native {
         use crate::api::note::export_cards::export_cards;
 
         #[test]
-        fn convert_anki_clozes_preserves_orders_hints_and_math() {
-            let (out, orders) = convert_anki_clozes(
-                "The capital of {{c1::France::country}} is {{c2::Paris}} and $e^{i\\pi} = {{c1::-1}}$",
-            );
+        fn media_names_decode_and_hash() {
             assert_eq!(
-                out,
-                "The capital of {{[o:1;h:country] France }} is {{[o:2] Paris }} and $e^{i\\pi} = {{[o:1] -1 }}$"
+                percent_decode("a%20b%C3%BC.png").as_deref(),
+                Some("a bü.png")
             );
-            assert_eq!(orders, vec![1, 2]);
+            assert_eq!(percent_decode("plain.png"), None);
+            assert_eq!(percent_decode("100%.png").as_deref(), Some("100%.png"));
+            let hashed = hashed_media_name("My Diagram ü.PNG", b"x").unwrap();
+            assert!(hashed.starts_with("my-diagram-"), "{hashed}");
+            assert_eq!(
+                Path::new(&hashed).extension(),
+                Some("png".as_ref()),
+                "{hashed}"
+            );
+            // Path separators are no way out of the media directory
+            let hashed = hashed_media_name("../../etc/passwd.png", b"x").unwrap();
+            assert!(!hashed.contains('/') && !hashed.contains(".."), "{hashed}");
+            assert_eq!(hashed_media_name("no extension", b"x"), None);
+            assert!(
+                hashed_media_name("ü.png", b"x")
+                    .unwrap()
+                    .starts_with("media-")
+            );
         }
 
         #[test]
