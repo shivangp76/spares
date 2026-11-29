@@ -1163,17 +1163,22 @@ async fn row_count_mismatch_needs_a_full_sync() {
 }
 
 #[tokio::test]
-async fn a_schema_mismatch_is_refused() {
+async fn a_schema_mismatch_allows_normal_sync_and_refuses_full_sync() {
     let (replicas, _) = Replicas::synced(&[]).await;
     sqlx::query("UPDATE _sqlx_migrations SET version = version + 1 WHERE version = (SELECT MAX(version) FROM _sqlx_migrations)")
         .execute(&replicas.server)
         .await
         .unwrap();
-    let err = replicas.sync_mode(SyncMode::Normal).await.unwrap_err();
-    assert!(
-        matches!(err, Error::Sync(ref m) if m.contains("migration")),
-        "{err}"
-    );
+    // Normal sync relies on SYNC_PROTOCOL_VERSION so local-only migrations don't break sync.
+    replicas.sync_mode(SyncMode::Normal).await.unwrap();
+    // Full sync transfers the raw SQLite file, so mismatched migrations are still refused.
+    for mode in [SyncMode::FullUpload, SyncMode::FullDownload] {
+        let err = replicas.sync_mode(mode).await.unwrap_err();
+        assert!(
+            matches!(err, Error::Sync(ref m) if m.contains("migration")),
+            "{mode:?}: {err}"
+        );
+    }
 }
 
 async fn undo(pool: &SqlitePool) -> Result<(), Error> {
