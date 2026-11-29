@@ -39,4 +39,4 @@ Initial stable release of Spares — a file-based spaced repetition system built
 - Full host backup, restore, and account archive export/import (`spares host backup`, `spares host restore`, `spares host export`, `spares host import`) with format version validation.
 - Direct **Anki `.apkg` import** (`.anki2`, `.anki21`, `.anki21b` with Basic, Reversed, Typed, and Cloze notes, media, deck tags, and review history) in both the CLI (`spares migrate --apkg` / `spares import`) and web UI, plus live AnkiConnect sync and `.apkg` export.
 - Shareable zip bundles (`spares share` / `spares import`) preserving parsers, media, tags, and keywords.
-- Prebuilt Linux (`x86_64`, `aarch64`) and macOS (`aarch64`, `x86_64`) release binaries and prebuilt web app bundles via GitHub Releases.
+- Prebuilt Linux (`x86_64`, `aarch64`) and macOS (`aarch64`, `x86_64`) release binaries, prebuilt web app bundles, and automated Homebrew tap formula updates via GitHub Releases.
