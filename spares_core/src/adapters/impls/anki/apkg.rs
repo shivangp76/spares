@@ -1616,6 +1616,66 @@ mod native {
         use crate::api::note::export_cards::export_cards;
 
         #[test]
+        fn entries_past_their_limit_are_refused_without_reading_them_all() {
+            // 1 MiB of zeros, which deflates to a few KiB: a small zip that would be large
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file("collection.anki21", options).unwrap();
+            zip.write_all(&vec![0u8; 1024 * 1024]).unwrap();
+            let bytes = zip.finish().unwrap().into_inner();
+            assert!(bytes.len() < 64 * 1024, "{}", bytes.len());
+            let mut archive = ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
+            let error = read_zip_entry(&mut archive, "collection.anki21", 1024 * 512)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("limit"), "{error}");
+            assert_eq!(
+                read_zip_entry(&mut archive, "collection.anki21", 1024 * 1024)
+                    .unwrap()
+                    .len(),
+                1024 * 1024
+            );
+            let error = read_zip_entry(&mut archive, "missing", 10)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("missing"), "{error}");
+        }
+
+        #[test]
+        fn review_logs_become_ratings() {
+            let row = |id: i64, ease: i64, kind: i64| DbRevLogRow {
+                id,
+                ease,
+                r#type: kind,
+                ivl: 1,
+                time: 4_500,
+            };
+            let reviews = parse_anki_revlog_rows(
+                &[
+                    row(1_700_000_000_000, 1, 0),
+                    row(1_700_000_060_000, 3, 0),
+                    // A set due date, a manual reschedule (`type = 4`, `ease = 0`)
+                    row(1_700_086_400_000, 0, 4),
+                    row(1_700_172_800_000, 4, 1),
+                    row(1_700_259_200_000, 2, 3),
+                ],
+                7,
+            )
+            .unwrap();
+            let ratings: Vec<u32> = reviews.iter().map(|(r, _)| r.rating).collect();
+            assert_eq!(ratings, [1, 3, 4, 2]);
+            assert!(reviews.iter().all(|(r, _)| r.card_id == 7));
+            assert_eq!(
+                reviews[0].0.recall_duration,
+                chrono::Duration::milliseconds(4_500)
+            );
+            assert_eq!(reviews[0].1.timestamp_millis(), 1_700_000_000_000);
+            // An ease Anki doesn't write: the card's reviews are left out, with a warning
+            assert!(parse_anki_revlog_rows(&[row(1_700_000_000_000, 5, 1)], 7).is_err());
+        }
+
+        #[test]
         fn media_names_decode_and_hash() {
             assert_eq!(
                 percent_decode("a%20b%C3%BC.png").as_deref(),
