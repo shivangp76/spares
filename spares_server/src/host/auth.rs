@@ -46,6 +46,8 @@ pub enum Scope {
     All,
     /// Only `/api/sync/*`: another host syncing its copy of the collection
     Sync,
+    /// Read-only API access (`GET`/`HEAD`/`OPTIONS`), excluding write/sync mutations
+    Read,
 }
 
 /// A device token, without its secret.
@@ -183,9 +185,13 @@ pub async fn check_token(db: &SqlitePool, secret: &str) -> Result<Option<(User, 
     .fetch_optional(db)
     .await
     .map_err(sqlx_error)?;
-    let Some(device) = row.map(Device::from) else {
+    let Some(row) = row else {
         return Ok(None);
     };
+    if row.scope.parse::<Scope>().is_err() {
+        return Ok(None);
+    }
+    let device = Device::from(row);
     let Some(user) = active_user(db, &device.user_id).await? else {
         return Ok(None);
     };
@@ -388,6 +394,21 @@ mod tests {
             Some(Some(0))
         );
         assert!(check_token(db, &secret).await.unwrap().is_none());
+
+        let (read_device, read_secret) = create_token(db, "me", "read-only CLI", Scope::Read)
+            .await
+            .unwrap();
+        assert_eq!(read_device.scope, Scope::Read);
+        let (_, checked_read) = check_token(db, &read_secret).await.unwrap().unwrap();
+        assert_eq!(checked_read.scope, Scope::Read);
+        // Unknown future scopes are accepted by SQLite (extensible CHECK) and rejected by check_token.
+        sqlx::query("UPDATE device_token SET scope = 'future_scope' WHERE id = ?")
+            .bind(read_device.id)
+            .execute(db)
+            .await
+            .unwrap();
+        assert!(check_token(db, &read_secret).await.unwrap().is_none());
+        revoke_token(db, "me", read_device.id).await.unwrap();
 
         let session = create_session(db, "me", Some("Firefox"), 30).await.unwrap();
         let (user, csrf) = check_session(db, &session.cookie, 30)

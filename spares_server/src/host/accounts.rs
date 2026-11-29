@@ -267,11 +267,16 @@ pub async fn check_password(
         let _ = verify_password_async(password.to_string(), DUMMY_HASH.to_string()).await;
         return Ok(None);
     };
-    let hash: String = sqlx::query_scalar("SELECT password_hash FROM user WHERE id = ?")
+    let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM user WHERE id = ?")
         .bind(&user.id)
         .fetch_one(db)
         .await
         .map_err(sqlx_error)?;
+    let Some(hash) = hash else {
+        // Passwordless account: still run Argon2 against the dummy hash so timing matches.
+        let _ = verify_password_async(password.to_string(), DUMMY_HASH.to_string()).await;
+        return Ok(None);
+    };
     let ok = verify_password_async(password.to_string(), hash).await && user.disabled_at.is_none();
     Ok(ok.then_some(user))
 }
@@ -463,6 +468,19 @@ mod tests {
                 .is_some()
         );
         assert_eq!(users(&db).await.unwrap().len(), 2);
+        // Passwordless accounts (NULL password_hash) are allowed by the schema and never pass
+        // password verification.
+        sqlx::query("UPDATE user SET password_hash = NULL WHERE id = ?")
+            .bind(&other.id)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert!(
+            check_password(&db, "other", "correct horse")
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert!(delete_user(&db, &other.id).await.unwrap());
         assert_eq!(users(&db).await.unwrap().len(), 1);
     }
