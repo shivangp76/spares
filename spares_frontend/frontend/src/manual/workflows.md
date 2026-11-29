@@ -87,9 +87,9 @@ spares note export 'tag=oceans' --format csv -o oceans.csv
 spares note export 'tag=oceans' --format apkg -o oceans.apkg --with-history
 ```
 
-The CSV has a row per card: its front (the note with the card's clozes as `[...]`), its back, its tags, and the due date and interval of a card that was reviewed. The package has an Anki Cloze note per card, in a deck named `spares`. Markdown becomes simple HTML with its math for Anki's MathJax, LaTeX is wrapped in Anki's `[latex]` to render there, and Typst, which Anki can't render, stays as its source. `--with-history` keeps each card's schedule and reviews, so Anki carries them on; without it, every card is new there. In the web app, select the notes and choose **Export…**, then a CSV or Anki option.
+The CSV has a row per card: its front (the note with the card's clozes as `[...]`), its back, its tags, and the due date and interval of a card that was reviewed. The package has an Anki Cloze note per card, in a deck named `spares`, with the images and audio clips it shows, and its flag, and whether it is suspended or buried. Markdown becomes simple HTML with its images and its math for Anki's MathJax, LaTeX is wrapped in Anki's `[latex]` to render there, and Typst, which Anki can't render, stays as its source. `--with-history` keeps each card's schedule and reviews, so Anki carries them on; without it, every card is new there. In the web app, select the notes and choose **Export…**, then a CSV or Anki option.
 
-Links between notes and keyword links only work in spares, so an export keeps them as text and says how many there were ("12 link(s) left out"). See `spares_core::api::note::export_cards`.
+Links between notes and keyword links only work in spares, so an export keeps them as text and says how many there were ("12 link(s) left out"). A card whose clozes are all image occlusions isn't exported, and the export says how many were left out. See `spares_core::api::note::export_cards`.
 
 ## Putting cards off until after an exam
 
