@@ -376,10 +376,13 @@ pub async fn render_assets() -> Result<JsValue, JsValue> {
 #[wasm_bindgen]
 pub async fn media_file(path: String) -> Result<Option<Vec<u8>>, JsValue> {
     let opened = opened()?;
-    if let Some(card) = read_device_card(Path::new(&path)).await {
+    let resolved = spares_core::parsers::media_paths::resolve_portable_media_path(&path)
+        .and_then(|p| p.to_str().map(str::to_owned))
+        .unwrap_or(path);
+    if let Some(card) = read_device_card(Path::new(&resolved)).await {
         return card.map(Some).map_err(|e| core_error(&e));
     }
-    media::read(&opened.device, &path).await
+    media::read(&opened.device, &resolved).await
 }
 
 /// `{version, web_defaults}`: the server's pandoc version and the contents of its web defaults file

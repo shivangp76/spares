@@ -40,6 +40,8 @@ use crate::parsers::get_output_raw_dir;
 use crate::parsers::image_occlusion::ImageOcclusionSources;
 use crate::parsers::image_occlusion::create_image_occlusion_cards;
 use crate::parsers::image_occlusion::read_image_occlusions;
+use crate::parsers::media_paths::PORTABLE_MEDIA_PREFIX;
+use crate::parsers::media_paths::resolve_media_paths_in_text;
 use crate::parsers::notes::NotePart;
 use crate::parsers::render_reuse::RenderReuse;
 use crate::parsers::render_reuse::render_aside;
@@ -363,7 +365,7 @@ pub fn construct_card_file_contents(
         &[(ConstructFileDataType::Card(card_order, card, side), request)],
         &NoteImportAction::Update(request.note_id),
     );
-    card_template_contents.replace(body_placeholder, &card_file_data)
+    resolve_media_paths_in_text(&card_template_contents.replace(body_placeholder, &card_file_data))
 }
 
 #[allow(clippy::too_many_arguments, reason = "function is only called once")]
@@ -603,6 +605,16 @@ fn write_note_files(
     )
 }
 
+struct TempRenderFile(Option<PathBuf>);
+
+impl Drop for TempRenderFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = remove_file(path);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[expect(clippy::too_many_lines)]
 fn create_raw_and_rendered_file(
@@ -702,6 +714,36 @@ fn create_raw_and_rendered_file(
 
         let aux_dir = parser.get_aux_dir(render_output_type, note_id);
 
+        // Keep raw note files portable (`spares-media/...`) while passing resolved absolute paths
+        // to the renderer via a temporary file inside `aux_dir`.
+        let mut temp_render_file = TempRenderFile(None);
+        let render_text_filepath = if matches!(render_output_type, RenderOutputType::Note)
+            && file_contents.contains(PORTABLE_MEDIA_PREFIX)
+        {
+            create_dir_all(&aux_dir).map_err(|e| Error::Io {
+                description: format!("Failed to create {}", aux_dir.display()),
+                source: e,
+            })?;
+            let resolved_path = aux_dir.join(
+                output_text_filepath
+                    .file_name()
+                    .expect("output_text_filepath has a file name"),
+            );
+            let resolved_contents = resolve_media_paths_in_text(file_contents);
+            std::fs::write(&resolved_path, resolved_contents).map_err(|e| Error::Io {
+                description: format!(
+                    "[Note Id: {}] Failed to write {}",
+                    note_id.letters(),
+                    resolved_path.display()
+                ),
+                source: e,
+            })?;
+            temp_render_file.0 = Some(resolved_path.clone());
+            resolved_path
+        } else {
+            output_text_filepath.clone()
+        };
+
         // Render Image Occlusions, unless the card's source has them as overlays
         match output_type {
             ConstructFileDataType::Note => {}
@@ -742,7 +784,7 @@ fn create_raw_and_rendered_file(
                 parser
                     .render_file(
                         &aux_dir,
-                        &output_text_filepath,
+                        &render_text_filepath,
                         &output_rendered_dir,
                         &output_rendered_filepath,
                     )
@@ -793,12 +835,13 @@ fn create_raw_and_rendered_file(
             create_web_render_file(
                 parser,
                 note_id,
-                &output_text_filepath,
+                &render_text_filepath,
                 &output_rendered_filepath,
                 web_render_mode,
                 &mut dependencies,
             );
         }
+        drop(temp_render_file);
 
         crate::sync::media::rendered_path_changed(&output_rendered_filepath);
         crate::sync::media::rendered_path_changed(&web_render_filepath(&output_rendered_filepath));

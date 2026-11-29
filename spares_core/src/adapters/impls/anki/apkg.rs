@@ -663,7 +663,10 @@ mod native {
                 hashed_name
             } else {
                 match store_media(kind, &hashed_name, &bytes) {
-                    Ok(path) => path.display().to_string(),
+                    Ok(path) => crate::parsers::media_paths::to_portable_media_path(&path)
+                        .unwrap_or(path)
+                        .display()
+                        .to_string(),
                     Err(e) => {
                         self.warnings
                             .push(format!("Skipped media `{original_name}`: {e}"));

@@ -77,7 +77,18 @@ pub fn construct_image_occlusion_from_image(
             let start = parser.construct_comment("spares: image occlusion start");
             result.push_str(&start);
 
-            let image_occlusion_data_toml = toml_edit::ser::to_string_pretty(&image_occlusion_data)
+            let portable_data = ImageOcclusionData {
+                original_image_filepath: crate::parsers::media_paths::to_portable_media_path(
+                    &image_occlusion_data.original_image_filepath,
+                )
+                .unwrap_or_else(|| image_occlusion_data.original_image_filepath.clone()),
+                clozes_filepath: crate::parsers::media_paths::to_portable_media_path(
+                    &image_occlusion_data.clozes_filepath,
+                )
+                .unwrap_or_else(|| image_occlusion_data.clozes_filepath.clone()),
+                ..image_occlusion_data.clone()
+            };
+            let image_occlusion_data_toml = toml_edit::ser::to_string_pretty(&portable_data)
                 .expect("SAFETY: The underlying struct is validated to be serializable.");
             let image_occlusion_settings_str = image_occlusion_data_toml
                 .split('\n')
@@ -86,8 +97,7 @@ pub fn construct_image_occlusion_from_image(
                 .collect::<String>();
             result.push_str(&image_occlusion_settings_str);
 
-            let image_string =
-                construct_image_fn(&image_occlusion_data.original_image_filepath, &caption);
+            let image_string = construct_image_fn(&portable_data.original_image_filepath, &caption);
             result.push_str(&image_string);
             let end = parser.construct_comment("spares: image occlusion end");
             result.push_str(&end);

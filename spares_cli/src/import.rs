@@ -393,7 +393,12 @@ impl MediaUploader<'_> {
                     description: format!("Failed to upload {}: {message}", path.display()),
                 })));
             };
-            uploaded.insert(path, host_path.to_string());
+            let note_path = spares_core::parsers::media_paths::portable_media_path_for_kind(
+                reference.kind,
+                &reference.name,
+            )
+            .map_or_else(|| host_path.to_string(), |p| p.display().to_string());
+            uploaded.insert(path, note_path);
         }
         if dry_run {
             println!(

@@ -268,13 +268,13 @@ Image occlusions are clozes drawn on an image. In the web app, click "Insert ima
 
 ## Images
 
-Notes refer to images by absolute path, e.g. `![](/Users/me/media/cell.png)` in Markdown. In the web app, paste or drop an image into a note's editor to upload and insert it, or click "Insert image", which on a phone also offers the photo library and the camera (see `spares_core::api::image`).
+Uploaded images are stored in `media/images/` and inserted with a portable collection-relative path such as `![](spares-media/images/cell-0123456789ab.png)` in Markdown (absolute paths such as `![](/Users/me/media/cell.png)` also work). In the web app, paste or drop an image into a note's editor to upload and insert it, or click "Insert image", which on a phone also offers the photo library and the camera (see `spares_core::api::image`).
 
 ## Audio
 
-A link to an audio file is an audio clip. The card shows the link's text, and clients play the clip:
+A link to an audio file (either a portable `spares-media/audio/...` path or an absolute path) is an audio clip. The card shows the link's text, and clients play the clip:
 ```md
-How is "bonjour" pronounced? {{ [listen](/Users/me/media/bonjour.mp3) }}
+How is "bonjour" pronounced? {{ [listen](spares-media/audio/bonjour-0123456789ab.mp3) }}
 ```
 Which clips play on each side, and the other rules, are on `spares_core::parsers::audio`. To record a clip in the web app, click **Record audio** above a note's editor (see `spares_core::api::audio`). The web app, and `spares card review` with a host on another machine, download each clip from the host, so the host must have a copy: render the note on the machine that has the clip, then sync. The CLI keeps the clips it downloaded in the collection's cache (`audio-clips`), and downloads one again only when it changed on the host.
 

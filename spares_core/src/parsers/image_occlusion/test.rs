@@ -150,7 +150,7 @@ fn test_get_cards_image_occlusion_1() {
                     data: vec![
                         NotePart::SurroundingData("a\n".to_string()),
                         NotePart::ImageOcclusion { cloze_indices: vec![(0, ClozeHiddenReplacement::ToAnswer{ hint: None })], data: image_occlusion_1.clone() },
-                        NotePart::SurroundingData("b\n<!--- spares: image occlusion start --->\n<!--- original_image_filepath = \"/tmp/spares/data/image_occlusions/test-A-2.svg\" --->\n<!--- clozes_filepath = \"/tmp/spares/data/image_occlusions/test-A-2_clozes.svg\" --->\n<!--- front_conceal = \"only_grouping\" --->\n<!--- back_reveal = \"full_note\" --->\n<!--- back_emphasis = false --->\n![Test A 2](/tmp/spares/data/image_occlusions/test-A-2.svg)\n<!--- spares: image occlusion end --->\nc".to_string()),
+                        NotePart::SurroundingData("b\n<!--- spares: image occlusion start --->\n<!--- original_image_filepath = \"spares-media/image_occlusions/test-A-2.svg\" --->\n<!--- clozes_filepath = \"spares-media/image_occlusions/test-A-2_clozes.svg\" --->\n<!--- front_conceal = \"only_grouping\" --->\n<!--- back_reveal = \"full_note\" --->\n<!--- back_emphasis = false --->\n![Test A 2](spares-media/image_occlusions/test-A-2.svg)\n<!--- spares: image occlusion end --->\nc".to_string()),
                     ],
                 },
                 CardData {
@@ -169,7 +169,7 @@ fn test_get_cards_image_occlusion_1() {
                     data: vec![
                         NotePart::SurroundingData("a\n".to_string()),
                         NotePart::ImageOcclusion { cloze_indices: vec![(1, ClozeHiddenReplacement::ToAnswer{ hint: None })], data: image_occlusion_1.clone() },
-                        NotePart::SurroundingData("b\n<!--- spares: image occlusion start --->\n<!--- original_image_filepath = \"/tmp/spares/data/image_occlusions/test-A-2.svg\" --->\n<!--- clozes_filepath = \"/tmp/spares/data/image_occlusions/test-A-2_clozes.svg\" --->\n<!--- front_conceal = \"only_grouping\" --->\n<!--- back_reveal = \"full_note\" --->\n<!--- back_emphasis = false --->\n![Test A 2](/tmp/spares/data/image_occlusions/test-A-2.svg)\n<!--- spares: image occlusion end --->\nc".to_string()),
+                        NotePart::SurroundingData("b\n<!--- spares: image occlusion start --->\n<!--- original_image_filepath = \"spares-media/image_occlusions/test-A-2.svg\" --->\n<!--- clozes_filepath = \"spares-media/image_occlusions/test-A-2_clozes.svg\" --->\n<!--- front_conceal = \"only_grouping\" --->\n<!--- back_reveal = \"full_note\" --->\n<!--- back_emphasis = false --->\n![Test A 2](spares-media/image_occlusions/test-A-2.svg)\n<!--- spares: image occlusion end --->\nc".to_string()),
                     ],
                 },
                 CardData {
@@ -186,7 +186,7 @@ fn test_get_cards_image_occlusion_1() {
                     cloze_uid: None,
                     tags: None,
                     data: vec![
-                        NotePart::SurroundingData("a\n<!--- spares: image occlusion start --->\n<!--- original_image_filepath = \"/tmp/spares/data/image_occlusions/test-A-1.svg\" --->\n<!--- clozes_filepath = \"/tmp/spares/data/image_occlusions/test-A-1_clozes.svg\" --->\n<!--- front_conceal = \"only_grouping\" --->\n<!--- back_reveal = \"full_note\" --->\n<!--- back_emphasis = false --->\n![Test A 1](/tmp/spares/data/image_occlusions/test-A-1.svg)\n<!--- spares: image occlusion end --->\nb\n".to_string()),
+                        NotePart::SurroundingData("a\n<!--- spares: image occlusion start --->\n<!--- original_image_filepath = \"spares-media/image_occlusions/test-A-1.svg\" --->\n<!--- clozes_filepath = \"spares-media/image_occlusions/test-A-1_clozes.svg\" --->\n<!--- front_conceal = \"only_grouping\" --->\n<!--- back_reveal = \"full_note\" --->\n<!--- back_emphasis = false --->\n![Test A 1](spares-media/image_occlusions/test-A-1.svg)\n<!--- spares: image occlusion end --->\nb\n".to_string()),
                         // Both clozes are combined into 1 ImageOcclusionData, since they are in the same group
                         NotePart::ImageOcclusion { cloze_indices: vec![(0, ClozeHiddenReplacement::ToAnswer{ hint: None }), (1, ClozeHiddenReplacement::NotToAnswer)], data: image_occlusion_2.clone() },
                         NotePart::SurroundingData("c".to_string()),
@@ -756,7 +756,7 @@ fn test_get_cards_image_occlusion_grouping() {
                     ClozeHiddenReplacement::ToAnswer { hint: None },
                 ),
                 NotePart::ClozeEnd("}}".to_string()),
-                NotePart::SurroundingData("\n<!--- spares: image occlusion start --->\n<!--- original_image_filepath = \"/tmp/spares/data/image_occlusions/test-grouping-1.svg\" --->\n<!--- clozes_filepath = \"/tmp/spares/data/image_occlusions/test-grouping-1_clozes.svg\" --->\n<!--- front_conceal = \"all_groupings\" --->\n<!--- back_reveal = \"only_answered\" --->\n<!--- back_emphasis = false --->\n![Test Grouping 1](/tmp/spares/data/image_occlusions/test-grouping-1.svg)\n<!--- spares: image occlusion end --->\n".to_string()),
+                NotePart::SurroundingData("\n<!--- spares: image occlusion start --->\n<!--- original_image_filepath = \"spares-media/image_occlusions/test-grouping-1.svg\" --->\n<!--- clozes_filepath = \"spares-media/image_occlusions/test-grouping-1_clozes.svg\" --->\n<!--- front_conceal = \"all_groupings\" --->\n<!--- back_reveal = \"only_answered\" --->\n<!--- back_emphasis = false --->\n![Test Grouping 1](spares-media/image_occlusions/test-grouping-1.svg)\n<!--- spares: image occlusion end --->\n".to_string()),
             ],
         },
         CardData {

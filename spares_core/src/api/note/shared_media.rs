@@ -43,11 +43,12 @@ use crate::api::image_occlusion::sanitized_stem;
 use crate::helpers::get_or_compile_regex;
 use crate::parsers::audio::is_audio_path;
 use crate::parsers::audio::regex_ranges;
+use crate::parsers::media_paths::resolve_portable_media_path;
 use crate::sync::media::MediaKind;
 
-/// An absolute path (or one from `~/`) ending in the extension of an image or audio clip, not
-/// inside a longer path or word.
-const MEDIA_PATH_REGEX: &str = r"(?<![\w./~-])(?:/|~/)[^\s\x22'()\[\]{}<>\\,;|*?]*\.(?i:png|jpe?g|gif|webp|bmp|svg|mp3|m4a|aac|ogg|oga|opus|wav|flac)(?![\w.-])";
+/// An absolute path, `~/...`, or collection-relative `spares-media/...` path ending in the
+/// extension of an image or audio clip, not inside a longer path or word.
+const MEDIA_PATH_REGEX: &str = r"(?<![\w./~-])(?:/|~/|spares-media/(?:images|audio|image_occlusions)/)[^\s\x22'()\[\]{}<>\\,;|*?]*\.(?i:png|jpe?g|gif|webp|bmp|svg|mp3|m4a|aac|ogg|oga|opus|wav|flac)(?![\w.-])";
 
 /// The directory, next to the notes' files, that holds their bundled files.
 pub const SHARED_MEDIA_DIR: &str = "media";
@@ -114,7 +115,9 @@ impl MediaBundle {
         if let Some(reference) = self.references.get(path) {
             return Ok(Some(reference.clone()));
         }
-        let Some(file) = in_media(Path::new(shellexpand::tilde(path).as_ref())) else {
+        let resolved = resolve_portable_media_path(path)
+            .unwrap_or_else(|| PathBuf::from(shellexpand::tilde(path).as_ref()));
+        let Some(file) = in_media(&resolved) else {
             self.missing.insert(path.to_string());
             return Ok(None);
         };
@@ -344,5 +347,35 @@ mod tests {
         ] {
             assert_eq!(bundled_media_references(text), [], "{text}");
         }
+    }
+
+    #[test]
+    fn test_bundle_resolves_portable_media_paths() {
+        let images_dir = crate::api::image::get_image_directory();
+        let audio_dir = crate::api::audio::get_audio_directory();
+        std::fs::create_dir_all(&images_dir).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let img_name = format!("portable-{}.png", std::process::id());
+        let audio_name = format!("portable-{}.mp3", std::process::id());
+        let img_path = images_dir.join(&img_name);
+        let audio_path = audio_dir.join(&audio_name);
+        std::fs::write(&img_path, b"portable-png").unwrap();
+        std::fs::write(&audio_path, b"portable-mp3").unwrap();
+
+        let mut bundle = MediaBundle::default();
+        let data = format!(
+            "![](spares-media/images/{img_name}) [listen](spares-media/audio/{audio_name})"
+        );
+        let shared = bundle.bundle(&data).unwrap();
+        assert_eq!(
+            shared,
+            format!("![](media/image/{img_name}) [listen](media/audio/{audio_name})")
+        );
+        let (files, missing) = bundle.finish();
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(files.len(), 2);
+
+        let _ = std::fs::remove_file(&img_path);
+        let _ = std::fs::remove_file(&audio_path);
     }
 }
