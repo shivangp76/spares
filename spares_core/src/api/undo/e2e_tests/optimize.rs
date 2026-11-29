@@ -73,6 +73,24 @@ async fn schedules(pool: &SqlitePool) -> HashMap<CardId, (i64, f64)> {
         .collect()
 }
 
+/// Asserts that `actual` and `expected` have the same due dates and stabilities, to within the
+/// last digits of a float: a redo recomputes them, and the platform's math library (Linux's, not
+/// macOS's) can round the result of the same computation differently.
+fn assert_same_schedules(
+    actual: &HashMap<CardId, (i64, f64)>,
+    expected: &HashMap<CardId, (i64, f64)>,
+) {
+    assert_eq!(actual.len(), expected.len(), "the same cards");
+    for (id, (due, stability)) in expected {
+        let (actual_due, actual_stability) = actual[id];
+        assert_eq!(actual_due, *due, "card {id:?}'s due date");
+        assert!(
+            (actual_stability - stability).abs() <= 1e-9 * stability.abs().max(1.0),
+            "card {id:?}'s stability: {actual_stability} against {stability}"
+        );
+    }
+}
+
 const HAND_SET: &str = "# My settings\nload_balance = true\nfsrs_parameters = [0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542]\n";
 
 #[sqlx::test]
@@ -148,7 +166,7 @@ async fn undoing_an_optimize_restores_the_parameters_and_the_cards(pool: SqliteP
             config.fsrs_parameters_review_count,
             Some(response.review_count)
         );
-        assert_eq!(schedules(&pool).await, optimized);
+        assert_same_schedules(&schedules(&pool).await, &optimized);
     })
     .await;
 }
