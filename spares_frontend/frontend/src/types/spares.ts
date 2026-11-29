@@ -1151,6 +1151,8 @@ export interface ImportApkgResponse {
   review_count: number;
   media_count: number;
   skipped_notes: number;
+  /** Notes the collection has from an earlier import of the package, left out */
+  duplicate_notes: number;
   parsers_added: string[];
   event_ids: number[];
   warnings: string[];

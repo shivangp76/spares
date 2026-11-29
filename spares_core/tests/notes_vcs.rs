@@ -1763,6 +1763,32 @@ async fn test_anki_refresh_keeps_notes_never_in_anki(pool: SqlitePool) {
     assert!(file.contains("anki-note-id"), "{file}");
 }
 
+/// Notes imported from an Anki package are copies, not notes of the Anki that `anki` follows, so
+/// a refresh doesn't take them for notes deleted there.
+#[sqlx::test]
+async fn test_anki_refresh_keeps_notes_imported_from_a_package(pool: SqlitePool) {
+    use spares_core::adapters::impls::anki::apkg::ImportApkgOptions;
+    use spares_core::adapters::impls::anki::apkg::import_apkg;
+
+    let _guard = setup(&pool).await;
+    let imported = import_apkg(
+        &pool,
+        include_bytes!("fixtures/anki/everything_legacy.apkg"),
+        &ImportApkgOptions::default(),
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(imported.note_count, 11);
+    notes_vcs::init_server_repo(&pool).await.unwrap();
+    let on_main = files_at(&repo(), "HEAD");
+    assert_eq!(on_main.len(), 11, "{on_main:?}");
+
+    let anki = Arc::new(FakeAnki::new());
+    refresh(&pool, &anki).await;
+    assert_eq!(files_at(&repo(), "refs/heads/anki"), on_main);
+}
+
 #[sqlx::test]
 async fn test_anki_refresh_drops_notes_deleted_in_anki(pool: SqlitePool) {
     let _guard = setup(&pool).await;
