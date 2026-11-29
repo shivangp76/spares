@@ -587,6 +587,138 @@ async fn same_lines_edited_on_both_sides_is_a_conflict() {
 }
 
 #[tokio::test]
+async fn conflict_syncs_to_server_and_resolving_on_server_clears_both_sides() {
+    let (replicas, ids) = Replicas::synced(&[LINES]).await;
+    let synced = data(&replicas.laptop, ids[0]).await.unwrap();
+    let card = cards_of(&replicas.laptop, ids[0]).await;
+    let laptop_text = synced.replace("Line three", "Line three (laptop)");
+    let phone_text = synced.replace("Line three", "Line three (phone)");
+    edit(&replicas.laptop, ids[0], &laptop_text).await;
+    on_server(edit(&replicas.server, ids[0], &phone_text)).await;
+
+    let report = replicas.sync().await;
+    assert_eq!(report.conflicts, [ids[0]]);
+
+    // The conflict row synced to the server in the same push.
+    let server_conflicts = on_server(crate::sync::conflicts::list_conflicts(&replicas.server))
+        .await
+        .unwrap();
+    assert_eq!(server_conflicts.len(), 1);
+    let conflict = &server_conflicts[0];
+    assert_eq!(conflict.note_id, ids[0]);
+    assert!(!conflict.is_origin);
+    assert_eq!(conflict.replica, Some(0));
+    assert!(
+        conflict
+            .merged_with_markers
+            .as_deref()
+            .unwrap()
+            .contains("<<<<<<<")
+    );
+    assert!(conflict.remote.as_deref().unwrap().contains("(phone)"));
+
+    // Resolve on the server by choosing the server's pre-sync text.
+    let remote_text = conflict.remote.clone().unwrap();
+    on_server(crate::sync::conflicts::resolve_conflict(
+        &replicas.server,
+        conflict.id,
+        crate::sync::conflicts::Resolution::Text(remote_text),
+        &get_all_parsers(),
+    ))
+    .await
+    .unwrap();
+
+    // Server has cleared the conflict and tag; syncing propagates both to the laptop.
+    assert!(
+        on_server(crate::sync::conflicts::list_conflicts(&replicas.server))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    replicas.sync().await;
+    assert!(
+        crate::sync::conflicts::list_conflicts(&replicas.laptop)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        data(&replicas.laptop, ids[0])
+            .await
+            .unwrap()
+            .contains("(phone)")
+    );
+    assert_eq!(cards_of(&replicas.laptop, ids[0]).await, card);
+    assert_eq!(
+        tags_of(&replicas.laptop, ids[0]).await,
+        Vec::<String>::new()
+    );
+    replicas.assert_converged().await;
+}
+
+#[tokio::test]
+async fn concurrent_conflict_resolution_converges() {
+    let (replicas, ids) = Replicas::synced(&[LINES]).await;
+    edit(
+        &replicas.laptop,
+        ids[0],
+        &LINES.replace("Line three", "Line three (laptop)"),
+    )
+    .await;
+    on_server(edit(
+        &replicas.server,
+        ids[0],
+        &LINES.replace("Line three", "Line three (phone)"),
+    ))
+    .await;
+    replicas.sync().await;
+
+    let laptop_conflict = crate::sync::conflicts::list_conflicts(&replicas.laptop)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    let server_conflict = on_server(crate::sync::conflicts::list_conflicts(&replicas.server))
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(laptop_conflict.id, server_conflict.id);
+
+    crate::sync::conflicts::resolve_conflict(
+        &replicas.laptop,
+        laptop_conflict.id,
+        crate::sync::conflicts::Resolution::Keep,
+        &get_all_parsers(),
+    )
+    .await
+    .unwrap();
+    on_server(crate::sync::conflicts::resolve_conflict(
+        &replicas.server,
+        server_conflict.id,
+        crate::sync::conflicts::Resolution::Keep,
+        &get_all_parsers(),
+    ))
+    .await
+    .unwrap();
+
+    replicas.sync().await;
+    assert!(
+        crate::sync::conflicts::list_conflicts(&replicas.laptop)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        on_server(crate::sync::conflicts::list_conflicts(&replicas.server))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    replicas.assert_converged().await;
+}
+
+#[tokio::test]
 async fn tags_merge_as_sets() {
     let (replicas, ids) = Replicas::synced(&["A {{ one }}"]).await;
     set_tags(&replicas.laptop, ids[0], &["x", "y"], &[]).await;

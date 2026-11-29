@@ -975,28 +975,36 @@ export interface SyncConflict {
   remote_changes?: ChangedPassage[] | null;
   id: number;
   note_id: number;
-  /** `text`: both sides changed the same lines, and this side's text was kept. `deleted_there`:
-      the other side deleted the note, which was kept. `deleted_here`: deleted here, so the note
-      came back with the other side's text. */
+  /** `text`: both sides changed the same lines, and the client's text was kept. `deleted_there`:
+      the server deleted the note, which was kept. `deleted_here`: deleted on the client, so the
+      note came back with the server's text. */
   kind: "text" | "deleted_there" | "deleted_here";
   created_at: number;
+  /** Replica number of the client that detected the conflict. */
+  replica?: number | null;
+  /** Enrolled device name of `replica` if known on this host. */
+  origin_device?: string | null;
+  /** Whether this host is the replica that detected the conflict. */
+  is_origin?: boolean;
   /** The text at the last sync, if known */
   base: string | null;
   /** The text now, `null` if the note has been deleted since */
   local: string | null;
   /** The other side's text, `null` if it deleted the note */
   remote: string | null;
+  /** Three-way merge with conflict markers when `base`, `local`, and `remote` are all present. */
+  merged_with_markers?: string | null;
 }
 
 /** Keep the note as it is, delete it, or set its text. */
 export type ConflictResolution = "keep" | "delete" | { text: string };
 
-/** The conflicts of this client (a device's copy, or the laptop's server). */
+/** Unresolved sync conflicts on this host or local copy. */
 export async function listSyncConflicts(): Promise<SyncConflict[]> {
   return apiFetch("Conflicts fetch", "/api/sync/conflicts");
 }
 
-/** Resolves a conflict, as a change the next sync sends. */
+/** Resolves a conflict and propagates the resolution on sync. */
 export async function resolveSyncConflict(
   id: number,
   resolution: ConflictResolution,

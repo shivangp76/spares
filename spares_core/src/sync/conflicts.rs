@@ -1,7 +1,8 @@
 //! Notes a sync could not merge on its own (see [`super::client`]), and resolving them.
 //!
-//! Conflicts can only be resolved on the client, where the merge runs and stores them. The server
-//! has no `sync_conflict` rows: the web app there shows the `sync-conflict` tag, but not the sides.
+//! Unresolved `sync_conflict` rows sync across replicas (like `review_log`: immutable until
+//! deleted, with deletions propagating via `grave`), so conflicts can be resolved on the client
+//! that detected them, on the server's web app, or on any other synced replica.
 
 use std::collections::HashMap;
 
@@ -11,6 +12,7 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use super::client::SYNC_CONFLICT_TAG;
+use super::merge::merge_text_with_markers;
 use super::orders;
 use super::records::ConflictSide;
 use crate::Error;
@@ -48,6 +50,15 @@ pub struct ConflictView {
     pub note_id: NoteId,
     pub kind: ConflictKind,
     pub created_at: i64,
+    /// Replica number of the client that detected the conflict (whose side was kept in `local`).
+    #[serde(default)]
+    pub replica: Option<u8>,
+    /// Enrolled device name of `replica` if known on this host (e.g. from `sync_device`).
+    #[serde(default)]
+    pub origin_device: Option<String>,
+    /// Whether this host is the replica that detected the conflict.
+    #[serde(default)]
+    pub is_origin: bool,
     /// The text at the last sync, if known.
     pub base: Option<String>,
     /// The note's text now, or `None` if it has been deleted since.
@@ -58,6 +69,9 @@ pub struct ConflictView {
     pub local_changes: Option<Vec<ChangedPassage>>,
     #[serde(default)]
     pub remote_changes: Option<Vec<ChangedPassage>>,
+    /// Three-way merge with conflict markers when `base`, `local`, and `remote` are all present.
+    #[serde(default)]
+    pub merged_with_markers: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -111,14 +125,26 @@ struct ConflictRow {
     id: i64,
     note_id: NoteId,
     created_at: i64,
+    replica: Option<u8>,
     base: Option<ConflictSide>,
     local: Option<ConflictSide>,
     remote: Option<ConflictSide>,
 }
 
+#[derive(sqlx::FromRow)]
+struct RawConflictRow {
+    id: i64,
+    note_id: NoteId,
+    created_at: i64,
+    replica: Option<i64>,
+    base: Option<String>,
+    local: String,
+    remote: String,
+}
+
 async fn read_rows(db: &SqlitePool, id: Option<i64>) -> Result<Vec<ConflictRow>, Error> {
-    let rows: Vec<(i64, NoteId, i64, Option<String>, String, String)> = sqlx::query_as(
-        "SELECT id, note_id, created_at, base, local, remote FROM sync_conflict
+    let rows: Vec<RawConflictRow> = sqlx::query_as(
+        "SELECT id, note_id, created_at, replica, base, local, remote FROM sync_conflict
          WHERE ?1 IS NULL OR id = ?1 ORDER BY id",
     )
     .bind(id)
@@ -129,14 +155,15 @@ async fn read_rows(db: &SqlitePool, id: Option<i64>) -> Result<Vec<ConflictRow>,
         serde_json::from_str(json).map_err(|e| Error::Sync(format!("invalid conflict: {e}")))
     };
     rows.into_iter()
-        .map(|(id, note_id, created_at, base, local, remote)| {
+        .map(|row| {
             Ok(ConflictRow {
-                id,
-                note_id,
-                created_at,
-                base: base.as_deref().map(parse).transpose()?.flatten(),
-                local: parse(&local)?,
-                remote: parse(&remote)?,
+                id: row.id,
+                note_id: row.note_id,
+                created_at: row.created_at,
+                replica: row.replica.and_then(|r| u8::try_from(r).ok()),
+                base: row.base.as_deref().map(parse).transpose()?.flatten(),
+                local: parse(&row.local)?,
+                remote: parse(&row.remote)?,
             })
         })
         .collect()
@@ -173,6 +200,15 @@ fn tokenized(parser: &dyn Parseable, side: &ConflictSide) -> String {
 }
 
 pub async fn list_conflicts(db: &SqlitePool) -> Result<Vec<ConflictView>, Error> {
+    let current_replica = crate::config::get_replica().ok().map(|r| r.number());
+    let device_names: HashMap<u8, String> =
+        sqlx::query_as::<_, (i64, String)>("SELECT replica, name FROM sync_device")
+            .fetch_all(db)
+            .await
+            .map_err(sqlx_error)?
+            .into_iter()
+            .filter_map(|(r, name)| u8::try_from(r).ok().map(|r| (r, name)))
+            .collect();
     let mut views = Vec::new();
     for row in read_rows(db, None).await? {
         let current = current_note(db, row.note_id).await?;
@@ -199,13 +235,28 @@ pub async fn list_conflicts(db: &SqlitePool) -> Result<Vec<ConflictView>, Error>
                 row.remote.map(|r| r.note.data),
             ),
         };
+        let merged_with_markers = match (base.as_deref(), local.as_deref(), remote.as_deref()) {
+            (Some(b), Some(l), Some(r)) => Some(merge_text_with_markers(b, l, r)),
+            _ => None,
+        };
+        let origin_device = row.replica.and_then(|r| device_names.get(&r).cloned());
+        let is_origin = match (row.replica, current_replica) {
+            (Some(r), Some(c)) => r == c,
+            // Legacy conflict rows without a stored replica were created locally on this replica.
+            (None, _) => true,
+            _ => false,
+        };
         views.push(ConflictView {
             id: row.id,
             note_id: row.note_id,
             kind,
             created_at: row.created_at,
+            replica: row.replica,
+            origin_device,
+            is_origin,
             local_changes: changed_passages(base.as_deref(), local.as_deref()),
             remote_changes: changed_passages(base.as_deref(), remote.as_deref()),
+            merged_with_markers,
             base,
             local,
             remote,

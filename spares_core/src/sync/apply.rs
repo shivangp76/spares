@@ -23,6 +23,7 @@ use super::records::ParserRecord;
 use super::records::ReviewLogRecord;
 use super::records::SavedSearchRecord;
 use super::records::SettingsRecord;
+use super::records::SyncConflictRecord;
 use super::records::TagRecord;
 use crate::Error;
 use crate::api::note::update::links::update_note_links;
@@ -386,6 +387,31 @@ pub(crate) async fn upsert_review_log(
     Ok(())
 }
 
+/// Writes a conflict row from another replica, or updates its `usn` if already present.
+pub(crate) async fn upsert_sync_conflict(
+    conn: &mut SqliteConnection,
+    record: &SyncConflictRecord,
+    usn: i64,
+) -> Result<(), Error> {
+    sqlx::query(
+        "INSERT INTO sync_conflict (id, note_id, base, local, remote, created_at, replica, usn)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET usn = excluded.usn",
+    )
+    .bind(record.id)
+    .bind(record.note_id)
+    .bind(&record.base)
+    .bind(&record.local)
+    .bind(&record.remote)
+    .bind(record.created_at)
+    .bind(record.replica)
+    .bind(usn)
+    .execute(&mut *conn)
+    .await
+    .map_err(sqlx_error)?;
+    Ok(())
+}
+
 pub(crate) async fn row_exists(
     conn: &mut SqliteConnection,
     kind: SyncKind,
@@ -466,7 +492,11 @@ pub(crate) async fn mark_dirty(
         let snapshot = match kind {
             SyncKind::Note => Some("sync_note_snapshot"),
             SyncKind::Card => Some("sync_card_snapshot"),
-            SyncKind::Parser | SyncKind::Tag | SyncKind::SavedSearch | SyncKind::ReviewLog => None,
+            SyncKind::Parser
+            | SyncKind::Tag
+            | SyncKind::SavedSearch
+            | SyncKind::ReviewLog
+            | SyncKind::SyncConflict => None,
         };
         if let Some(view) = snapshot {
             sqlx::query(AssertSqlSafe(format!(
@@ -524,6 +554,7 @@ pub struct Applied {
 /// Applies `changes` exactly as given, stamping every row with `usn`. The server does this with a
 /// push, whose changes the client has already merged. Graves are kept (with `usn`) so that other
 /// clients learn of the deletes.
+#[expect(clippy::too_many_lines)]
 pub(crate) async fn apply_changes(
     conn: &mut SqliteConnection,
     changes: &Changes,
@@ -610,6 +641,18 @@ pub(crate) async fn apply_changes(
         delete_row(conn, grave.kind, grave.oid).await?;
         insert_grave(conn, *grave, usn).await?;
     }
+    for record in &changes.conflicts {
+        upsert_sync_conflict(conn, record, usn).await?;
+        remove_grave(conn, Grave::sync_conflict(record.id)).await?;
+    }
+    for grave in changes
+        .graves
+        .iter()
+        .filter(|g| g.kind == SyncKind::SyncConflict)
+    {
+        delete_row(conn, grave.kind, grave.oid).await?;
+        insert_grave(conn, *grave, usn).await?;
+    }
     for kind in [SyncKind::Tag, SyncKind::Parser] {
         for grave in changes.graves.iter().filter(|g| g.kind == kind) {
             if kind == SyncKind::Tag {
@@ -642,6 +685,13 @@ impl Grave {
     pub fn review_log(id: i64) -> Self {
         Self {
             kind: SyncKind::ReviewLog,
+            oid: id,
+        }
+    }
+
+    pub fn sync_conflict(id: i64) -> Self {
+        Self {
+            kind: SyncKind::SyncConflict,
             oid: id,
         }
     }

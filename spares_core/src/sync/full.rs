@@ -29,7 +29,7 @@ use crate::Error;
 
 /// The tables a full sync copies, parents first. `id_counter` is merged instead (see
 /// [`restore`]). Undo history, graves, bases and other local state are not copied.
-const DATA_TABLES: [&str; 13] = [
+const DATA_TABLES: [&str; 14] = [
     "collection_settings",
     "parser",
     "tag",
@@ -41,6 +41,7 @@ const DATA_TABLES: [&str; 13] = [
     "card",
     "card_tag",
     "review_log",
+    "sync_conflict",
     "render_asset",
     "render_package",
 ];
@@ -249,7 +250,6 @@ async fn restore_attached(conn: &mut sqlx::SqliteConnection) -> Result<RestoredS
     for table in [
         "grave",
         "sync_base",
-        "sync_conflict",
         "event",
         "sync_received",
         "study_action",

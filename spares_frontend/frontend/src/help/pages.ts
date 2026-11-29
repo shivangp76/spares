@@ -257,7 +257,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
   "/conflicts": {
     title: "Conflicts",
     about: [
-      "Notes a sync could not merge on its own: both sides changed the same lines, or one deleted the note while the other edited it. Each can be kept as it is, replaced by the other side, edited, or deleted. The next sync sends the result.",
+      "Notes a sync could not merge on its own: both sides changed the same lines, or one deleted the note while the other edited it. Each can be kept as it is, replaced by the other side, edited, or deleted. Conflicts sync across devices, so you can resolve them here or on any other synced copy.",
     ],
     shortcuts: [],
     docs: [

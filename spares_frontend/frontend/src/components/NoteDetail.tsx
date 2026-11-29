@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { showNoteDiagnostic, noteDiagnostics } from "../noteDiagnostics";
 import {
   useEffect,
@@ -113,9 +114,9 @@ export default function NoteDetail({
   // since they began, else offered, since restoring them would undo the change
   const [draft] = useState(() => editDraft(note.id).load());
   const restoreAtOnce = draft !== null && draft.value.base === note.updated_at;
-  const [draftNotice, setDraftNotice] = useState<
-    "restored" | "offered" | null
-  >(draft === null ? null : restoreAtOnce ? "restored" : "offered");
+  const [draftNotice, setDraftNotice] = useState<"restored" | "offered" | null>(
+    draft === null ? null : restoreAtOnce ? "restored" : "offered",
+  );
   const [dataContent, setDataContent] = useState(
     restoreAtOnce && !live ? draft.value.data : note.data,
   );
@@ -158,9 +159,7 @@ export default function NoteDetail({
   const [tagsContent, setTagsContent] = useState(
     restoreAtOnce ? draft.value.tags : savedTags,
   );
-  const [savedKeywords, setSavedKeywords] = useState(
-    note.keywords.join("\n"),
-  );
+  const [savedKeywords, setSavedKeywords] = useState(note.keywords.join("\n"));
   const [keywordsContent, setKeywordsContent] = useState(
     restoreAtOnce ? draft.value.keywords : savedKeywords,
   );
@@ -441,8 +440,8 @@ export default function NoteDetail({
           ) : (
             <>
               <span>
-                Unsaved changes from {draftTime(draft.savedAt)} were made
-                before this note last changed.
+                Unsaved changes from {draftTime(draft.savedAt)} were made before
+                this note last changed.
               </span>
               <button
                 type="button"
@@ -461,7 +460,8 @@ export default function NoteDetail({
       {note.tags.includes(SYNC_CONFLICT_TAG) && (
         <div style={{ marginBottom: 12, fontSize: 13 }}>
           <span className="sync-conflict-badge">conflict</span> A sync could not
-          merge this note. Resolve it on the laptop with{" "}
+          merge this note. Resolve it on the{" "}
+          <Link to="/conflicts">Conflicts page</Link> or with{" "}
           <code>spares sync conflicts</code>.
         </div>
       )}

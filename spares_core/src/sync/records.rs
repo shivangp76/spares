@@ -120,6 +120,20 @@ pub struct SettingsRecord {
     pub updated_at: i64,
 }
 
+/// An unresolved `sync_conflict` row. Conflicts are immutable once created and deleted when
+/// resolved (propagating via `grave`).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct SyncConflictRecord {
+    pub id: i64,
+    pub note_id: NoteId,
+    pub base: Option<String>,
+    pub local: String,
+    pub remote: String,
+    pub created_at: i64,
+    #[serde(default)]
+    pub replica: Option<i64>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct Grave {
     pub kind: SyncKind,
@@ -135,6 +149,8 @@ pub struct Changes {
     pub cards: Vec<CardRecord>,
     pub review_logs: Vec<ReviewLogRecord>,
     pub saved_searches: Vec<SavedSearchRecord>,
+    #[serde(default)]
+    pub conflicts: Vec<SyncConflictRecord>,
     pub graves: Vec<Grave>,
     /// The collection's settings, if they changed
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,6 +165,7 @@ impl Changes {
             && self.cards.is_empty()
             && self.review_logs.is_empty()
             && self.saved_searches.is_empty()
+            && self.conflicts.is_empty()
             && self.graves.is_empty()
             && self.settings.is_none()
     }
@@ -160,6 +177,7 @@ impl Changes {
             + self.cards.len()
             + self.review_logs.len()
             + self.saved_searches.len()
+            + self.conflicts.len()
             + self.graves.len()
             + usize::from(self.settings.is_some())
     }
@@ -350,9 +368,24 @@ pub(crate) async fn read_changes(
         cards: read_cards(conn, selection).await?,
         review_logs: read_review_logs(conn, selection).await?,
         saved_searches: read_saved_searches(conn, selection).await?,
+        conflicts: read_sync_conflicts(conn, selection).await?,
         graves: read_graves(conn, selection).await?,
         settings: read_settings(conn, Some(selection)).await?,
     })
+}
+
+pub(crate) async fn read_sync_conflicts(
+    conn: &mut SqliteConnection,
+    selection: Selection,
+) -> Result<Vec<SyncConflictRecord>, Error> {
+    sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT id, note_id, base, local, remote, created_at, replica FROM sync_conflict
+         WHERE {} ORDER BY id",
+        selection.condition()
+    )))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(sqlx_error)
 }
 
 /// The `collection_settings` row, if there is one (in `selection`, if given).

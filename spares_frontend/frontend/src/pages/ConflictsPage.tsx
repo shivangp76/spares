@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useDataVersion } from "../dataVersion";
+import { dataChanged, useDataVersion } from "../dataVersion";
 import { Link, useNavigate } from "react-router-dom";
 import { loginPath } from "../login";
 import {
@@ -13,13 +13,36 @@ import { useAuth } from "../hooks/useAuth";
 import { errorMessage, formatNoteId, sectionLabel } from "../utils";
 import PageTitle from "../components/PageTitle";
 
-const KIND_ABOUT: Record<SyncConflict["kind"], string> = {
-  text: "Both sides changed the same lines. This side’s text was kept.",
-  deleted_there:
-    "The other side deleted the note, which was edited here. It was kept.",
-  deleted_here:
-    "This side deleted the note, which the other side edited. It came back with that side’s text.",
-};
+function conflictDescription(conflict: SyncConflict): string {
+  const isOrigin = conflict.is_origin ?? true;
+  if (isOrigin) {
+    switch (conflict.kind) {
+      case "text":
+        return "Both sides changed the same lines. This side’s text was kept.";
+      case "deleted_there":
+        return "The other side deleted the note, which was edited here. It was kept.";
+      case "deleted_here":
+        return "This side deleted the note, which the other side edited. It came back with that side’s text.";
+    }
+  }
+  const origin =
+    conflict.origin_device ??
+    (conflict.replica != null
+      ? `device #${conflict.replica}`
+      : "a synced device");
+  switch (conflict.kind) {
+    case "text":
+      return `Both ${origin} and the server changed the same lines. ${origin}’s text was kept as the current note.`;
+    case "deleted_there":
+      return `The server deleted the note while ${origin} edited it. ${origin}’s edited note was kept.`;
+    case "deleted_here":
+      return `${origin} deleted the note while the server edited it. The server’s edited note was kept.`;
+  }
+}
+
+function hasConflictMarkers(text: string): boolean {
+  return /^(<{7}|={7}|>{7})/m.test(text);
+}
 
 const textBox: React.CSSProperties = {
   margin: 0,
@@ -80,10 +103,28 @@ function Conflict({
   onResolve: (resolution: ConflictResolution) => Promise<void>;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const noteId = formatNoteId(conflict.note_id);
+  const isOrigin = conflict.is_origin ?? true;
+  const originLabel =
+    conflict.origin_device ??
+    (conflict.replica != null
+      ? `device #${conflict.replica}`
+      : "synced device");
+  const localLabel = isOrigin
+    ? "This side (now)"
+    : `Current note (kept from ${originLabel})`;
+  const remoteLabel = isOrigin ? "Other side" : "Server version before sync";
 
   async function resolve(resolution: ConflictResolution) {
+    if (typeof resolution === "object" && hasConflictMarkers(resolution.text)) {
+      setEditError(
+        "Remove the conflict markers (<<<<<<<, =======, >>>>>>>) before saving.",
+      );
+      return;
+    }
+    setEditError(null);
     setBusy(true);
     try {
       await onResolve(resolution);
@@ -109,34 +150,51 @@ function Conflict({
           color: "var(--text-secondary)",
         }}
       >
-        {KIND_ABOUT[conflict.kind]} Found{" "}
+        {conflictDescription(conflict)} Found{" "}
         {new Date(conflict.created_at * 1000).toLocaleString()}.
       </p>
       <div className={editing === null ? undefined : "conflict-edit"}>
         <div className="conflict-passages">
           <Side
-            label="This side (now)"
+            label={localLabel}
             text={conflict.local}
             changes={conflict.local_changes}
           />
           <Side
-            label="Other side"
+            label={remoteLabel}
             text={conflict.remote}
             changes={conflict.remote_changes}
           />
         </div>
         {editing !== null && (
-          <textarea
-            aria-label="Merged note"
-            value={editing}
-            onChange={(e) => setEditing(e.target.value)}
-            rows={12}
-            style={{
-              width: "100%",
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-              fontSize: 13,
-            }}
-          />
+          <div>
+            <textarea
+              aria-label="Merged note"
+              value={editing}
+              onChange={(e) => {
+                setEditing(e.target.value);
+                if (editError) setEditError(null);
+              }}
+              rows={12}
+              style={{
+                width: "100%",
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                fontSize: 13,
+              }}
+            />
+            {editError && (
+              <p
+                role="alert"
+                style={{
+                  margin: "4px 0 0",
+                  color: "var(--tone-red-fg)",
+                  fontSize: 13,
+                }}
+              >
+                {editError}
+              </p>
+            )}
+          </div>
         )}
       </div>
       {conflict.base !== null && (
@@ -153,7 +211,13 @@ function Conflict({
             <button onClick={() => resolve({ text: editing })} disabled={busy}>
               Save This Text
             </button>
-            <button onClick={() => setEditing(null)} disabled={busy}>
+            <button
+              onClick={() => {
+                setEditing(null);
+                setEditError(null);
+              }}
+              disabled={busy}
+            >
               Cancel
             </button>
           </>
@@ -161,7 +225,7 @@ function Conflict({
           <>
             {conflict.local !== null && (
               <button onClick={() => resolve("keep")} disabled={busy}>
-                Keep This Side
+                {isOrigin ? "Keep This Side" : "Keep Current Note"}
               </button>
             )}
             {conflict.local !== null && conflict.remote !== null && (
@@ -169,12 +233,28 @@ function Conflict({
                 onClick={() => resolve({ text: conflict.remote! })}
                 disabled={busy}
               >
-                Use the Other Side
+                {isOrigin
+                  ? "Use the Other Side"
+                  : "Use Pre-Sync Server Version"}
+              </button>
+            )}
+            {conflict.merged_with_markers && (
+              <button
+                onClick={() => {
+                  setEditError(null);
+                  setEditing(conflict.merged_with_markers!);
+                }}
+                disabled={busy}
+              >
+                Edit Merge…
               </button>
             )}
             {conflict.local !== null && (
               <button
-                onClick={() => setEditing(conflict.local)}
+                onClick={() => {
+                  setEditError(null);
+                  setEditing(conflict.local);
+                }}
                 disabled={busy}
               >
                 Edit…
@@ -224,8 +304,9 @@ export default function ConflictsPage() {
     try {
       await resolveSyncConflict(conflict.id, resolution);
       setStatus(
-        `Resolved the conflict of note ${formatNoteId(conflict.note_id)}. The next sync sends it.`,
+        `Resolved the conflict of note ${formatNoteId(conflict.note_id)}. Other synced devices will receive it on their next sync.`,
       );
+      dataChanged();
       load();
     } catch (e) {
       setStatus(errorMessage(e));
