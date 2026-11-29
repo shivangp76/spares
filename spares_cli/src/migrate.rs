@@ -42,6 +42,23 @@ pub(crate) struct MigrateArgs {
     pub(crate) dry_run: bool,
 }
 
+/// Whether `spares import` was given Anki packages (`.apkg`), which it imports as such. Packages
+/// and other files together are an error, as a package isn't a file of notes.
+pub(crate) fn are_anki_packages(files: &[PathBuf]) -> Result<bool, String> {
+    let is_package = |f: &PathBuf| {
+        f.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("apkg"))
+    };
+    let packages = files.iter().filter(|f| is_package(f)).count();
+    if packages > 0 && packages < files.len() {
+        return Err(
+            "Import Anki packages (.apkg) on their own, apart from files of notes".to_string(),
+        );
+    }
+    Ok(packages > 0)
+}
+
 /// Imports an Anki `.apkg` file through the host's `POST /api/notes/import/apkg` endpoint.
 pub(crate) async fn import_apkg_file(
     base_url: &str,
@@ -216,4 +233,23 @@ pub(crate) async fn migrate_from_adapter(
     println!("\nTotal duration: {:?}", duration);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::are_anki_packages;
+
+    #[test]
+    fn packages_are_imported_on_their_own() {
+        let paths = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(are_anki_packages(&paths(&["a.apkg", "B.APKG"])), Ok(true));
+        assert_eq!(
+            are_anki_packages(&paths(&["notes.md", "more.zip"])),
+            Ok(false)
+        );
+        assert_eq!(are_anki_packages(&paths(&[])), Ok(false));
+        assert!(are_anki_packages(&paths(&["a.apkg", "notes.md"])).is_err());
+    }
 }

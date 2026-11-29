@@ -194,6 +194,14 @@ pub(crate) async fn import_apkg_handler(
         import_apkg(&db, &body, &options, Utc::now()).await
     }))
     .await
-    .map_err(error_to_response)?;
+    .map_err(|e| match e {
+        // What is wrong with the package, such as a format that needs `zstd`, which the user can
+        // act on: not an internal error
+        spares_core::Error::Library(spares_core::LibraryError::Adapter(_)) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "message": e.to_string() })),
+        ),
+        e => error_to_response(e),
+    })?;
     Ok(Json(imported))
 }
