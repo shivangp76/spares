@@ -122,7 +122,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       'Tags group notes, as in `tag=spanish`. Keywords name what a note is about, as in `keyword="Irregular verbs"`, so that other notes can link to it.',
       "Check notes to act on them at once: add or remove tags, change their parser, export them to a file to import, or delete them. A search starts with every note it finds checked, on every page; uncheck the ones to leave out. Shift-click checks a range.",
       "Make filtered tag turns a search into a filtered tag, to review the cards it finds, as an Anki filtered deck does.",
-      "Import brings in files of notes: shared notes, added as new notes, or files of this collection's notes, such as an export to edit them or live notes, which it previews before importing. Undo reverts the whole import.",
+      "Import brings in files of notes (shared zip bundles, exports of this collection's notes, live notes), Anki `.apkg` decks (with media, flags, and optional review history), or CSV/TSV tables, previewing before importing. Undo reverts the whole import.",
     ],
     shortcuts: [...SEARCH_BOX_SHORTCUTS, ...NOTE_EDITOR_SHORTCUTS],
     docs: [
@@ -162,7 +162,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     title: "Cards",
     about: [
       "Each card asks for part of its note, and is scheduled on its own. Cards are searched for with the same queries as notes, and the card's own fields start with `c.`, as in `c.due<=today`.",
-      "Check cards to suspend, bury, reschedule or forget them, or tag their notes, at once. A search starts with every card it finds checked, on every page; uncheck the ones to leave out. Shift-click checks a range.",
+      "Check cards to suspend, bury, flag (`c.flag=red`), reschedule or forget them, or tag their notes, at once. A search starts with every card it finds checked, on every page; uncheck the ones to leave out. Shift-click checks a range.",
       "Make filtered tag turns a search into a filtered tag, to review the cards it finds, as an Anki filtered deck does.",
       "The bulk tools act on the cards a query finds, and list leeches.",
     ],
@@ -181,7 +181,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
   "/parsers": {
     title: "Parsers",
     about: [
-      "A parser is the markup a note is written in, and decides how its clozes are written and how it is rendered. A parser listed here works only if spares has one by that name, in `spares_core::parsers::impls`.",
+      "A parser is the markup a note is written in, and decides how its clozes are written and how it is rendered. Use a built-in parser from `spares_core::parsers::impls`, or create a custom variant backed by a built-in base parser so it gets its own template directory.",
     ],
     shortcuts: [],
     docs: [
@@ -222,7 +222,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     title: "Statistics",
     about: [
       "How your reviews went, and how many cards are due in the days ahead. A query limits them to the cards it finds.",
-      "Scheduler fits FSRS's parameters to your reviews (Optimize parameters, then Apply and reschedule), and Reschedule all cards applies changed scheduler settings to every card at once. Both run on the server.",
+      "Scheduler fits FSRS's parameters to your reviews (Optimize parameters, then Apply and reschedule), simulates future review workload across candidate desired retentions (Workload simulator), and Reschedule all cards applies changed scheduler settings to every card at once.",
     ],
     shortcuts: [...SEARCH_BOX_SHORTCUTS],
     docs: [SCHEDULING],

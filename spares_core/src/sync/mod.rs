@@ -31,12 +31,13 @@
 //! 5. **Live notes are read-only on the web**, because their source file is on the laptop. Their
 //!    tags and keywords stay editable.
 //! 6. **A replica's identity is kept outside its database.** A full download replaces the
-//!    database, and the laptop must not take on the server's identity. Its number, `0`–`7`
+//!    database, and the laptop must not take on the server's identity. Its number, `0`–`63`
 //!    ([`crate::config::Replica`]), decides which id form it writes and its residue for the other
 //!    tables (see [`crate::ids`]). The root of the collection's sync chain, the host whose copy has
 //!    no upstream, is `1` and gives out every other number when a copy enrolls ([`devices`]): the
-//!    laptop's host gets `0`, browsers `2` to `4`. A host keeps its number in the collection's
-//!    `config.toml` (`[sync] replica`), a browser in its own storage next to the database.
+//!    laptop's host gets `0`, devices `2` to `38` (up to 37 devices; `39`–`63` reserved). A host
+//!    keeps its number in the collection's `config.toml` (`[sync] replica`), a browser in its own
+//!    storage next to the database.
 //!
 //!    **There are no roles.** Every host answers `/api/sync/*` for its users' devices (relaying to
 //!    the upstream if the collection has one), and a collection with an upstream (`[sync] url`)
@@ -87,12 +88,13 @@
 //!
 //! # More replicas
 //!
-//! The laptop (`0`) and the server (`1`, the root) were the first replicas. Browsers that keep a
-//! copy of the collection are replicas `2` to `4`, clients like the laptop:
+//! The laptop (`0`) and the server (`1`, the root) were the first replicas. Browsers and other
+//! devices that keep a copy of the collection are replicas `2` to `38` (up to 37 devices), clients
+//! like the laptop:
 //!
-//! - **Enrolling** gives one a number ([`devices`]), then it does a full download. Its note ids are
-//!   its own letter after the laptop note they follow ([`crate::ids`]), and its other ids take its
-//!   residue modulo 8.
+//! - **Enrolling** gives one a number ([`devices`]), then it does a full download. Its note ids
+//!   use its own lane after the laptop note they follow ([`crate::ids`]), and its other ids take
+//!   its residue modulo 64 (`ID_STEP`).
 //! - **Nothing in the protocol assumes one client.** The usn is the server's counter, whichever
 //!   client a change came from. A pull returns everything after the client's last sync, other
 //!   clients' pushes included. A push is refused while anything changed on the server since that

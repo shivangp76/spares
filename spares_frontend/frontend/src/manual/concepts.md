@@ -52,7 +52,7 @@ New notes are learned in the order they were created, except that a note's prere
 
 ## Parsers
 
-Parsers allow notes to be created in different markup languages. Spares ships with "markdown", "typst" and "latex-note" parsers, which are meant to be modified by the user (see `spares_core::parsers::impls`). The opt-in "markdown-language-tools" parser adds readings and dictionary lookup for learning languages (see [Language Tools](./language-tools.md)).
+Parsers allow notes to be created in different markup languages. Spares ships with "markdown", "typst" and "latex-note" parsers, which can be customized via config-driven variants (`spares parser add --name <variant> --base <builtin>`, giving the variant its own template directory and syncing across replicas) or extended in Rust (see `spares_core::parsers::impls`). The opt-in "markdown-language-tools" parser adds readings and dictionary lookup for learning languages (see [Language Tools](./language-tools.md)).
 
 ## Adapters
 
@@ -68,6 +68,8 @@ Cards are scheduled with [FSRS](https://github.com/open-spaced-repetition/fsrs4a
 - The `[queue]` table sets the order cards are shown in (`QueueConfig`), and `new_cards_daily_limit` and `reviews_daily_limit` how many.
 - `[queue.presets.<name>]` tables give the cards of notes with some tags, or the cards a search finds (`query`), their own limits, orders, steps and sibling burying, as deck presets do in Anki (`QueuePreset`).
 - `[goals.<name>]` tables name a set of cards to know by a date, like an exam's (`Goal`). `spares goal status` and the Statistics page show how each is going, part by part, and with a `retention` a card of the goal is never left due after the date with less recall than that on the day.
+- **Workload simulator**: `spares card simulate` and **Statistics → Scheduler** project your collection forward across candidate desired retentions (with optional per-preset breakdown and plain-FSRS baseline) to compare daily review load and study time before changing settings.
+- **Card flags**: each card can carry a colored flag (`red`, `orange`, `green`, `blue`, `pink`, `turquoise`, `purple`, matching Anki's 7 flags), set during review, on the Cards page, or with `spares card edit --flag`, and searchable with `c.flag=red`.
 
 Changing these settings only affects cards as they are next rated. To apply them to every card now, run `spares card reschedule`, or click **Reschedule all cards** under Scheduler on the web app's Statistics page. Undoing it (`spares event undo <id>` with the id it prints, or Undo in the web app) restores the cards, not the settings. Cards given a due date by hand, postponed, advanced or moved by a break since their last review keep that due date, unless `reschedule_moved_cards = true`.
 

@@ -72,6 +72,7 @@ class Spares < Formula
 
   service do
     run [opt_bin/"spares_server"]
+    environment_variables PATH: std_service_path_env
     keep_alive true
     log_path var/"log/spares_server.log"
     error_log_path var/"log/spares_server.log"

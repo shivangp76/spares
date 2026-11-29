@@ -161,7 +161,7 @@ impl HttpRemote {
             // files. Not a proxy's, which has no JSON.
             StatusCode::SERVICE_UNAVAILABLE if json.is_some() => Error::NotesVcsBusy,
             // What the request asked for can't be done, which the server's message says, e.g.
-            // "Sync failed: every device number (2–4) is taken …", once
+            // "Sync failed: every device number (2–38) is taken …", once
             StatusCode::BAD_REQUEST => Error::Sync(
                 message
                     .strip_prefix("Sync failed: ")
