@@ -126,7 +126,11 @@ pub(crate) async fn handle(
             let _ = ensure_ok(response).await?;
             println!("Done");
         }
-        TagCommands::Get { id, name } => {
+        TagCommands::Get {
+            id,
+            name,
+            output_format: _,
+        } => {
             let url = if let Some(id) = id {
                 format!("{}/api/tags/{}", base_url, id)
             } else if let Some(name) = name {
@@ -141,7 +145,7 @@ pub(crate) async fn handle(
                 .map_err(|e| miette!("{}", e))?;
             let response = ensure_ok(response).await?;
             let tag_response: TagResponse = response.json().await.map_err(|e| miette!("{}", e))?;
-            println!("{}", serde_json::to_string_pretty(&tag_response).unwrap());
+            crate::json_output::print_json(&crate::json_output::TagJson::from(tag_response));
         }
         TagCommands::List {
             page,
@@ -149,6 +153,7 @@ pub(crate) async fn handle(
             long: _,
             short,
             tree,
+            output_format: _,
         } => {
             let url = format!("{}/api/tags", base_url);
             let response = client
@@ -176,7 +181,9 @@ pub(crate) async fn handle(
                 let output = tree_to_string(&tree, 0);
                 println!("{}", output);
             } else {
-                println!("{}", serde_json::to_string_pretty(&tag_responses).unwrap());
+                let items: Vec<crate::json_output::TagJson> =
+                    tag_responses.into_iter().map(Into::into).collect();
+                crate::json_output::print_json(&items);
             }
         }
     }

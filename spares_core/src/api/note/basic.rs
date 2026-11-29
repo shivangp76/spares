@@ -168,7 +168,7 @@ pub async fn list_notes(db: &SqlitePool, opts: FilterOptions) -> Result<Vec<Note
            (SELECT name FROM parser WHERE id = n.parser_id) AS parser_name,
            COALESCE((SELECT JSON_GROUP_ARRAY(nk.keyword)
             FROM note_keyword nk
-            WHERE nk.note_id = n.id AND nk.embedded = 0), '[]') as keywords_value,
+            WHERE nk.note_id = n.id), '[]') as keywords_value,
            COALESCE(JSON_GROUP_ARRAY(t.name), '[]') AS tags_value,
            (SELECT COUNT(*) FROM card WHERE note_id = n.id) AS card_count
          FROM note n

@@ -100,7 +100,7 @@ pub(crate) async fn handle(args: GoalArgs, base_url: &str, client: &Client) -> R
     if let Some(name) = &args.name {
         statuses = vec![only_goal(statuses, name)?];
     }
-    if args.json {
+    if args.json || args.output_format == Some(crate::args::JsonOutputFormat::Json) {
         println!(
             "{}",
             serde_json::to_string_pretty(&statuses).map_err(|e| miette!("{e}"))?

@@ -158,6 +158,31 @@ pub(crate) async fn search(
             crate::local::host_file_url(base_url, path)
         }
     };
+    if output_format == OutputFormat::Json {
+        match output_type {
+            QueryReturnItemType::Notes => {
+                let response = search_notes(query, output_type, base_url, client).await?;
+                if let SearchNotesResponse::Notes(note_responses) = response {
+                    let items: Vec<crate::json_output::NoteJson> = note_responses
+                        .into_iter()
+                        .map(|(note, _)| {
+                            crate::json_output::NoteJson::from_response(note, base_url)
+                        })
+                        .collect();
+                    crate::json_output::print_json(&items);
+                }
+            }
+            QueryReturnItemType::Cards => {
+                let items = search_card_matches(&query, base_url, client).await?;
+                let json_items: Vec<crate::json_output::CardJson> = items
+                    .into_iter()
+                    .map(|m| crate::json_output::CardJson::from_match(m, base_url))
+                    .collect();
+                crate::json_output::print_json(&json_items);
+            }
+        }
+        return Ok(());
+    }
     let response = search_notes(query, output_type, base_url, client).await?;
     match response {
         SearchNotesResponse::Notes(note_responses) => {
@@ -175,6 +200,7 @@ pub(crate) async fn search(
                             Err(e) => eprintln!("Error: {}", e),
                         }
                     }
+                    OutputFormat::Json => unreachable!("handled above"),
                 }
             }
         }
@@ -205,9 +231,56 @@ pub(crate) async fn search(
                         ));
                         println!("{}", rendered(&card_rendered_path));
                     }
+                    OutputFormat::Json => unreachable!("handled above"),
                 }
             }
         }
     }
     Ok(())
+}
+
+async fn search_card_matches(
+    query: &str,
+    base_url: &str,
+    client: &Client,
+) -> Result<Vec<spares_core::schema::note::CardMatch>, Error> {
+    use spares_core::schema::note::SearchPageItems;
+    use spares_core::schema::note::SearchPageRequest;
+    use spares_core::schema::note::SearchPageResponse;
+
+    let url = format!("{base_url}/api/notes/search/page");
+    let limit = 1000usize;
+    let mut page = 1usize;
+    let mut all = Vec::new();
+    loop {
+        let req = SearchPageRequest {
+            query: query.to_string(),
+            output_type: QueryReturnItemType::Cards,
+            page,
+            limit,
+            sort: None,
+        };
+        let response = client
+            .post(&url)
+            .json(&req)
+            .send()
+            .await
+            .map_err(|e| miette!("{e}"))?;
+        let body: SearchPageResponse = ensure_ok(response)
+            .await?
+            .json()
+            .await
+            .map_err(|e| miette!("{e}"))?;
+        let batch = match body.items {
+            SearchPageItems::Cards(cards) => cards,
+            SearchPageItems::Notes(_) => break,
+        };
+        let batch_len = batch.len();
+        all.extend(batch);
+        if all.len() >= body.total || batch_len == 0 {
+            break;
+        }
+        page += 1;
+    }
+    Ok(all)
 }

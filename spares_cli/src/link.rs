@@ -14,7 +14,10 @@ pub(crate) async fn handle(
     client: &Client,
 ) -> Result<(), Error> {
     match link_args.command {
-        LinkCommands::List { score_threshold } => {
+        LinkCommands::List {
+            score_threshold,
+            output_format: _,
+        } => {
             let url = format!("{}/api/notes/search/note-links", base_url);
             let request = NoteLinksRequest { score_threshold };
             let response = client
@@ -25,7 +28,9 @@ pub(crate) async fn handle(
                 .map_err(|e| miette!("{}", e))?;
             let response = ensure_ok(response).await?;
             let response: Vec<NoteLink> = response.json().await.map_err(|e| miette!("{}", e))?;
-            println!("{}", serde_json::to_string_pretty(&response).unwrap());
+            let items: Vec<crate::json_output::LinkJson> =
+                response.into_iter().map(Into::into).collect();
+            crate::json_output::print_json(&items);
         }
     }
     Ok(())

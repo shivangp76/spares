@@ -118,7 +118,11 @@ pub(crate) async fn handle(
                 serde_json::to_string_pretty(&update_response.cards).unwrap()
             );
         }
-        CardCommands::Get { id, note_id } => {
+        CardCommands::Get {
+            id,
+            note_id,
+            output_format: _,
+        } => {
             let url = if let Some(id) = id {
                 format!("{}/api/cards/{}", base_url, id)
             } else if let Some(note_id) = note_id {
@@ -135,14 +139,33 @@ pub(crate) async fn handle(
             if id.is_some() {
                 let card_response: CardResponse =
                     response.json().await.map_err(|e| miette!("{}", e))?;
-                println!("{}", serde_json::to_string_pretty(&card_response).unwrap());
+                let note = fetch_note_opt(card_response.note_id, base_url, client).await;
+                crate::json_output::print_json(&crate::json_output::CardJson::from_response(
+                    card_response,
+                    note.as_ref(),
+                    base_url,
+                ));
             } else {
                 let card_responses: Vec<CardResponse> =
                     response.json().await.map_err(|e| miette!("{}", e))?;
-                println!("{}", serde_json::to_string_pretty(&card_responses).unwrap());
+                let note = match note_id {
+                    Some(nid) => fetch_note_opt(nid, base_url, client).await,
+                    None => None,
+                };
+                let items: Vec<crate::json_output::CardJson> = card_responses
+                    .into_iter()
+                    .map(|c| {
+                        crate::json_output::CardJson::from_response(c, note.as_ref(), base_url)
+                    })
+                    .collect();
+                crate::json_output::print_json(&items);
             }
         }
-        CardCommands::List { page, limit } => {
+        CardCommands::List {
+            page,
+            limit,
+            output_format: _,
+        } => {
             let url = format!("{}/api/cards", base_url);
             let response = client
                 .get(url)
@@ -153,7 +176,11 @@ pub(crate) async fn handle(
             let response = ensure_ok(response).await?;
             let card_responses: Vec<CardResponse> =
                 response.json().await.map_err(|e| miette!("{}", e))?;
-            println!("{}", serde_json::to_string_pretty(&card_responses).unwrap());
+            let items: Vec<crate::json_output::CardJson> = card_responses
+                .into_iter()
+                .map(|c| crate::json_output::CardJson::from_response(c, None, base_url))
+                .collect();
+            crate::json_output::print_json(&items);
         }
         CardCommands::Reviews { id, json } => {
             if json {
@@ -178,11 +205,17 @@ pub(crate) async fn handle(
         CardCommands::Search(SearchArgs {
             query,
             output_format,
+            json,
             fields: _,
             examples,
             explain,
             saved,
         }) => {
+            let output_format = if json {
+                crate::args::OutputFormat::Json
+            } else {
+                output_format
+            };
             // Clap requires a query unless `--fields`, `--examples` or `--saved` is given.
             let query = match (query, saved) {
                 (Some(query), _) => query,
@@ -487,6 +520,17 @@ async fn simulate_workload_cmd(
         }
     }
     Ok(())
+}
+
+async fn fetch_note_opt(
+    note_id: spares_core::model::NoteId,
+    base_url: &str,
+    client: &Client,
+) -> Option<spares_core::schema::note::NoteResponse> {
+    let url = format!("{base_url}/api/notes/{}", note_id.packed());
+    let response = client.get(&url).send().await.ok()?;
+    let response = ensure_ok(response).await.ok()?;
+    response.json().await.ok()
 }
 
 /// `spares card break`: prints what the break would do, asks for confirmation, and does it.

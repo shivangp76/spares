@@ -24,6 +24,14 @@ Initial stable release of Spares — a file-based spaced repetition system built
 ### Web App, CLI, & Editor Integration
 - **Web app (PWA)** with review interface, CodeMirror editor (with Vim mode, completion, drag-and-drop images, audio recording, image occlusion), statistics, workload simulator and FSRS forecasts, interactive note graph, built-in manual, and **offline local copy** via WebAssembly (`spares_wasm`) + OPFS.
 - **CLI** (`spares`) for reviewing, searching, importing/exporting, note/tag management, config editing, and host administration, with automatic server version compatibility warnings (`X-Spares-Version`).
+- **Stable CLI JSON output (`--output-format json` / `--json`)** across `note search|get|list`, `card search|get|list|queue|reviews|history|statistics|simulate`, `keyword list|search|ranking|unmatched|duplicate`, `link list`, `tag list|get`, and `goal`. Note IDs are formatted as letters (e.g. `"gir"`), timestamps are RFC 3339 UTC strings, and list items are named JSON objects (additive-only evolution across `1.x`):
+  - **Notes (`note search|get|list`):** `{ id, parser_id, parser_name, raw_path, rendered_path, data, tags, keywords, card_count, custom_data, created_at, updated_at }`
+  - **Cards (`card search|get|list`):** `{ id, note_id, order, parser_name, note_raw_path, front_raw_path, front_rendered_path, back_rendered_path, note_tags, card_tags, keywords, state, state_name, special_state, due, stability, difficulty, desired_retention, stats, custom_data, created_at, updated_at }`
+  - **Queue (`card queue`):** `{ total, matching, positions: [{ position, card_id, note_id, card_order, state, state_name, due, note_preview }], held_back, not_shown_total, not_shown, not_in_review }`
+  - **Keywords:** `list` → `[{ note_id, keyword }]`; `search` / `ranking` → `{ note_id, matched_keyword, score }` / array; `unmatched` → `[{ note_id, searched_keyword }]`; `duplicate` → `[{ keyword, note_ids }]`
+  - **Links (`link list`):** `[{ parent_note_id, linked_note_id, order, searched_keyword, matched_keyword, score, relation }]`
+  - **Tags (`tag list|get`):** `{ id, name, description, query, auto_delete, reschedule, created_at, updated_at }`
+  - **Goals (`goal`):** `[{ name, date, days_left, retention, active, parts, milestones, ... }]`
 - **Neovim plugin** (`nvim/`) with tag/keyword completion, link following, and `:SparesLinkRelation` across Markdown, Typst, and LaTeX notes.
 
 ### Sync, Hosting, & Migration
