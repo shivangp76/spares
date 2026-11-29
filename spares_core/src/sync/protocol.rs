@@ -4,13 +4,16 @@
 //! see [More replicas](super#more-replicas)), and a normal sync sends only what changed. A normal
 //! sync:
 //!
-//! 1. **`meta`**. The client refuses to sync if the clocks differ by more than 5 minutes, the
-//!    schema versions differ, both sides have the same replica number, or the server speaks
-//!    another [protocol version](SYNC_PROTOCOL_VERSION). The server refuses a replica that isn't
-//!    enrolled ([`super::devices`]). It requires a full sync (412, with the reason) if it has never
-//!    synced, `needs_full_sync` is set, the server's epoch changed (another full upload replaced
-//!    it), its last usn is ahead of the server's (server restored from a backup), or behind what
-//!    `sync_client` recorded for it (client restored from a backup).
+//! 1. **`meta`**. The client refuses to sync if the clocks differ by more than 5 minutes, both
+//!    sides have the same replica number, or the server speaks another
+//!    [protocol version](SYNC_PROTOCOL_VERSION). Full syncs also require matching SQLite
+//!    `schema_version`s because they transfer the raw database file; normal syncs rely on
+//!    [`SYNC_PROTOCOL_VERSION`] so local-only migrations (such as indexes) do not break sync. The
+//!    server refuses a replica that isn't enrolled ([`super::devices`]). It requires a full sync
+//!    (412, with the reason) if it has never synced, `needs_full_sync` is set, the server's epoch
+//!    changed (another full upload replaced it), its last usn is ahead of the server's (server
+//!    restored from a backup), or behind what `sync_client` recorded for it (client restored from
+//!    a backup).
 //! 2. **`pull {since}`**. The server stamps everything changed on it since its last stamp (phone
 //!    edits included) with `usn + 1`, and returns rows with `usn > since`, plus every card of each
 //!    changed note.

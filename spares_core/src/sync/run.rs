@@ -153,7 +153,11 @@ pub async fn local_state(db: &SqlitePool) -> Result<LocalSyncState, Error> {
 }
 
 /// Checks that the two sides can sync at all.
-async fn check_meta(db: &SqlitePool, meta: &MetaResponse) -> Result<(), Error> {
+///
+/// Normal syncs exchange typed JSON records and rely on [`SYNC_PROTOCOL_VERSION`], so a local-only
+/// migration (such as adding an index or non-synced table) does not break syncing. Full syncs copy
+/// raw SQLite files, so [`check_schema_version`] still requires matching migrations there.
+fn check_meta(meta: &MetaResponse) -> Result<(), Error> {
     let replica = get_replica()?.number();
     if meta.protocol_version != SYNC_PROTOCOL_VERSION {
         let action = if meta.protocol_version > SYNC_PROTOCOL_VERSION {
@@ -177,6 +181,11 @@ async fn check_meta(db: &SqlitePool, meta: &MetaResponse) -> Result<(), Error> {
             "the clocks differ by {skew} seconds. Fix the clock on one side."
         )));
     }
+    Ok(())
+}
+
+/// Checks that both sides are on the same SQLite migration before transferring a full database.
+async fn check_schema_version(db: &SqlitePool, meta: &MetaResponse) -> Result<(), Error> {
     let mut conn = db.acquire().await.map_err(sqlx_error)?;
     let version = schema_version(&mut conn).await?;
     if meta.schema_version != version {
@@ -231,10 +240,16 @@ pub async fn sync(
 ) -> Result<SyncReport, Error> {
     let replica = get_replica()?.number();
     let meta = remote.meta(replica).await?;
-    check_meta(db, &meta).await?;
+    check_meta(&meta)?;
     let report = match mode {
-        SyncMode::FullUpload => full_upload(db, remote, replica, temp_dir).await,
-        SyncMode::FullDownload => full_download(db, remote, temp_dir).await,
+        SyncMode::FullUpload => {
+            check_schema_version(db, &meta).await?;
+            full_upload(db, remote, replica, temp_dir).await
+        }
+        SyncMode::FullDownload => {
+            check_schema_version(db, &meta).await?;
+            full_download(db, remote, temp_dir).await
+        }
         SyncMode::Normal => {
             settle_push(db, &meta).await?;
             let state = local_state(db).await?;
