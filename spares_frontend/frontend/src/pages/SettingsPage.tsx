@@ -6,6 +6,7 @@ import CollectionSettings from "../components/CollectionSettings";
 import LocalCopySettings from "../components/LocalCopySettings";
 import SchedulerSettings from "../components/SchedulerSettings";
 import VersionSettings from "../components/VersionSettings";
+import DemoVersion from "../components/DemoVersion";
 import { useAuth } from "../hooks/useAuth";
 import { DEMO } from "../demo";
 import { resetDemo } from "../local/demo";
@@ -387,14 +388,18 @@ export default function SettingsPage() {
 
       {DEMO ? (
         // The demo has no account, host or copy to set up: only its collection here
-        <fieldset className="settings-section">
-          <legend>Demo</legend>
-          <p className="field-hint">
-            The demo&apos;s notes and reviews are kept in this browser only.
-            Starting over deletes your changes and loads them again.
-          </p>
-          <button onClick={() => void resetDemo()}>Reset demo</button>
-        </fieldset>
+        <>
+          <fieldset className="settings-section">
+            <legend>Demo</legend>
+            <p className="field-hint">
+              The demo&apos;s notes and reviews are kept in this browser only.
+              Starting over deletes your changes and loads them again.
+            </p>
+            <button onClick={() => void resetDemo()}>Reset demo</button>
+          </fieldset>
+
+          <DemoVersion />
+        </>
       ) : (
         <>
           <AccountSettings />
