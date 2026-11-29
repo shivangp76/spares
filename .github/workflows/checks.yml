@@ -1,11 +1,13 @@
 name: Checks
+# The checks run on the maintainer's machine, not here: a push that moves main runs them first
+# (scripts/ci/push_gate.sh, see CONTRIBUTING.md). This runs them only on pull requests from forks,
+# whose authors can't run that, and by hand (`gh workflow run checks.yml`) for a second opinion.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: '17 5 * * 1'
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
 env:
   CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_PROFILE_DEV_DEBUG: 0
@@ -14,11 +16,18 @@ permissions:
   contents: read
 jobs:
   native:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      # The render tests run pandoc, at the version the server's setup installs
+      - name: Install pandoc
+        run: |
+          version=$(sed -n 's/^PANDOC_VERSION="\(.*\)"/\1/p' scripts/setup_vps.sh)
+          curl -fsSL "https://github.com/jgm/pandoc/releases/download/$version/pandoc-$version-1-amd64.deb" -o "$RUNNER_TEMP/pandoc.deb"
+          sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/pandoc.deb"
       - name: Install the Typst CLI used by render tests
         run: |
           version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "typst"))')
@@ -34,23 +43,8 @@ jobs:
         run: |
           cargo test --locked -p spares_core --lib
           cargo check --locked -p spares_server -p spares_cli --no-default-features --all-targets
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install the Typst CLI used by render tests
-        run: |
-          version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "typst"))')
-          archive=typst-aarch64-apple-darwin
-          curl -fsSL "https://github.com/typst/typst/releases/download/v$version/$archive.tar.xz" -o "$RUNNER_TEMP/typst.tar.xz"
-          tar -xJf "$RUNNER_TEMP/typst.tar.xz" -C "$RUNNER_TEMP" "$archive/typst"
-          mkdir -p "$RUNNER_TEMP/bin"
-          install "$RUNNER_TEMP/$archive/typst" "$RUNNER_TEMP/bin/typst"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - run: cargo check --locked --workspace --exclude spares_wasm --all-targets
-      - run: cargo test --locked --workspace --exclude spares_wasm
   frontend:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +52,7 @@ jobs:
       - working-directory: spares_frontend/frontend
         run: bun install --frozen-lockfile && bun run test && bun run lint && npx tsc -b
   wasm:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,8 +65,9 @@ jobs:
         env:
           CC_wasm32_unknown_unknown: clang
           AR_wasm32_unknown_unknown: llvm-ar
+  # Five to ten minutes in each browser, so only when run by hand
   offline:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:

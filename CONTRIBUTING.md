@@ -95,14 +95,14 @@ bunx playwright-core install chromium-headless-shell webkit firefox  # once
 bun run build && bun run e2e
 ```
 
-Pull requests run the native tests (Linux and macOS), frontend unit tests, and WASM compile check. The offline browser suite runs on pushes to `main`, weekly, and on manual dispatch. To time a broad keyword search on 10,000 notes through the host and through an offline Chromium copy, run this after building the frontend:
+`scripts/ci/check.sh` runs these with the rest of the checks (see [Checks, the demo's deploy and releases](#checks-the-demos-deploy-and-releases)). To time a broad keyword search on 10,000 notes through the host and through an offline Chromium copy, run this after building the frontend:
 
 ```sh
 cd spares_frontend/frontend
 SPARES_SEARCH_BENCH=1 bun e2e/local_copy.ts chromium
 ```
 
-Dictionary lookup on the cards of the `markdown-language-tools` parser has an end-to-end test of its own, outside `bun run e2e`, which CI runs weekly. With `SPARES_E2E_SHOTS=<dir>` it saves a screenshot of each step:
+Dictionary lookup on the cards of the `markdown-language-tools` parser has an end-to-end test of its own, outside `bun run e2e`, which `scripts/ci/check.sh` runs after it. With `SPARES_E2E_SHOTS=<dir>` it saves a screenshot of each step:
 
 ```sh
 bun e2e/language_tools.ts chromium   # or webkit, firefox
@@ -151,7 +151,7 @@ The frontend's lint (react-hooks 7) rejects calling setState synchronously in an
 
 ### The demo and the README's screenshots
 
-The demo is the web app built with `VITE_SPARES_DEMO=1` (`src/demo.ts`): it has no host, and loads a collection of example notes into the browser's copy (`src/local/demo.ts`, with `load_snapshot` in `spares_wasm`). `demo/build.ts` makes that collection on a scratch host of its own, from `demo/notes.ts`, with three months of made-up reviews dated from the build. `.github/workflows/demo.yml` publishes it to GitHub Pages weekly, so that cards stay due, and when run by hand: `gh workflow run demo.yml` publishes `main` as it is now.
+The demo is the web app built with `VITE_SPARES_DEMO=1` (`src/demo.ts`): it has no host, and loads a collection of example notes into the browser's copy (`src/local/demo.ts`, with `load_snapshot` in `spares_wasm`). `demo/build.ts` makes that collection on a scratch host of its own, from `demo/notes.ts`, with three months of made-up reviews dated from the build. `cargo xtask deploy-demo` publishes it to GitHub Pages (see [below](#checks-the-demos-deploy-and-releases)), weekly so that cards stay due.
 
 To build it and try it, from anywhere in the repository:
 
@@ -175,7 +175,27 @@ cargo xtask screenshots --only graph # one of them; --fresh, --app and --no-buil
 
 It runs only by hand, not in CI. Afterwards it checks the README against what it took: it fails if the README shows a screenshot it doesn't take, and names any file in `docs/screenshots` the README doesn't show. A new screenshot goes in `DESKTOP` in `demo/screenshots.ts` and in the README together. Commit the README and `docs/screenshots` together too.
 
-CI runs `bun run build-demo` instead, which always builds both the app and the collection into `dist-demo/` (it needs `cargo build -p spares_cli -p spares_server` first). `bun demo/serve.ts dist-demo` serves a build as GitHub Pages does. Markdown notes in the demo avoid characters pdflatex can't typeset, such as `α` or `²`, and subscripts (`H~2~O`) inside clozes, which a hidden cloze's highlighting can't hold: their PDFs are rendered too, though the demo leaves them out. The comment at the top of `demo/notes.ts` lists what the collection shows, and each feature's note says so in a comment above it, so check there before adding a note for a feature.
+`cargo xtask deploy-demo` runs `bun run build-demo` instead, which always builds both the app and the collection into `dist-demo/` (it needs `cargo build -p spares_cli -p spares_server` first). `bun demo/serve.ts dist-demo` serves a build as GitHub Pages does. Markdown notes in the demo avoid characters pdflatex can't typeset, such as `α` or `²`, and subscripts (`H~2~O`) inside clozes, which a hidden cloze's highlighting can't hold: their PDFs are rendered too, though the demo leaves them out. The comment at the top of `demo/notes.ts` lists what the collection shows, and each feature's note says so in a comment above it, so check there before adding a note for a feature.
+
+### Checks, the demo's deploy and releases
+
+These run on the maintainer's machine, not in GitHub Actions. `.github/workflows/checks.yml` runs the checks only on pull requests from forks, and when run by hand (`gh workflow run checks.yml`), the one way left to test on Linux (bubblewrap renders).
+
+```sh
+scripts/ci/check.sh                     # the checks, in this checkout (--browsers, --no-e2e)
+cargo xtask check [rev]                 # the checks on a commit (@- by default), in the CI workspace
+cargo xtask check --browsers "chromium webkit firefox" --force main@origin
+cargo xtask deploy-demo [--no-push] [rev]   # build, test and publish the demo (main@origin by default)
+cargo xtask release [--dry-run] v1.2.3 [rev]   # binaries, web app, GitHub Release, Homebrew formula
+```
+
+The checks are those `checks.yml` runs: the Rust workspace's tests and clippy, without `language-tools` too, spares_wasm's build for wasm, the web app's unit tests, lint and `tsc -b`, then the end-to-end tests (`bun run e2e` and `e2e/language_tools.ts`) in Chromium, or the browsers `--browsers` (or `SPARES_CI_BROWSERS`) names. `cargo xtask check` runs them on a commit in the CI workspace, a jj workspace named `spares-ci` in `~/.cache/spares-ci/workspace` (`SPARES_CI_HOME`), which keeps its builds between runs and which nothing else edits, so the commit is checked as it is. It remembers the trees that passed, so checking one again is instant; logs are in `~/.cache/spares-ci/logs`. One run happens at a time, and others wait.
+
+**The push gate.** After `scripts/ci/install_push_gate.sh` (once per clone), a push that would move `main`, with `jj git push` or `git push`, first runs `cargo xtask check` on the commit it moves `main` to, and fails if the checks fail. jj doesn't run git hooks, so the gate is the `git` jj runs (`git.executable-path` in the repository's jj config); `scripts/ci/push_gate.sh` explains it. Pushes of other branches, and fetches, go straight through. A full run takes 10 to 20 minutes, so where commands have a time limit (an agent's shell), run `cargo xtask check <rev>` first, in the background, then push. `SPARES_PUSH_UNCHECKED=1 jj git push …` skips the checks when `main` must move now.
+
+**The demo** is published as the only commit of the `gh-pages` branch, which Pages serves (Settings → Pages → Source: Deploy from a branch, `gh-pages`, `/`). The maintainer's laptop rebuilds it weekly with a launchd job, which also runs the checks in all three browsers on `main@origin`.
+
+**Releases.** `cargo xtask release v1.2.3` checks that every crate and the web app are at 1.2.3, runs the checks on the commit (it must be on GitHub's `main`), builds the CLI and server for macOS (arm64, x86_64) and Linux (x86_64, aarch64, glibc 2.31 and newer, with cargo-zigbuild), the web app's bundle and `SHA256SUMS.txt`, then makes the tag and the GitHub Release with `gh`, and for a stable version updates the formula in `shivangp76/homebrew-tap`. `--dry-run` only builds, into `~/.cache/spares-ci/release/<tag>`. It needs zig and cargo-zigbuild (`brew install zig`, `cargo install --locked cargo-zigbuild`).
 
 ### Clock-dependent tests
 
@@ -213,7 +233,7 @@ Many documented modules are private to their crate, so `--document-private-items
 
 ## Submitting Changes
 
-1. Ensure all tests pass
+1. Ensure all tests pass (`scripts/ci/check.sh`)
 2. Format your code
 3. Update documentation if needed
 4. Commit your changes with a descriptive message

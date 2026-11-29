@@ -10,6 +10,10 @@
 //!   from it into `docs/screenshots`, then checks the README shows exactly those: `bun
 //!   demo/screenshots.ts` in `spares_frontend/frontend` (`--only`, `--fresh`, `--app`,
 //!   `--no-build`). It runs only by hand.
+//! - `check [options] [rev]`, `deploy-demo [options] [rev]` and `release [options] <tag> [rev]`
+//!   run `scripts/ci/check_rev.sh`, `deploy_demo.sh` and `release.sh`: the checks, the demo's
+//!   deploy and releases, which run on this machine rather than in GitHub Actions. See
+//!   CONTRIBUTING.md.
 //!
 //! The JS bindings come from `wasm-bindgen-cli-support`, the library the `wasm-bindgen` CLI is
 //! made of. Its version is pinned to `spares_wasm`'s `wasm-bindgen`, so they always match without
@@ -35,8 +39,11 @@ fn main() -> Result<()> {
         Some("build-wasm") => build_wasm(args.next().map(PathBuf::from)),
         Some("demo") => bun_script("demo/run.ts", args),
         Some("screenshots") => bun_script("demo/screenshots.ts", args),
+        Some("check") => ci_script("check_rev.sh", args),
+        Some("deploy-demo") => ci_script("deploy_demo.sh", args),
+        Some("release") => ci_script("release.sh", args),
         _ => bail!(
-            "Usage: cargo xtask build-wasm [out-dir] | cargo xtask demo [options] | cargo xtask screenshots [options]"
+            "Usage: cargo xtask build-wasm [out-dir] | cargo xtask demo [options] | cargo xtask screenshots [options] | cargo xtask check [options] [rev] | cargo xtask deploy-demo [options] [rev] | cargo xtask release [options] <tag> [rev]"
         ),
     }
 }
@@ -50,6 +57,22 @@ fn bun_script(script: &str, args: impl Iterator<Item = String>) -> Result<()> {
         .args(args)
         .status()
         .context("Running bun failed: the demo needs it (https://bun.sh)")?;
+    // The script has said why
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    Ok(())
+}
+
+/// Runs `scripts/ci/<script>` with bash from the directory cargo was run in, so that a `rev` means
+/// what it does in that workspace, passing `args` on
+fn ci_script(script: &str, args: impl Iterator<Item = String>) -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let status = Command::new("bash")
+        .arg(root.join("scripts/ci").join(script))
+        .args(args)
+        .status()
+        .context("Running bash failed")?;
     // The script has said why
     if !status.success() {
         std::process::exit(status.code().unwrap_or(1));
