@@ -114,7 +114,7 @@ function tryRun(command: string, args: string[]): string | null {
 }
 
 /** What the demo's Settings shows of the sources it was built from (src/components/DemoVersion.tsx):
-    the commit (`GITHUB_SHA` in CI, else git's `HEAD`, else jj's last non-empty commit, as in a jj
+    the commit (`GITHUB_SHA`, which scripts/ci/deploy_demo.sh sets, else git's `HEAD`, else jj's last non-empty commit, as in a jj
     workspace with no git), its date, the crates' version and when it was built. */
 function demoBuildInfo() {
   const commit =

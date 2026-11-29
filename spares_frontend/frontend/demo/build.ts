@@ -18,7 +18,7 @@
 // - `manifest.json`: what is there (and where in `bundle.bin`), and when it was built.
 //
 // Reviews are dated from when it runs, so the demo is rebuilt now and then (see
-// .github/workflows/demo.yml) to keep cards due. It needs `spares` and `spares_server` (by
+// scripts/ci/deploy_demo.sh) to keep cards due. It needs `spares` and `spares_server` (by
 // default from ../../target/debug, else `SPARES_BIN` and `SPARES_SERVER_BIN`), and pandoc and
 // LaTeX (latexmk, and lualatex with luatexja for the Japanese and Chinese notes) to render
 // Markdown and LaTeX notes.
