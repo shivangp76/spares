@@ -14,6 +14,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use bundle::Bundle;
+use bundle::Profile;
 use bundle::REMOTE_DIR;
 use bundle::Server;
 use bundle::Target;
@@ -82,7 +83,13 @@ pub(crate) enum DeployCommands {
     ///
     /// Restart the local server at the same time: the two refuse to sync across database
     /// versions.
-    Update,
+    Update {
+        /// Compile the server quickly, without link-time optimization across crates: a minute or
+        /// two after a change instead of about seven, for a somewhat slower server. The next
+        /// update without it installs the fully optimized one again.
+        #[arg(long)]
+        fast: bool,
+    },
     /// Prints a script for the VPS provider's "cloud-init user data" (or "startup script") field.
     ///
     /// It joins the new server to your tailnet as <name>, so `init` can reach it as root@<name>
@@ -113,7 +120,9 @@ pub(crate) async fn handle(args: DeployArgs, env_config: &EnvironmentConfig) -> 
             )
             .await
         }
-        DeployCommands::Update => update().await,
+        DeployCommands::Update { fast } => {
+            update(if fast { Profile::Fast } else { Profile::Full }).await
+        }
         DeployCommands::CloudInit { name } => {
             cloud_init(&name);
             Ok(())
@@ -121,7 +130,7 @@ pub(crate) async fn handle(args: DeployArgs, env_config: &EnvironmentConfig) -> 
     }
 }
 
-async fn update() -> Result<(), Error> {
+async fn update(profile: Profile) -> Result<(), Error> {
     let repo = repo_dir()?;
     let config = read_external_config().map_err(|e| miette!("{e}"))?;
     let remote_host = config.sync.remote_host.ok_or_else(|| {
@@ -153,8 +162,13 @@ async fn update() -> Result<(), Error> {
              <server>`, which creates it."
         ));
     }
-    let progress = Progress::start("update", &["Building", "Uploading", "Installing"]);
-    let bundle = Bundle::build(&progress, &repo, &remote_host, || {
+    // Timed apart, as the steps take so differently long
+    let command = match profile {
+        Profile::Full => "update",
+        Profile::Fast => "update-fast",
+    };
+    let progress = Progress::start(command, &["Building", "Uploading", "Installing"]);
+    let bundle = Bundle::build(&progress, &repo, &remote_host, profile, || {
         let output = ssh.output(
             &remote_host,
             "uname -m; sed -n 's/^NO_LATEX=//p' /etc/spares/setup.conf",

@@ -21,6 +21,7 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::sqlite::SqlitePool;
 
 use super::bundle::Bundle;
+use super::bundle::Profile;
 use super::bundle::REMOTE_DIR;
 use super::bundle::Server;
 use super::bundle::Target;
@@ -122,7 +123,7 @@ pub(super) async fn init(
         .map_err(|e| miette!("Failed to back up the database: {e}"))?;
     println!("Saved {}", backup.display());
 
-    let bundle = Bundle::build(&progress, &repo, &root, || {
+    let bundle = Bundle::build(&progress, &repo, &root, Profile::Full, || {
         // rsync uploads the bundle, before setup_vps.sh installs it. Fresh Debian images lack it.
         let arch = ssh.output(
             &root,
