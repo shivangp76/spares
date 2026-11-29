@@ -106,7 +106,10 @@ async fn start_server(args: Args) -> Result<(), String> {
             axum::http::HeaderName::from_static(spares_core::sync::protocol::SYNC_VIA_HEADER),
         ]);
     let bind = host.config.bind.clone();
-    let frontend_dir: Option<PathBuf> = host.config.frontend_dir.clone();
+    let frontend_dir: Option<PathBuf> = resolve_frontend_dir(host.config.frontend_dir.clone());
+    if let Some(dir) = &frontend_dir {
+        info!("Serving web app from {}", dir.display());
+    }
     let app = create_router(
         Arc::new(AppState {
             host: Arc::clone(&host),
@@ -133,6 +136,23 @@ async fn start_server(args: Args) -> Result<(), String> {
     host.sync.stop_all();
     host.close_all().await;
     Ok(())
+}
+
+/// Resolves the static web app directory:
+/// 1. `frontend_dir` in `host.toml`
+/// 2. `SPARES_FRONTEND_DIR` environment variable
+/// 3. `<exe_dir>/../share/spares/frontend` (e.g. Homebrew's `pkgshare/"frontend"`) if it contains
+///    `index.html`.
+fn resolve_frontend_dir(configured: Option<PathBuf>) -> Option<PathBuf> {
+    if configured.is_some() {
+        return configured;
+    }
+    if let Some(env_dir) = std::env::var_os("SPARES_FRONTEND_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(env_dir));
+    }
+    let exe = std::env::current_exe().ok()?;
+    let share_dir = exe.parent()?.parent()?.join("share/spares/frontend");
+    share_dir.join("index.html").is_file().then_some(share_dir)
 }
 
 /// Adds baseline browser security headers to every server response.

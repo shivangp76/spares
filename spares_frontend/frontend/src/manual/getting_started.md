@@ -2,6 +2,13 @@
 
 ## Installing
 
+### Homebrew (macOS and Linux)
+
+```sh
+brew install shivangp76/tap/spares
+```
+This installs `spares`, `spares_server`, and the prebuilt web app (served automatically from Homebrew's `share/spares/frontend` without setting `frontend_dir`). You can run the local server in the background with `brew services start spares`.
+
 ### Prebuilt releases
 
 Download the archive for your platform (`spares-<target>.tar.gz` for Linux or macOS, `x86_64` or `aarch64`) and the prebuilt web app (`spares-frontend-dist.tar.gz`) from [GitHub Releases](https://github.com/shivangp76/spares/releases):
@@ -9,7 +16,7 @@ Download the archive for your platform (`spares-<target>.tar.gz` for Linux or ma
 - `spares_server`: the host
 - `dist/` (from `spares-frontend-dist.tar.gz`): the static web app files
 
-Place `spares` and `spares_server` somewhere on your `PATH` (such as `~/.local/bin`), and extract `spares-frontend-dist.tar.gz` to a directory to point `frontend_dir` at (see [Starting the server](./getting_started.md#starting-the-server)).
+Place `spares` and `spares_server` somewhere on your `PATH` (such as `~/.local/bin`), and extract `spares-frontend-dist.tar.gz` to a directory to point `frontend_dir` (or `SPARES_FRONTEND_DIR`) at (see [Starting the server](./getting_started.md#starting-the-server)). If `frontend_dir` is unset, `spares_server` also checks `../share/spares/frontend` relative to the binary.
 
 ### Building from source
 
