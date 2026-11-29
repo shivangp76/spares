@@ -108,16 +108,9 @@ fn find<'a>(notes: &'a [Imported], needle: &str) -> &'a Imported {
 async fn every_stock_note_type_imports_from_every_format(_pool: SqlitePool) {
     for (format, bytes) in ALL {
         let (pool, response) = import(bytes, &ImportApkgOptions::default()).await;
-        assert_eq!(
-            response.note_count + response.skipped_notes,
-            11,
-            "{format}: {response:?}"
-        );
-        assert_eq!(
-            response.warnings.len(),
-            response.skipped_notes,
-            "{format}: {response:?}"
-        );
+        assert_eq!(response.note_count, 11, "{format}: {response:?}");
+        assert_eq!(response.skipped_notes, 0, "{format}: {response:?}");
+        assert!(response.warnings.is_empty(), "{format}: {response:?}");
         assert_eq!(response.media_count, 4, "{format}: {response:?}");
         assert_eq!(response.parsers_added, ["markdown"], "{format}");
         let notes = notes(&pool).await;
@@ -188,6 +181,137 @@ async fn every_stock_note_type_imports_from_every_format(_pool: SqlitePool) {
                 "{format}: {note:?}"
             );
         }
+    }
+}
+
+/// The cards of a note, as the Markdown parser makes them: their own clozes' text, in order
+fn card_answers(data: &str) -> Vec<Vec<String>> {
+    let parsers = crate::parsers::get_all_parsers();
+    let parser = crate::parsers::find_parser("markdown", &parsers).unwrap();
+    crate::parsers::get_cards(parser.as_ref(), None, data, false, false)
+        .unwrap()
+        .into_iter()
+        .map(|card| {
+            let mut answers = Vec::new();
+            let mut depth = 0usize;
+            let mut current = String::new();
+            for part in &card.data {
+                match part {
+                    crate::parsers::NotePart::ClozeStart(_) => depth += 1,
+                    crate::parsers::NotePart::ClozeEnd(_) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            // Other cards' clozes inside show as their text
+                            let other = crate::helpers::get_or_compile_regex(
+                                r"\{\{(?:\[[^\]]*\])? ?| ?\}\}",
+                            )
+                            .unwrap();
+                            let answer = other.replace_all(&current, "").trim().to_string();
+                            current.clear();
+                            answers.push(answer);
+                        }
+                    }
+                    crate::parsers::NotePart::ClozeData(text, _) if depth > 0 => {
+                        current.push_str(text);
+                    }
+                    crate::parsers::NotePart::SurroundingData(text) if depth > 0 => {
+                        current.push_str(text);
+                    }
+                    _ => {}
+                }
+            }
+            answers
+        })
+        .collect()
+}
+
+#[sqlx::test]
+async fn fields_mean_what_anki_showed(_pool: SqlitePool) {
+    for (format, bytes) in ALL {
+        let (pool, _) = import(bytes, &ImportApkgOptions::default()).await;
+        let notes = notes(&pool).await;
+
+        // Formatting and lines
+        let basic = find(&notes, "Mitochondria");
+        assert!(
+            basic
+                .data
+                .starts_with("What organelle is this? ![](spares-media/images/cell-"),
+            "{format}: {}",
+            basic.data
+        );
+        assert!(
+            basic
+                .data
+                .contains(".png)\n\n**Hint**: energy\n\n{{[o:1] Mitochondria }}"),
+            "{format}: {}",
+            basic.data
+        );
+
+        // Text that would be markup: one card, not a cloze of `{{double braces}}`
+        let html = find(&notes, "Prices");
+        assert_eq!(
+            html.data,
+            "Prices: \\$5 and \\$10 & a\n\n- first\n- second\n\na \\*literal\\* star and \
+             \\{{double braces\\}}\n\n{{[o:1] \\<tag>  done }}",
+            "{format}"
+        );
+        assert_eq!(html.cards.len(), 1, "{format}");
+
+        // Clozes: hints, math, a number written twice (one card of two clozes), a gap in the
+        // numbers, and a cloze inside display math
+        let cloze = find(&notes, "derivative");
+        assert_eq!(cloze.cards.len(), 3, "{format}: {}", cloze.data);
+        assert_eq!(
+            card_answers(&cloze.data),
+            [
+                vec!["$2x$".to_string(), "by the power rule".to_string()],
+                vec!["$\\cos x$".to_string()],
+                vec!["$\\displaystyle \\frac{1}{2}$".to_string()],
+            ],
+            "{format}: {}",
+            cloze.data
+        );
+        assert!(
+            cloze.data.contains("h:power rule"),
+            "{format}: {}",
+            cloze.data
+        );
+        assert!(
+            cloze.data.ends_with("\n\nFrom *Calculus*, chapter 3"),
+            "{format}: {}",
+            cloze.data
+        );
+
+        // A cloze inside inline math, nested clozes, and a hint after a second `::`
+        let math = find(&notes, "Pythagoras");
+        assert_eq!(math.cards.len(), 4, "{format}: {}", math.data);
+        assert_eq!(
+            card_answers(&math.data),
+            [
+                vec!["$b^2$".to_string()],
+                vec!["outer inner text".to_string()],
+                vec!["inner".to_string()],
+                vec!["a".to_string()],
+            ],
+            "{format}: {}",
+            math.data
+        );
+        assert!(math.data.contains("h:b::c"), "{format}: {}", math.data);
+
+        // `::` in an answer is where Anki puts the hint, and an image in a cloze
+        let cpp = find(&notes, "C++");
+        assert!(
+            cpp.data.starts_with("In C++, {{[h:vector;o:1] std }}")
+                || cpp.data.starts_with("In C++, {{[o:1;h:vector] std }}"),
+            "{format}: {}",
+            cpp.data
+        );
+        assert!(
+            cpp.data.contains("![](spares-media/images/my-diagram-"),
+            "{format}: {}",
+            cpp.data
+        );
     }
 }
 
@@ -310,6 +434,9 @@ async fn without_history_cards_are_new_but_keep_their_flags_and_states(_pool: Sq
     }
 }
 
+/// A card of a [`LegacyPackage`]: (id, note, deck, home deck, ord, queue, flags, data)
+type CardRow = (i64, i64, i64, i64, i64, i64, i64, String);
+
 /// An Anki package of the legacy schema, with note types, decks and media as JSON, built row by
 /// row.
 #[derive(Default)]
@@ -317,8 +444,7 @@ struct LegacyPackage {
     models: serde_json::Map<String, Value>,
     decks: serde_json::Map<String, Value>,
     notes: Vec<(i64, i64, String, String)>,
-    /// (id, note, deck, home deck, ord, queue, flags, data)
-    cards: Vec<(i64, i64, i64, i64, i64, i64, i64, String)>,
+    cards: Vec<CardRow>,
     /// (id = time in ms, card, ease, interval, type)
     revlog: Vec<(i64, i64, i64, i64, i64)>,
     media: Vec<(String, Vec<u8>)>,
