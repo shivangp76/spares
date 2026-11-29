@@ -285,6 +285,9 @@ pub mod note {
         pub note_tags: Vec<String>,
         /// The card's own tags, leaving out filtered tags (see [`crate::api::card_tags`]).
         pub card_tags: Vec<String>,
+        /// The keywords of the card's note.
+        #[serde(default)]
+        pub keywords: Vec<String>,
         pub stats: CardStats,
     }
 

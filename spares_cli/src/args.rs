@@ -256,6 +256,9 @@ pub(crate) enum TagCommands {
         id: Option<i64>,
         #[arg(short, long, required_unless_present = "id", conflicts_with = "id")]
         name: Option<String>,
+        /// Output format (JSON is the default)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
     },
     /// List tags
     List {
@@ -267,11 +270,14 @@ pub(crate) enum TagCommands {
         #[arg(long, conflicts_with_all = ["short", "tree"])]
         long: bool,
         /// Display results in short format
-        #[arg(long, conflicts_with_all = ["long", "tree"])]
+        #[arg(long, conflicts_with_all = ["long", "tree", "output_format"])]
         short: bool,
         /// Display results as a tree
-        #[arg(long, conflicts_with_all = ["long", "short"])]
+        #[arg(long, conflicts_with_all = ["long", "short", "output_format"])]
         tree: bool,
+        /// Output format (`json`)
+        #[arg(long, conflicts_with_all = ["short", "tree"])]
+        output_format: Option<JsonOutputFormat>,
     },
 }
 
@@ -325,7 +331,12 @@ pub(crate) enum NoteCommands {
         selector: NotesSelectorLocal,
     },
     /// Get a note
-    Get { id: NoteId },
+    Get {
+        id: NoteId,
+        /// Output format (`json`)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
+    },
     /// List notes
     List {
         #[arg(short, long)]
@@ -333,8 +344,11 @@ pub(crate) enum NoteCommands {
         #[arg(short, long)]
         limit: Option<usize>,
         /// Display notes as a graph
-        #[arg(long)]
+        #[arg(long, conflicts_with = "output_format")]
         graph: bool,
+        /// Output format (`json`)
+        #[arg(long, conflicts_with = "graph")]
+        output_format: Option<JsonOutputFormat>,
     },
     /// View notes matching a search query
     View(ViewNoteArgs),
@@ -475,6 +489,9 @@ pub(crate) enum CardCommands {
         id: Option<i64>,
         #[arg(short, long, required_unless_present = "id", conflicts_with = "id")]
         note_id: Option<NoteId>,
+        /// Output format (`json`)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
     },
     /// List cards
     List {
@@ -482,6 +499,9 @@ pub(crate) enum CardCommands {
         page: Option<usize>,
         #[arg(short, long)]
         limit: Option<usize>,
+        /// Output format (`json`)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
     },
     /// Show a card's review log and totals (card info)
     Reviews {
@@ -616,6 +636,9 @@ pub(crate) enum LinkCommands {
         /// Only notes with scores below this will be returned
         #[arg(short, long)]
         score_threshold: Score,
+        /// Output format (`json`)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
     },
 }
 
@@ -875,6 +898,9 @@ pub(crate) struct GoalArgs {
     /// Print the status as JSON
     #[arg(long)]
     pub(crate) json: bool,
+    /// Output format (`json`)
+    #[arg(long)]
+    pub(crate) output_format: Option<JsonOutputFormat>,
 }
 
 #[derive(Args, Debug)]
@@ -950,32 +976,63 @@ pub(crate) enum KeywordCommands {
     /// List all keywords
     List {
         /// Display only deduped keyword strings, one per line
-        #[arg(long)]
+        #[arg(long, conflicts_with = "output_format")]
         short: bool,
+        /// Output format (`json`)
+        #[arg(long, conflicts_with = "short")]
+        output_format: Option<JsonOutputFormat>,
     },
     /// Search for a keyword (returns best match)
-    Search { keyword: String },
+    Search {
+        keyword: String,
+        /// Output format (`json`)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
+    },
     /// Search for a keyword and show all matches ranked
-    Ranking { keyword: String },
+    Ranking {
+        keyword: String,
+        /// Output format (`json`)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
+    },
     /// Get unmatched keywords
-    Unmatched,
+    Unmatched {
+        /// Output format (`json`)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
+    },
     /// Get keywords associated with more than 1 note
-    Duplicate,
+    Duplicate {
+        /// Output format (`json`)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy, ValueEnum)]
+pub(crate) enum JsonOutputFormat {
+    Json,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, ValueEnum)]
 pub(crate) enum OutputFormat {
     RawFilepath,
     RenderedFilepath,
+    Json,
 }
 
 #[derive(Args, Debug)]
+#[expect(clippy::struct_excessive_bools)]
 pub(crate) struct SearchArgs {
-    /// What to print for each result: the path of its raw or its rendered file. With a host that
-    /// isn't the one on this machine, `rendered-filepath` prints the file's URL on that host, and
-    /// `raw-filepath` is an error, since the raw files are on that host's machine.
+    /// What to print for each result: `raw-filepath`, `rendered-filepath`, or `json`. With a host
+    /// that isn't the one on this machine, `rendered-filepath` prints the file's URL on that host,
+    /// and `raw-filepath` is an error, since the raw files are on that host's machine.
     #[arg(long, default_value = "raw-filepath")]
     pub(crate) output_format: OutputFormat,
+    /// Shorthand for `--output-format json`
+    #[arg(long, default_value_t = false)]
+    pub(crate) json: bool,
     /// The query, like `tag=spanish c.due<=today`. `--fields` lists the fields it can use, and
     /// `--examples` example queries.
     #[arg(required_unless_present_any = ["fields", "examples", "saved"])]
@@ -1124,24 +1181,75 @@ mod tests {
         let cli = Cli::try_parse_from(["spares", "card", "list"]).unwrap();
         match cli.command {
             Commands::Card(CardArgs {
-                command: CardCommands::List { page, limit },
+                command:
+                    CardCommands::List {
+                        page,
+                        limit,
+                        output_format,
+                    },
             }) => {
                 assert!(page.is_none());
                 assert!(limit.is_none());
+                assert!(output_format.is_none());
             }
             _ => panic!("expected card list"),
         }
-        let cli = Cli::try_parse_from(["spares", "card", "list", "--page", "2", "--limit", "50"])
-            .unwrap();
+        let cli = Cli::try_parse_from([
+            "spares",
+            "card",
+            "list",
+            "--page",
+            "2",
+            "--limit",
+            "50",
+            "--output-format",
+            "json",
+        ])
+        .unwrap();
         match cli.command {
             Commands::Card(CardArgs {
-                command: CardCommands::List { page, limit },
+                command:
+                    CardCommands::List {
+                        page,
+                        limit,
+                        output_format,
+                    },
             }) => {
                 assert_eq!(page, Some(2));
                 assert_eq!(limit, Some(50));
+                assert_eq!(output_format, Some(JsonOutputFormat::Json));
             }
             _ => panic!("expected card list"),
         }
+    }
+
+    #[test]
+    fn json_output_and_simulate_flags_parse() {
+        assert!(
+            Cli::try_parse_from(["spares", "note", "search", "foo", "--output-format", "json"])
+                .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from(["spares", "card", "search", "c.due<=today", "--json"]).is_ok()
+        );
+        assert!(Cli::try_parse_from(["spares", "goal", "--output-format", "json"]).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "spares",
+                "card",
+                "simulate",
+                "--retention",
+                "0.85,0.9,0.95",
+                "--days",
+                "365",
+                "--per-preset",
+                "--plain-fsrs",
+                "--new-cards-per-day",
+                "5",
+                "--json",
+            ])
+            .is_ok()
+        );
     }
 
     #[test]

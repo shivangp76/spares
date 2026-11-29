@@ -47,6 +47,9 @@ pub(crate) struct QueueArgs {
     /// Print the response as JSON, for scripts
     #[arg(long)]
     pub(crate) json: bool,
+    /// Output format (`json`)
+    #[arg(long)]
+    pub(crate) output_format: Option<crate::args::JsonOutputFormat>,
 }
 
 pub(crate) async fn print_queue_positions(
@@ -55,6 +58,7 @@ pub(crate) async fn print_queue_positions(
         match_query,
         limit,
         json,
+        output_format,
     }: QueueArgs,
     base_url: &str,
     client: &Client,
@@ -79,8 +83,8 @@ pub(crate) async fn print_queue_positions(
         .json()
         .await
         .map_err(|e| miette!("{}", e))?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&response).unwrap());
+    if json || output_format == Some(crate::args::JsonOutputFormat::Json) {
+        crate::json_output::print_json(&crate::json_output::QueuePositionJson::from(response));
         return Ok(());
     }
     // Schedulers that share a state id give it the same role, so the default's names do for

@@ -157,7 +157,10 @@ pub(crate) async fn handle(
             let _ = ensure_ok(response).await?;
             println!("Done");
         }
-        NoteCommands::Get { id } => {
+        NoteCommands::Get {
+            id,
+            output_format: _,
+        } => {
             let url = format!("{}/api/notes/{}", base_url, id.packed());
             let response = client
                 .get(&url)
@@ -165,12 +168,19 @@ pub(crate) async fn handle(
                 .await
                 .map_err(|e| miette!("{}", e))?;
             let response = ensure_ok(response).await?;
-            let mut note_response: NoteResponse =
+            let note_response: NoteResponse =
                 response.json().await.map_err(|e| miette!("{}", e))?;
-            note_response.linked_notes = None;
-            println!("{}", serde_json::to_string_pretty(&note_response).unwrap());
+            crate::json_output::print_json(&crate::json_output::NoteJson::from_response(
+                note_response,
+                base_url,
+            ));
         }
-        NoteCommands::List { page, limit, graph } => {
+        NoteCommands::List {
+            page,
+            limit,
+            graph,
+            output_format: _,
+        } => {
             let url = format!("{}/api/notes", base_url);
             let response = client
                 .get(url)
@@ -184,7 +194,11 @@ pub(crate) async fn handle(
             if graph {
                 chart(note_responses);
             } else {
-                println!("{}", serde_json::to_string_pretty(&note_responses).unwrap());
+                let items: Vec<crate::json_output::NoteJson> = note_responses
+                    .into_iter()
+                    .map(|n| crate::json_output::NoteJson::from_response(n, base_url))
+                    .collect();
+                crate::json_output::print_json(&items);
             }
         }
         NoteCommands::View(view_args) => {
@@ -195,11 +209,17 @@ pub(crate) async fn handle(
         NoteCommands::Search(SearchArgs {
             query,
             output_format,
+            json,
             fields: _,
             examples,
             explain,
             saved,
         }) => {
+            let output_format = if json {
+                crate::args::OutputFormat::Json
+            } else {
+                output_format
+            };
             // Clap requires a query unless `--fields`, `--examples` or `--saved` is given.
             let query = match (query, saved) {
                 (Some(query), _) => query,

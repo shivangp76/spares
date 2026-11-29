@@ -249,6 +249,7 @@ async fn card_matches(db: &SqlitePool, ids_sql: &str) -> Result<HashMap<CardId, 
         note_preview: String,
         note_tags: Json<Vec<String>>,
         card_tags: Json<Vec<String>>,
+        keywords: Json<Vec<String>>,
         interval_days: Option<f64>,
         reps: u32,
         lapses: u32,
@@ -266,6 +267,8 @@ async fn card_matches(db: &SqlitePool, ids_sql: &str) -> Result<HashMap<CardId, 
            COALESCE((SELECT JSON_GROUP_ARRAY(name) FROM (SELECT t.name FROM card_tag ct
              JOIN tag t ON t.id = ct.tag_id WHERE ct.card_id = c.id AND t.query IS NULL
              ORDER BY t.name)), '[]') AS card_tags,
+           COALESCE((SELECT JSON_GROUP_ARRAY(keyword) FROM (SELECT nk.keyword FROM note_keyword nk
+             WHERE nk.note_id = n.id ORDER BY nk.keyword)), '[]') AS keywords,
            CASE WHEN c.state != {NEW_CARD_STATE} THEN (c.due - latest.reviewed_at) / 86400.0 END AS interval_days,
            {} AS reps, {} AS lapses, latest.reviewed_at AS last_reviewed, latest.scheduler_name
         FROM card c LEFT JOIN note n ON n.id = c.note_id LEFT JOIN parser p ON n.parser_id = p.id
@@ -325,6 +328,7 @@ async fn card_matches(db: &SqlitePool, ids_sql: &str) -> Result<HashMap<CardId, 
             note_preview: preview,
             note_tags: row.note_tags.0,
             card_tags: row.card_tags.0,
+            keywords: row.keywords.0,
             stats: CardStats {
                 interval_days: row.interval_days,
                 reps: row.reps,

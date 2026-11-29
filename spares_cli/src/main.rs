@@ -9,6 +9,7 @@ mod goal;
 mod graph;
 mod history;
 mod import;
+mod json_output;
 mod keyword;
 #[cfg(feature = "language-tools")]
 mod language_tools;

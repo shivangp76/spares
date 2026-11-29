@@ -340,23 +340,30 @@ function M.note_id_number(letters)
 end
 
 local function resolve_path(note_id)
-  local letters = M.note_id_letters(note_id)
+  local letters = type(note_id) == 'string' and note_id or M.note_id_letters(note_id)
   if not letters then return nil end
-  local raw = run({ 'note', 'get', letters })
+  local raw = run({ 'note', 'get', letters, '--output-format', 'json' })
   if not raw then return nil end
   local ok, note = pcall(vim.fn.json_decode, raw)
-  if not ok or type(note) ~= 'table' or not note.parser_id then return nil end
+  if not ok or type(note) ~= 'table' then return nil end
 
-  local raw2 = run({ 'parser', 'list' })
-  if not raw2 then return nil end
-  local ok2, parser_rows = pcall(vim.fn.json_decode, raw2)
-  if not ok2 or type(parser_rows) ~= 'table' then return nil end
+  if type(note.raw_path) == 'string' and note.raw_path ~= '' then
+    return note.raw_path
+  end
 
-  local pname
-  for _, p in ipairs(parser_rows) do
-    if type(p) == 'table' and p.id == note.parser_id then
-      pname = p.name
-      break
+  local pname = note.parser_name
+  if not pname and note.parser_id then
+    local raw2 = run({ 'parser', 'list' })
+    if raw2 then
+      local ok2, parser_rows = pcall(vim.fn.json_decode, raw2)
+      if ok2 and type(parser_rows) == 'table' then
+        for _, p in ipairs(parser_rows) do
+          if type(p) == 'table' and p.id == note.parser_id then
+            pname = p.name
+            break
+          end
+        end
+      end
     end
   end
   if not pname then return nil end
@@ -412,9 +419,11 @@ function M.open()
 
   local path = resolve_path(res.note_id)
   if not path then
+    local id_label = type(res.note_id) == 'string'
+      and res.note_id
+      or (M.note_id_letters(res.note_id) or tostring(res.note_id))
     vim.notify(
-      'spares: could not resolve file path for note '
-        .. (M.note_id_letters(res.note_id) or tostring(res.note_id)),
+      'spares: could not resolve file path for note ' .. id_label,
       vim.log.levels.ERROR
     )
     return
