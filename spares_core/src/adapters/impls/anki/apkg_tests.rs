@@ -1168,3 +1168,54 @@ async fn writes_a_package_for_anki_to_check(_pool: SqlitePool) {
     .unwrap();
     std::fs::write(out, exported.bytes().unwrap()).unwrap();
 }
+
+/// How long a deck of `SPARES_APKG_BENCH_NOTES` notes (2000 by default) with 10 reviews a card
+/// takes to import:
+///
+/// ```sh
+/// cargo test --release -p spares_core --lib importing_a_large_deck -- --ignored --nocapture
+/// ```
+#[sqlx::test]
+#[ignore = "a benchmark"]
+async fn importing_a_large_deck(_pool: SqlitePool) {
+    let notes: i64 = std::env::var("SPARES_APKG_BENCH_NOTES")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(2000);
+    let mut package = LegacyPackage::new();
+    let day = 86_400_000;
+    for i in 1..=notes {
+        let front = format!("Question {i} with <b>bold</b> and \\(x^{i}\\)");
+        let back = format!("Answer {i}");
+        package.note(i, BASIC, &[front.as_str(), back.as_str()], &[0]);
+        for review in 0..10 {
+            package.revlog.push((
+                1_600_000_000_000 + i * 1000 + review * 3 * day,
+                i * 10,
+                if review == 2 { 1 } else { 3 },
+                1,
+                1,
+            ));
+        }
+    }
+    let package = package.build().await;
+    let pool = collection().await;
+    let start = std::time::Instant::now();
+    let response = import_apkg(&pool, &package, &ImportApkgOptions::default(), Utc::now())
+        .await
+        .unwrap();
+    let elapsed = start.elapsed();
+    assert_eq!(
+        (response.note_count, response.review_count),
+        (
+            usize::try_from(notes).unwrap(),
+            usize::try_from(notes * 10).unwrap()
+        )
+    );
+    #[expect(clippy::cast_precision_loss, reason = "a rate")]
+    let per_review = elapsed.as_secs_f64() * 1000.0 / (notes * 10) as f64;
+    println!(
+        "{notes} notes, {} reviews in {elapsed:?} ({per_review:.3} ms a review)",
+        notes * 10
+    );
+}
