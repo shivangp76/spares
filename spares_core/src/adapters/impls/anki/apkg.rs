@@ -21,8 +21,9 @@ fn default_true() -> bool {
 /// Options for importing an Anki `.apkg` archive.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ImportApkgOptions {
-    /// Replay each card's Anki review history and keep its suspended/buried state and desired
-    /// retention. When `false`, every imported card starts as new.
+    /// Replay each card's Anki review history, and keep its desired retention. When `false`,
+    /// every imported card starts as new. Either way, a card keeps its flag, and is suspended or
+    /// buried if it was in Anki.
     #[serde(default = "default_true")]
     pub with_history: bool,
     /// Optional tag added to every imported note (e.g. `"imported:anki"`).
@@ -74,6 +75,8 @@ mod native {
     use serde_json::Value;
     use sqlx::FromRow;
     use sqlx::SqlitePool;
+    use sqlx::sqlite::SqliteConnectOptions;
+    use sqlx::sqlite::SqlitePoolOptions;
     use zip::ZipArchive;
 
     use super::ImportApkgOptions;
@@ -121,12 +124,92 @@ mod native {
         }))
     }
 
+    /// What an Anki note type makes, as far as spares reads it.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(super) enum ModelKind {
+        /// Front and back fields, such as Basic and its variants, and custom note types
+        Normal,
+        /// `{{c1::...}}` clozes in its first field
+        Cloze,
+        /// Anki 23.10+'s Image Occlusion: shapes in its first field, the image in its second
+        ImageOcclusion,
+    }
+
+    /// Whether a note type of front and back fields has a card asking the back for the front.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(super) enum Reverse {
+        No,
+        Always,
+        /// Only if this field (by index) isn't empty, as Basic (optional reversed card)'s
+        /// `{{#Add Reverse}}...{{/Add Reverse}}` template
+        IfField(usize),
+    }
+
     #[derive(Clone, Debug)]
-    struct AnkiModel {
-        is_cloze: bool,
-        is_typed: bool,
-        is_reversed: bool,
-        optional_reverse_field: Option<usize>,
+    pub(super) struct AnkiModel {
+        pub(super) name: String,
+        pub(super) kind: ModelKind,
+        pub(super) is_typed: bool,
+        pub(super) reverse: Reverse,
+        /// Its card templates' front sides
+        pub(super) templates: usize,
+    }
+
+    /// Anki's `OriginalStockKind` of Image Occlusion, kept in a note type's config
+    const STOCK_KIND_IMAGE_OCCLUSION: u64 = 6;
+
+    impl AnkiModel {
+        /// The note type `name` with fields `field_names` and card templates whose front sides
+        /// are `qfmts`, which Anki marks as a cloze type if `is_cloze`, and whose original stock
+        /// kind is `stock_kind`.
+        pub(super) fn new(
+            name: &str,
+            is_cloze: bool,
+            stock_kind: u64,
+            field_names: &[String],
+            qfmts: &[String],
+        ) -> Self {
+            let is_image_occlusion = stock_kind == STOCK_KIND_IMAGE_OCCLUSION
+                || (qfmts.iter().any(|q| q.contains("{{cloze:Occlusion}}"))
+                    && field_names.first().is_some_and(|f| f == "Occlusion"));
+            let kind = if is_image_occlusion {
+                ModelKind::ImageOcclusion
+            } else if is_cloze || qfmts.iter().any(|q| q.contains("{{cloze:")) {
+                ModelKind::Cloze
+            } else {
+                ModelKind::Normal
+            };
+            let reverse = match (kind, qfmts) {
+                (ModelKind::Normal, [first, second, ..]) => {
+                    // A field the second card is conditional on, and the first isn't
+                    let condition = get_or_compile_regex(r"\{\{#([^}]+)\}\}")
+                        .ok()
+                        .and_then(|re| re.captures(second).ok().flatten())
+                        .and_then(|caps| caps.get(1).map(|m| m.as_str().trim().to_string()))
+                        .filter(|field| !first.contains(&format!("{{{{#{field}}}}}")));
+                    match condition.and_then(|c| field_names.iter().position(|f| *f == c)) {
+                        Some(index) => Reverse::IfField(index),
+                        None => Reverse::Always,
+                    }
+                }
+                _ => Reverse::No,
+            };
+            Self {
+                name: name.to_string(),
+                kind,
+                is_typed: qfmts.iter().any(|q| q.contains("{{type:")),
+                reverse,
+                templates: qfmts.len(),
+            }
+        }
+    }
+
+    /// An Anki deck: its name (`Parent::Child`), and whether it is a filtered deck, which holds
+    /// cards borrowed from their home decks for a while.
+    #[derive(Clone, Debug)]
+    struct AnkiDeck {
+        name: String,
+        is_filtered: bool,
     }
 
     #[derive(Debug, FromRow)]
@@ -142,6 +225,8 @@ mod native {
         id: i64,
         nid: i64,
         did: i64,
+        /// The home deck of a card in a filtered deck, else 0
+        odid: i64,
         ord: i64,
         queue: i64,
         flags: i64,
@@ -165,24 +250,23 @@ mod native {
             let compressed = read_zip_entry(&mut zip, "collection.anki21b", MAX_APKG_DB_SIZE)?;
             match decompress_zstd(&compressed, MAX_APKG_DB_SIZE) {
                 Ok(db) => (db, true),
+                // Anki writes a `collection.anki2` beside `collection.anki21b` too, but it only
+                // holds a note telling older versions to update, so it is no fallback.
+                Err(zstd_err) if has_entry(&mut zip, "collection.anki21") => {
+                    log::info!(
+                        "Reading collection.anki21, as collection.anki21b failed: {zstd_err}"
+                    );
+                    (
+                        read_zip_entry(&mut zip, "collection.anki21", MAX_APKG_DB_SIZE)?,
+                        false,
+                    )
+                }
                 Err(zstd_err) => {
-                    if has_entry(&mut zip, "collection.anki21") {
-                        (
-                            read_zip_entry(&mut zip, "collection.anki21", MAX_APKG_DB_SIZE)?,
-                            false,
-                        )
-                    } else if has_entry(&mut zip, "collection.anki2") {
-                        (
-                            read_zip_entry(&mut zip, "collection.anki2", MAX_APKG_DB_SIZE)?,
-                            false,
-                        )
-                    } else {
-                        return Err(adapter_error(format!(
-                            "This .apkg uses Anki's zstd-compressed format (collection.anki21b), \
-                             which needs `zstd` installed on PATH ({zstd_err}). Install `zstd`, \
-                             or re-export from Anki with \"Support older Anki versions\" enabled."
-                        )));
-                    }
+                    return Err(adapter_error(format!(
+                        "This .apkg uses Anki's zstd-compressed format (collection.anki21b), \
+                         which needs `zstd` installed on PATH ({zstd_err}). Install `zstd`, \
+                         or re-export from Anki with \"Support older Anki versions\" enabled."
+                    )));
                 }
             }
         } else if has_entry(&mut zip, "collection.anki21") {
@@ -288,9 +372,19 @@ mod native {
         Ok(out)
     }
 
-    /// Decodes Anki 23.10+'s protobuf `MediaEntries { repeated MediaEntry entries = 1; }`
-    /// where `MediaEntry { string name = 1; ... }`, returning index string -> filename.
-    pub(super) fn parse_media_protobuf(bytes: &[u8]) -> HashMap<String, String> {
+    /// A field of a protobuf message, as [`proto_fields`] reads it.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(super) enum ProtoValue<'a> {
+        Varint(u64),
+        /// A string, bytes or a message
+        Bytes(&'a [u8]),
+        /// A fixed-width number, which nothing here reads
+        Fixed,
+    }
+
+    /// The top-level fields of the protobuf message `buf`, as (field number, value), in order.
+    /// Stops at the first malformed field, keeping those before it.
+    pub(super) fn proto_fields(buf: &[u8]) -> Vec<(u64, ProtoValue<'_>)> {
         fn read_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
             let mut result = 0u64;
             let mut shift = 0u32;
@@ -305,94 +399,102 @@ mod native {
             }
             None
         }
-
-        fn skip_field(buf: &[u8], pos: &mut usize, wire_type: u64) -> Option<()> {
-            match wire_type {
-                0 => {
-                    read_varint(buf, pos)?;
-                }
-                1 => {
-                    *pos = pos.checked_add(8)?;
-                    if *pos > buf.len() {
-                        return None;
-                    }
-                }
-                2 => {
-                    let len = usize::try_from(read_varint(buf, pos)?).ok()?;
-                    *pos = pos.checked_add(len)?;
-                    if *pos > buf.len() {
-                        return None;
-                    }
-                }
-                5 => {
-                    *pos = pos.checked_add(4)?;
-                    if *pos > buf.len() {
-                        return None;
-                    }
-                }
-                _ => return None,
-            }
-            Some(())
+        fn take<'a>(buf: &'a [u8], pos: &mut usize, len: usize) -> Option<&'a [u8]> {
+            let end = pos.checked_add(len)?;
+            let bytes = buf.get(*pos..end)?;
+            *pos = end;
+            Some(bytes)
         }
 
-        fn parse_entry_name(buf: &[u8]) -> Option<String> {
-            let mut pos = 0;
-            while pos < buf.len() {
-                let tag = read_varint(buf, &mut pos)?;
-                let field_num = tag >> 3;
-                let wire_type = tag & 0x7;
-                if field_num == 1 && wire_type == 2 {
-                    let len = usize::try_from(read_varint(buf, &mut pos)?).ok()?;
-                    let end = pos.checked_add(len)?;
-                    if end > buf.len() {
-                        return None;
-                    }
-                    return String::from_utf8(buf[pos..end].to_vec()).ok();
-                }
-                skip_field(buf, &mut pos, wire_type)?;
-            }
-            None
-        }
-
-        let mut map = HashMap::new();
+        let mut fields = Vec::new();
         let mut pos = 0;
-        let mut idx = 0usize;
-        while pos < bytes.len() {
-            let Some(tag) = read_varint(bytes, &mut pos) else {
+        while pos < buf.len() {
+            let Some(tag) = read_varint(buf, &mut pos) else {
                 break;
             };
-            let field_num = tag >> 3;
-            let wire_type = tag & 0x7;
-            if field_num == 1 && wire_type == 2 {
-                let Some(len) = read_varint(bytes, &mut pos).and_then(|l| usize::try_from(l).ok())
-                else {
-                    break;
-                };
-                let Some(end) = pos.checked_add(len) else {
-                    break;
-                };
-                if end > bytes.len() {
-                    break;
-                }
-                if let Some(name) = parse_entry_name(&bytes[pos..end]) {
-                    map.insert(idx.to_string(), name);
-                }
-                idx += 1;
-                pos = end;
-            } else if skip_field(bytes, &mut pos, wire_type).is_none() {
+            let value = match tag & 0x7 {
+                0 => read_varint(buf, &mut pos).map(ProtoValue::Varint),
+                1 => take(buf, &mut pos, 8).map(|_| ProtoValue::Fixed),
+                2 => read_varint(buf, &mut pos)
+                    .and_then(|len| usize::try_from(len).ok())
+                    .and_then(|len| take(buf, &mut pos, len))
+                    .map(ProtoValue::Bytes),
+                5 => take(buf, &mut pos, 4).map(|_| ProtoValue::Fixed),
+                _ => None,
+            };
+            let Some(value) = value else {
                 break;
+            };
+            fields.push((tag >> 3, value));
+        }
+        fields
+    }
+
+    /// The varint field `number` of the protobuf message `buf`, 0 (proto3's default) if absent.
+    fn proto_varint(buf: &[u8], number: u64) -> u64 {
+        proto_fields(buf)
+            .into_iter()
+            .rev()
+            .find_map(|(n, value)| match value {
+                ProtoValue::Varint(v) if n == number => Some(v),
+                _ => None,
+            })
+            .unwrap_or(0)
+    }
+
+    /// The string field `number` of the protobuf message `buf`, if present.
+    fn proto_string(buf: &[u8], number: u64) -> Option<String> {
+        proto_fields(buf)
+            .into_iter()
+            .rev()
+            .find_map(|(n, value)| match value {
+                ProtoValue::Bytes(bytes) if n == number => {
+                    Some(String::from_utf8_lossy(bytes).into_owned())
+                }
+                _ => None,
+            })
+    }
+
+    /// Decodes Anki 23.10+'s protobuf `MediaEntries { repeated MediaEntry entries = 1; }`
+    /// where `MediaEntry { string name = 1; ... }`, returning index string -> filename.
+    pub(super) fn parse_media_protobuf(bytes: &[u8]) -> HashMap<String, String> {
+        let mut map = HashMap::new();
+        let entries = proto_fields(bytes)
+            .into_iter()
+            .filter_map(|(n, value)| match value {
+                ProtoValue::Bytes(entry) if n == 1 => Some(entry),
+                _ => None,
+            });
+        for (idx, entry) in entries.enumerate() {
+            if let Some(name) = proto_string(entry, 1) {
+                map.insert(idx.to_string(), name);
             }
         }
         map
     }
 
+    /// Whether the collection has the table `name`: Anki 2.1.28+ keeps note types and decks in
+    /// tables of their own (`notetypes`, `fields`, `templates`, `decks`), older versions as JSON
+    /// in `col`.
+    async fn has_table(pool: &SqlitePool, name: &str) -> Result<bool, Error> {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+        )
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .map(|count| count > 0)
+        .map_err(|e| Error::Sqlx { source: e })
+    }
+
     async fn load_models(pool: &SqlitePool) -> Result<HashMap<i64, AnkiModel>, Error> {
-        // Newer Anki 2.1.28+ stores note types in `notetypes`, `fields`, `templates`.
-        let from_tables: Result<Vec<(i64, String, Vec<u8>)>, sqlx::Error> =
-            sqlx::query_as("SELECT id, name, config FROM notetypes")
-                .fetch_all(pool)
-                .await;
-        if let Ok(notetypes) = from_tables {
+        let sqlx_error = |e| Error::Sqlx { source: e };
+        if has_table(pool, "notetypes").await? {
+            let notetypes: Vec<(i64, String, Vec<u8>)> =
+                sqlx::query_as("SELECT id, name, config FROM notetypes")
+                    .fetch_all(pool)
+                    .await
+                    .map_err(sqlx_error)?;
             let mut models = HashMap::new();
             for (id, name, config) in notetypes {
                 let field_names: Vec<String> =
@@ -400,52 +502,35 @@ mod native {
                         .bind(id)
                         .fetch_all(pool)
                         .await
-                        .unwrap_or_default();
-                let tmpl_rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
-                    "SELECT name, config FROM templates WHERE ntid = ? ORDER BY ord",
-                )
-                .bind(id)
-                .fetch_all(pool)
-                .await
-                .unwrap_or_default();
-                // Protobuf NotetypeConfig: field 1 (tag 0x08) is Kind (0 = Normal, 1 = Cloze)
-                let config_cloze = config.windows(2).any(|w| w == [0x08, 0x01]);
-                let tmpl_text: String = tmpl_rows
+                        .map_err(sqlx_error)?;
+                let template_configs: Vec<Vec<u8>> =
+                    sqlx::query_scalar("SELECT config FROM templates WHERE ntid = ? ORDER BY ord")
+                        .bind(id)
+                        .fetch_all(pool)
+                        .await
+                        .map_err(sqlx_error)?;
+                // `Notetype.Config`: `kind` (1, `KIND_CLOZE` = 1), `original_stock_kind` (9).
+                // `Notetype.Template.Config`: `q_format` (1).
+                let qfmts: Vec<String> = template_configs
                     .iter()
-                    .map(|(_, c)| String::from_utf8_lossy(c).into_owned())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let is_cloze = config_cloze
-                    || tmpl_text.contains("{{cloze:")
-                    || name.to_ascii_lowercase().contains("cloze");
-                let is_typed = tmpl_text.contains("{{type:");
-                let is_reversed = !is_cloze && tmpl_rows.len() >= 2;
-                let optional_reverse_field = if is_reversed
-                    && name.to_ascii_lowercase().contains("optional")
-                    && field_names.len() >= 3
-                {
-                    Some(2)
-                } else {
-                    None
-                };
-                models.insert(
-                    id,
-                    AnkiModel {
-                        is_cloze,
-                        is_typed,
-                        is_reversed,
-                        optional_reverse_field,
-                    },
+                    .map(|c| proto_string(c, 1).unwrap_or_default())
+                    .collect();
+                let model = AnkiModel::new(
+                    &name,
+                    proto_varint(&config, 1) == 1,
+                    proto_varint(&config, 9),
+                    &field_names,
+                    &qfmts,
                 );
+                models.insert(id, model);
             }
             return Ok(models);
         }
 
-        // Classic Anki schema: JSON in `col.models`.
         let raw: String = sqlx::query_scalar("SELECT models FROM col")
             .fetch_one(pool)
             .await
-            .map_err(|e| Error::Sqlx { source: e })?;
+            .map_err(sqlx_error)?;
         let parsed: Map<String, Value> = serde_json::from_str(&raw).unwrap_or_default();
         let mut models = HashMap::new();
         for (id_str, model) in parsed {
@@ -456,51 +541,52 @@ mod native {
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let model_type = model.get("type").and_then(Value::as_i64).unwrap_or(0);
-            let tmpls = model
-                .get("tmpls")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let qfmts: Vec<&str> = tmpls
-                .iter()
-                .filter_map(|t| t.get("qfmt").and_then(Value::as_str))
-                .collect();
-            let is_cloze = model_type == 1 || qfmts.iter().any(|q| q.contains("{{cloze:"));
-            let is_typed = qfmts.iter().any(|q| q.contains("{{type:"));
-            let is_reversed = !is_cloze && tmpls.len() >= 2;
-            let field_count = model
-                .get("flds")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            let optional_reverse_field = if is_reversed
-                && name.to_ascii_lowercase().contains("optional")
-                && field_count >= 3
-            {
-                Some(2)
-            } else {
-                None
+            let strings = |key: &str, inner: &str| -> Vec<String> {
+                model
+                    .get(key)
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|t| {
+                        t.get(inner)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
+                    })
+                    .collect()
             };
-            models.insert(
-                id,
-                AnkiModel {
-                    is_cloze,
-                    is_typed,
-                    is_reversed,
-                    optional_reverse_field,
-                },
+            let model = AnkiModel::new(
+                name,
+                model.get("type").and_then(Value::as_i64) == Some(1),
+                model
+                    .get("originalStockKind")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                &strings("flds", "name"),
+                &strings("tmpls", "qfmt"),
             );
+            models.insert(id, model);
         }
         Ok(models)
     }
 
-    async fn load_decks(pool: &SqlitePool) -> Result<HashMap<i64, String>, Error> {
-        let from_table: Result<Vec<(i64, String)>, sqlx::Error> =
-            sqlx::query_as("SELECT id, name FROM decks")
-                .fetch_all(pool)
-                .await;
-        if let Ok(rows) = from_table {
-            return Ok(rows.into_iter().collect());
+    async fn load_decks(pool: &SqlitePool) -> Result<HashMap<i64, AnkiDeck>, Error> {
+        if has_table(pool, "decks").await? {
+            let rows: Vec<(i64, String, Vec<u8>)> =
+                sqlx::query_as("SELECT id, name, kind FROM decks")
+                    .fetch_all(pool)
+                    .await
+                    .map_err(|e| Error::Sqlx { source: e })?;
+            return Ok(rows
+                .into_iter()
+                .map(|(id, name, kind)| {
+                    // `Deck.kind` is a oneof of `normal` (1) and `filtered` (2), and a name's
+                    // levels are separated by `\x1f`.
+                    let is_filtered = proto_fields(&kind).iter().any(|(n, _)| *n == 2);
+                    let name = name.replace('\u{1f}', "::");
+                    (id, AnkiDeck { name, is_filtered })
+                })
+                .collect());
         }
         let raw: String = sqlx::query_scalar("SELECT decks FROM col")
             .fetch_one(pool)
@@ -513,7 +599,14 @@ mod native {
                 id_str.parse::<i64>(),
                 deck.get("name").and_then(Value::as_str),
             ) {
-                decks.insert(id, name.to_string());
+                let is_filtered = deck.get("dyn").and_then(Value::as_i64).unwrap_or(0) != 0;
+                decks.insert(
+                    id,
+                    AnkiDeck {
+                        name: name.to_string(),
+                        is_filtered,
+                    },
+                );
             }
         }
         Ok(decks)
@@ -804,15 +897,24 @@ mod native {
         ord_to_order: HashMap<i64, u32>,
     }
 
+    /// Why a note of the package isn't imported
+    enum Skipped {
+        /// The note Anki writes into the `collection.anki2` of a package in a newer format, which
+        /// tells older versions to update
+        Placeholder,
+        /// Said in a warning
+        Because(String),
+    }
+
     #[allow(clippy::too_many_lines)]
     fn convert_note(
         row: &ApkgNoteRow,
         model: Option<&AnkiModel>,
         note_cards: &[&ApkgCardRow],
-        decks: &HashMap<i64, String>,
+        decks: &HashMap<i64, AnkiDeck>,
         extra_tag: Option<&str>,
         media: &mut MediaStore<'_>,
-    ) -> Option<ConvertedNote> {
+    ) -> Result<ConvertedNote, Skipped> {
         let raw_fields: Vec<&str> = row.flds.split('\u{1f}').collect();
         let mut fields = Vec::with_capacity(raw_fields.len());
         let mut tts_settings = Vec::new();
@@ -823,18 +925,22 @@ mod native {
         }
 
         let first_field = fields.first().map_or("", String::as_str);
-        // Skip Anki 2.1 compatibility placeholder note when someone exports an empty/stub anki2.
         if first_field.contains("Please update to the latest Anki version") {
-            return None;
+            return Err(Skipped::Placeholder);
         }
 
         let has_anki_cloze = first_field.contains("{{c") && first_field.contains("::");
-        let is_cloze = model.is_some_and(|m| m.is_cloze) || has_anki_cloze;
+        let is_cloze = model.is_some_and(|m| m.kind != ModelKind::Normal) || has_anki_cloze;
 
         let (note_data, ord_to_order) = if is_cloze {
             let (mut body, orders) = convert_anki_clozes(first_field);
             if orders.is_empty() {
-                return None;
+                return Err(Skipped::Because(format!(
+                    "Skipped Anki note {}: its note type `{}` is a cloze type, but its first field \
+                     has no clozes",
+                    row.id,
+                    model.map_or("?", |m| m.name.as_str())
+                )));
             }
             let extras: Vec<&str> = fields
                 .iter()
@@ -856,22 +962,35 @@ mod native {
             (body, map)
         } else {
             let front = first_field;
-            let optional_rev_idx = model.and_then(|m| m.optional_reverse_field);
+            let reverse = model.map_or(Reverse::No, |m| m.reverse);
+            let condition_field = match reverse {
+                Reverse::IfField(index) => Some(index),
+                Reverse::No | Reverse::Always => None,
+            };
             let back_parts: Vec<&str> = fields
                 .iter()
                 .enumerate()
                 .skip(1)
-                .filter(|(idx, s)| !s.is_empty() && Some(*idx) != optional_rev_idx)
+                .filter(|(idx, s)| !s.is_empty() && Some(*idx) != condition_field)
                 .map(|(_, s)| s.as_str())
                 .collect();
             let back = back_parts.join("\n\n");
             if front.is_empty() && back.is_empty() {
-                return None;
+                return Err(Skipped::Because(format!(
+                    "Skipped Anki note {}: its fields are empty",
+                    row.id
+                )));
             }
-            let has_reverse = model.is_some_and(|m| m.is_reversed)
-                && (optional_rev_idx
-                    .is_none_or(|idx| fields.get(idx).is_some_and(|s| !s.is_empty()))
-                    || note_cards.iter().any(|c| c.ord > 0));
+            // Anki made the reverse card, or would: a package without scheduling may still have
+            // every card
+            let has_reverse = match reverse {
+                Reverse::No => false,
+                Reverse::Always => true,
+                Reverse::IfField(index) => {
+                    fields.get(index).is_some_and(|s| !s.is_empty())
+                        || note_cards.iter().any(|c| c.ord > 0)
+                }
+            };
             let is_typed = model.is_some_and(|m| m.is_typed);
             if back.is_empty() {
                 (format!("{{{{[o:1] {front} }}}}"), HashMap::from([(0, 1)]))
@@ -905,16 +1024,21 @@ mod native {
         for raw_tag in row.tags.split_whitespace() {
             push_tag(raw_tag);
         }
-        // Map deck names (skipping Default and spares) to tags.
-        let mut deck_ids: Vec<i64> = note_cards.iter().map(|c| c.did).collect();
+        // Map deck names (skipping Default and spares) to tags. A card in a filtered deck is there
+        // for a while, so its home deck counts.
+        let mut deck_ids: Vec<i64> = note_cards
+            .iter()
+            .map(|c| if c.odid != 0 { c.odid } else { c.did })
+            .collect();
         deck_ids.sort_unstable();
         deck_ids.dedup();
         for did in deck_ids {
-            if let Some(deck_name) = decks.get(&did)
-                && !deck_name.eq_ignore_ascii_case("default")
-                && !deck_name.eq_ignore_ascii_case("spares")
+            if let Some(deck) = decks.get(&did)
+                && !deck.is_filtered
+                && !deck.name.eq_ignore_ascii_case("default")
+                && !deck.name.eq_ignore_ascii_case("spares")
             {
-                push_tag(deck_name);
+                push_tag(&deck.name);
             }
         }
         if let Some(tag) = extra_tag {
@@ -931,7 +1055,7 @@ mod native {
         }
 
         let all_suspended = !note_cards.is_empty() && note_cards.iter().all(|c| c.queue == -1);
-        Some(ConvertedNote {
+        Ok(ConvertedNote {
             anki_note_id: row.id,
             request: CreateNoteRequest {
                 data: note_data,
@@ -989,7 +1113,16 @@ mod native {
         options: &ImportApkgOptions,
         at: DateTime<Utc>,
     ) -> Result<ImportApkgResponse, Error> {
-        let anki_pool = SqlitePool::connect(&format!("sqlite://{}", anki_db_path.display()))
+        // Anki's own collation, which the indexes of its newer tables name, so SQLite refuses to
+        // read them without it
+        let options_sqlite = SqliteConnectOptions::new()
+            .filename(anki_db_path)
+            .collation("unicase", |a: &str, b: &str| {
+                a.to_lowercase().cmp(&b.to_lowercase())
+            });
+        let anki_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options_sqlite)
             .await
             .map_err(|e| Error::Sqlx { source: e })?;
 
@@ -1002,7 +1135,7 @@ mod native {
                 .await
                 .map_err(|e| Error::Sqlx { source: e })?;
         let card_rows: Vec<ApkgCardRow> = sqlx::query_as(
-            "SELECT id, nid, did, ord, queue, flags, data FROM cards ORDER BY nid ASC, ord ASC, id ASC",
+            "SELECT id, nid, did, odid, ord, queue, flags, data FROM cards ORDER BY nid ASC, ord ASC, id ASC",
         )
         .fetch_all(&anki_pool)
         .await
@@ -1026,24 +1159,52 @@ mod native {
 
         let mut converted = Vec::new();
         let mut skipped_notes = 0usize;
+        let mut placeholders = 0usize;
+        let mut note_warnings = Vec::new();
+        let mut warned_models = HashSet::new();
         for row in &note_rows {
             let note_cards = cards_by_note.get(&row.id).map_or(&[][..], Vec::as_slice);
-            if let Some(note) = convert_note(
+            let model = models.get(&row.mid);
+            if let Some(model) = model
+                && model.kind == ModelKind::Normal
+                && model.templates > 2
+                && warned_models.insert(row.mid)
+            {
+                note_warnings.push(format!(
+                    "The note type `{}` has {} card templates, and spares makes at most two cards \
+                     of its notes: their first field as the front and the others as the back, \
+                     and the reverse",
+                    model.name, model.templates
+                ));
+            }
+            match convert_note(
                 row,
-                models.get(&row.mid),
+                model,
                 note_cards,
                 &decks,
                 options.tag.as_deref(),
                 &mut media,
             ) {
-                converted.push(note);
-            } else {
-                skipped_notes += 1;
+                Ok(note) => converted.push(note),
+                Err(Skipped::Placeholder) => placeholders += 1,
+                Err(Skipped::Because(warning)) => {
+                    skipped_notes += 1;
+                    note_warnings.push(warning);
+                }
             }
+        }
+        if placeholders > 0 && placeholders == note_rows.len() {
+            anki_pool.close().await;
+            return Err(adapter_error(
+                "This .apkg only holds Anki's note asking to update Anki: the notes are in a \
+                 collection file spares can't read. Export the deck again from Anki with \
+                 \"Support older Anki versions\" enabled.",
+            ));
         }
 
         let media_count = media.stored.len();
-        let mut warnings = media.warnings;
+        let mut warnings = note_warnings;
+        warnings.extend(media.warnings);
         if converted.is_empty() {
             anki_pool.close().await;
             return Ok(ImportApkgResponse {
@@ -1148,9 +1309,6 @@ mod native {
                     .map_err(|e| Error::Sqlx { source: e })?;
             card_count += spares_cards.len();
 
-            if !options.with_history {
-                continue;
-            }
             let by_order: BTreeMap<u32, &Card> =
                 spares_cards.iter().map(|c| (c.order, c)).collect();
             let anki_cards = cards_by_note
@@ -1166,24 +1324,57 @@ mod native {
                     continue;
                 };
 
+                // Reviews first: a card is suspended or buried after them, as in Anki
+                if options.with_history {
+                    let revlog_rows: Vec<DbRevLogRow> =
+                        sqlx::query_as("SELECT * FROM revlog WHERE cid = ? ORDER BY id ASC")
+                            .bind(anki_card.id)
+                            .fetch_all(&anki_pool)
+                            .await
+                            .map_err(|e| Error::Sqlx { source: e })?;
+                    match parse_anki_revlog_rows(&revlog_rows, card.id) {
+                        Ok(reviews) => {
+                            for (rating_submission, reviewed_at) in reviews {
+                                submit_study_action(
+                                    db,
+                                    SubmitStudyActionRequest {
+                                        scheduler_name: "fsrs".to_string(),
+                                        action: StudyAction::Rate(rating_submission),
+                                        action_id: Some(crate::api::review::new_action_id()),
+                                    },
+                                    reviewed_at,
+                                )
+                                .await?;
+                                review_count += 1;
+                            }
+                        }
+                        Err(e) => warnings.push(format!(
+                            "Skipped reviews for Anki card {}: {e}",
+                            anki_card.id
+                        )),
+                    }
+                }
+
+                // A card's desired retention comes with its reviews (Anki writes its preset's
+                // into a card it schedules); its flag, and whether it's suspended or buried, are
+                // the card's own, kept either way.
                 let card_data: Value = serde_json::from_str(&anki_card.data).unwrap_or(Value::Null);
                 let desired_retention = card_data
                     .get("dr")
                     .and_then(Value::as_f64)
-                    .filter(|dr| (0.7..=0.99).contains(dr));
+                    .filter(|dr| options.with_history && (0.7..=0.99).contains(dr))
+                    .filter(|dr| (dr - DEFAULT_DESIRED_RETENTION).abs() > 1e-9);
                 let special_state = match anki_card.queue {
                     -1 => Some(Some(SpecialStateUpdate::Suspended)),
-                    -2 => Some(Some(SpecialStateUpdate::Buried)),
+                    // Buried with its siblings (-2) or by hand (-3)
+                    -2 | -3 => Some(Some(SpecialStateUpdate::Buried)),
                     _ => None,
                 };
                 let flag = u8::try_from(anki_card.flags & 7)
                     .ok()
                     .and_then(crate::model::CardFlag::from_u8)
                     .filter(|f| *f != crate::model::CardFlag::None);
-                if desired_retention.is_some_and(|dr| (dr - DEFAULT_DESIRED_RETENTION).abs() > 1e-9)
-                    || special_state.is_some()
-                    || flag.is_some()
-                {
+                if desired_retention.is_some() || special_state.is_some() || flag.is_some() {
                     update_cards(
                         db,
                         UpdateCardsRequest {
@@ -1194,38 +1385,10 @@ mod native {
                             flag,
                             tags: UpdateTags::None,
                         },
-                        card.created_at,
+                        at,
                         false,
                     )
                     .await?;
-                }
-
-                let revlog_rows: Vec<DbRevLogRow> =
-                    sqlx::query_as("SELECT * FROM revlog WHERE cid = ? ORDER BY id ASC")
-                        .bind(anki_card.id)
-                        .fetch_all(&anki_pool)
-                        .await
-                        .map_err(|e| Error::Sqlx { source: e })?;
-                match parse_anki_revlog_rows(&revlog_rows, card.id) {
-                    Ok(reviews) => {
-                        for (rating_submission, reviewed_at) in reviews {
-                            submit_study_action(
-                                db,
-                                SubmitStudyActionRequest {
-                                    scheduler_name: "fsrs".to_string(),
-                                    action: StudyAction::Rate(rating_submission),
-                                    action_id: Some(crate::api::review::new_action_id()),
-                                },
-                                reviewed_at,
-                            )
-                            .await?;
-                            review_count += 1;
-                        }
-                    }
-                    Err(e) => warnings.push(format!(
-                        "Skipped reviews for Anki card {}: {e}",
-                        anki_card.id
-                    )),
                 }
             }
         }
@@ -1260,6 +1423,93 @@ mod native {
                 "The capital of {{[o:1;h:country] France }} is {{[o:2] Paris }} and $e^{i\\pi} = {{[o:1] -1 }}$"
             );
             assert_eq!(orders, vec![1, 2]);
+        }
+
+        #[test]
+        fn note_type_kinds_come_from_their_config_not_bytes_that_look_like_it() {
+            // A `Notetype.Config` of a normal note type: `css` (3), then `reqs` (8), whose
+            // `CardRequirement { card_ord = 1 }` is the bytes `08 01` of a cloze type's `kind`
+            let mut normal = vec![0x1A, 0x03, b'c', b's', b's'];
+            normal.extend([0x42, 0x02, 0x08, 0x01]);
+            assert_eq!(proto_varint(&normal, 1), 0);
+            let cloze = [0x08, 0x01, 0x1A, 0x00];
+            assert_eq!(proto_varint(&cloze, 1), 1);
+            // `original_stock_kind` (9)
+            assert_eq!(proto_varint(&[0x48, 0x06], 9), STOCK_KIND_IMAGE_OCCLUSION);
+            // Cut short: the fields before are kept
+            assert_eq!(proto_fields(&[0x08, 0x01, 0x12, 0x05, b'a']).len(), 1);
+            assert!(proto_fields(&[0xFF]).is_empty());
+
+            let names = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+            let basic = AnkiModel::new(
+                "Basic",
+                false,
+                1,
+                &names(&["Front", "Back"]),
+                &names(&["{{Front}}"]),
+            );
+            assert_eq!(
+                (basic.kind, basic.reverse),
+                (ModelKind::Normal, Reverse::No)
+            );
+            let reversed = AnkiModel::new(
+                "Basic (and reversed card)",
+                false,
+                2,
+                &names(&["Front", "Back"]),
+                &names(&["{{Front}}", "{{Back}}"]),
+            );
+            assert_eq!(reversed.reverse, Reverse::Always);
+            let optional = AnkiModel::new(
+                "Basic (optional reversed card)",
+                false,
+                3,
+                &names(&["Front", "Back", "Add Reverse"]),
+                &names(&["{{Front}}", "{{#Add Reverse}}{{Back}}{{/Add Reverse}}"]),
+            );
+            assert_eq!(optional.reverse, Reverse::IfField(2));
+            // Both cards conditional on the same field: no field decides the reverse alone
+            let both = AnkiModel::new(
+                "Both",
+                false,
+                0,
+                &names(&["Front", "Back", "Show"]),
+                &names(&["{{#Show}}{{Front}}{{/Show}}", "{{#Show}}{{Back}}{{/Show}}"]),
+            );
+            assert_eq!(both.reverse, Reverse::Always);
+            let typed = AnkiModel::new(
+                "Basic (type in the answer)",
+                false,
+                4,
+                &names(&["Front", "Back"]),
+                &names(&["{{Front}}\n\n{{type:Back}}"]),
+            );
+            assert!(typed.is_typed);
+            let cloze = AnkiModel::new(
+                "My cloze",
+                false,
+                0,
+                &names(&["Text"]),
+                &names(&["{{cloze:Text}}"]),
+            );
+            assert_eq!((cloze.kind, cloze.reverse), (ModelKind::Cloze, Reverse::No));
+            let occlusion = AnkiModel::new(
+                "Image Occlusion",
+                true,
+                STOCK_KIND_IMAGE_OCCLUSION,
+                &names(&["Occlusion", "Image", "Header", "Back Extra", "Comments"]),
+                &names(&["<div>{{cloze:Occlusion}}</div>"]),
+            );
+            assert_eq!(occlusion.kind, ModelKind::ImageOcclusion);
+            // A renamed copy, whose stock kind Anki may not have kept
+            let renamed = AnkiModel::new(
+                "My occlusions",
+                true,
+                0,
+                &names(&["Occlusion", "Image"]),
+                &names(&["<div>{{cloze:Occlusion}}</div>"]),
+            );
+            assert_eq!(renamed.kind, ModelKind::ImageOcclusion);
         }
 
         #[test]

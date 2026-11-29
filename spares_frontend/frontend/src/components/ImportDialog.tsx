@@ -482,10 +482,11 @@ export default function ImportDialog({
                     }
                   />
                   <span>
-                    Import review history and card states
+                    Import review history
                     <span style={hint}>
-                      Replays Anki reviews into FSRS and preserves suspended or
-                      buried cards. Uncheck to import every card as new.
+                      Replays Anki reviews into FSRS. Uncheck to import every
+                      card as new. Either way, cards keep their flags and stay
+                      suspended or buried.
                     </span>
                   </span>
                 </label>

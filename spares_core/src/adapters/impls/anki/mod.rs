@@ -48,6 +48,8 @@ use crate::parsers::get_cards;
 
 mod api;
 pub mod apkg;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod apkg_tests;
 pub mod backend;
 mod database;
 pub use database::AnkiNote;
