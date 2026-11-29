@@ -88,6 +88,12 @@ pub(crate) async fn import_apkg_file(
         res.media_count,
         path.display()
     );
+    if res.duplicate_notes > 0 {
+        println!(
+            "Left out {} note(s) imported from it before.",
+            res.duplicate_notes
+        );
+    }
     if res.skipped_notes > 0 {
         println!("Skipped {} note(s).", res.skipped_notes);
     }

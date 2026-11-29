@@ -42,6 +42,10 @@ function apkgSummary(imported: ImportApkgResponse, name: string): string {
   ];
   if (imported.parsers_added.length > 0)
     parts.push(`Added the parser(s) ${tagList(imported.parsers_added)}.`);
+  if (imported.duplicate_notes > 0)
+    parts.push(
+      `Left out ${imported.duplicate_notes} note(s) imported from it before.`,
+    );
   if (imported.skipped_notes > 0)
     parts.push(`Skipped ${imported.skipped_notes} note(s).`);
   if (imported.warnings.length > 0)

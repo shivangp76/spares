@@ -175,13 +175,64 @@ async fn every_stock_note_type_imports_from_every_format(_pool: SqlitePool) {
             reversed.data
         );
         // Each note keeps where it came from
+        // Each note keeps where it came from, but isn't linked to an Anki the `anki` branch
+        // follows (`anki-note-id`)
         for note in &notes {
             assert!(
-                note.custom_data.get("anki-note-id").is_some(),
+                note.custom_data.get("anki-apkg-note-id").is_some()
+                    && note.custom_data.get("anki-guid").is_some()
+                    && note.custom_data.get("anki-note-id").is_none(),
                 "{format}: {note:?}"
             );
         }
     }
+}
+
+#[sqlx::test]
+async fn importing_a_package_again_leaves_out_the_notes_it_imported(_pool: SqlitePool) {
+    let pool = collection().await;
+    let options = ImportApkgOptions::default();
+    let first = import_apkg(&pool, EVERYTHING, &options, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!((first.note_count, first.duplicate_notes), (11, 0));
+    // The same notes, from another export of the same collection
+    let again = import_apkg(&pool, EVERYTHING_NO_SCHEDULING, &options, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(
+        (again.note_count, again.card_count, again.duplicate_notes),
+        (0, 0, 11),
+        "{again:?}"
+    );
+    assert!(again.event_ids.is_empty(), "{again:?}");
+    assert_eq!(notes(&pool).await.len(), 11);
+
+    // A deck of new notes and one imported before
+    let mut package = LegacyPackage::new();
+    package.note(1, BASIC, &["front", "back"], &[0]);
+    let package = package.build().await;
+    let once = import_apkg(&pool, &package, &options, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!((once.note_count, once.duplicate_notes), (1, 0));
+    let twice = import_apkg(&pool, &package, &options, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!((twice.note_count, twice.duplicate_notes), (0, 1));
+    // A dry run says so too
+    let dry = import_apkg(
+        &pool,
+        &package,
+        &ImportApkgOptions {
+            dry_run: true,
+            ..ImportApkgOptions::default()
+        },
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!((dry.note_count, dry.duplicate_notes), (0, 1));
 }
 
 /// The cards of a note, as the Markdown parser makes them: their own clozes' text, in order

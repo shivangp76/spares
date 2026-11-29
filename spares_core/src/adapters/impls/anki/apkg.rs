@@ -52,10 +52,26 @@ pub struct ImportApkgResponse {
     pub review_count: usize,
     pub media_count: usize,
     pub skipped_notes: usize,
+    /// Notes left out because the collection has them already: imported from a package before,
+    /// by their Anki guid ([`ANKI_GUID_KEY`])
+    #[serde(default)]
+    pub duplicate_notes: usize,
     pub parsers_added: Vec<String>,
     pub event_ids: Vec<i64>,
     pub warnings: Vec<String>,
 }
+
+/// Where an imported note keeps the id of the Anki note it was made from, in its custom data.
+///
+/// Not `anki-note-id` ([`crate::notes_vcs::anki::ANKI_NOTE_ID_KEY`]), which links a note to the
+/// Anki collection the notes repository's `anki` branch follows: a package's notes are copies,
+/// which that Anki may not have, and with that key the branch would take them for notes deleted
+/// there.
+pub const ANKI_APKG_NOTE_ID_KEY: &str = "anki-apkg-note-id";
+
+/// Where an imported note keeps its Anki note's guid, which stays the same across collections
+/// and exports, so importing a package again leaves out the notes it imported before.
+pub const ANKI_GUID_KEY: &str = "anki-guid";
 
 #[cfg(not(target_family = "wasm"))]
 mod native {
@@ -97,7 +113,6 @@ mod native {
     use crate::helpers::get_or_compile_regex;
     use crate::model::Card;
     use crate::model::DEFAULT_DESIRED_RETENTION;
-    use crate::model::NOTE_ID_KEY;
     use crate::parsers::BackReveal;
     use crate::parsers::get_all_parsers;
     use crate::parsers::image_occlusion::ConstructImageOcclusionType;
@@ -221,6 +236,7 @@ mod native {
     #[derive(Debug, FromRow)]
     struct ApkgNoteRow {
         id: i64,
+        guid: String,
         mid: i64,
         flds: String,
         tags: String,
@@ -1064,9 +1080,15 @@ mod native {
 
         let mut custom_data = Map::new();
         custom_data.insert(
-            format!("{ANKI_ADAPTER_NAME}-{NOTE_ID_KEY}"),
+            super::ANKI_APKG_NOTE_ID_KEY.to_string(),
             Value::String(row.id.to_string()),
         );
+        if !row.guid.is_empty() {
+            custom_data.insert(
+                super::ANKI_GUID_KEY.to_string(),
+                Value::String(row.guid.clone()),
+            );
+        }
         if let Some(tts) = tts_settings.first() {
             custom_data.insert(TtsSetting::KEY.to_string(), Value::String(tts.to_string()));
         }
@@ -1148,7 +1170,7 @@ mod native {
         let decks = load_decks(&anki_pool).await?;
 
         let note_rows: Vec<ApkgNoteRow> =
-            sqlx::query_as("SELECT id, mid, flds, tags FROM notes ORDER BY id ASC")
+            sqlx::query_as("SELECT id, guid, mid, flds, tags FROM notes ORDER BY id ASC")
                 .fetch_all(&anki_pool)
                 .await
                 .map_err(|e| Error::Sqlx { source: e })?;
@@ -1182,7 +1204,23 @@ mod native {
         let mut placeholders = 0usize;
         let mut note_warnings = Vec::new();
         let mut warned_models = HashSet::new();
+        // Notes a package imported before, which another import of it leaves out
+        let imported_before: HashSet<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            r#"SELECT json_extract(custom_data, '$."{key}"') FROM note
+               WHERE json_extract(custom_data, '$."{key}"') IS NOT NULL"#,
+            key = super::ANKI_GUID_KEY,
+        )))
+        .fetch_all(db)
+        .await
+        .map_err(|e| Error::Sqlx { source: e })?
+        .into_iter()
+        .collect();
+        let mut duplicate_notes = 0usize;
         for row in &note_rows {
+            if !row.guid.is_empty() && imported_before.contains(&row.guid) {
+                duplicate_notes += 1;
+                continue;
+            }
             let note_cards = cards_by_note.get(&row.id).map_or(&[][..], Vec::as_slice);
             let model = models.get(&row.mid);
             if let Some(model) = model
@@ -1229,6 +1267,7 @@ mod native {
             anki_pool.close().await;
             return Ok(ImportApkgResponse {
                 skipped_notes,
+                duplicate_notes,
                 warnings,
                 ..ImportApkgResponse::default()
             });
@@ -1262,6 +1301,7 @@ mod native {
                 review_count: usize::try_from(review_count).unwrap_or(0),
                 media_count,
                 skipped_notes,
+                duplicate_notes,
                 parsers_added: Vec::new(),
                 event_ids: Vec::new(),
                 warnings,
@@ -1300,6 +1340,7 @@ mod native {
             anki_pool.close().await;
             return Ok(ImportApkgResponse {
                 skipped_notes,
+                duplicate_notes,
                 parsers_added,
                 warnings,
                 ..ImportApkgResponse::default()
@@ -1422,6 +1463,7 @@ mod native {
             review_count,
             media_count,
             skipped_notes,
+            duplicate_notes,
             parsers_added,
             event_ids: created.event_id.into_iter().collect(),
             warnings,
