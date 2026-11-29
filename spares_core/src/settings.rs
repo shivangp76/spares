@@ -109,31 +109,45 @@ pub fn local_part(text: &str) -> Result<DocumentMut, Error> {
 
 /// Fails if `config.toml`'s text `file` sets one of the collection's settings, which are kept in
 /// the collection (see the [module docs](self)), or an unknown top-level key.
+///
+/// On WASM, `config.toml` comes from the host (`GET /api/sync/config`), so unknown top-level keys
+/// (potential future `LOCAL_KEYS` added by a newer server) are tolerated rather than rejected.
 fn reject_collection_keys(file: &str) -> Result<(), Error> {
     let doc = parse_document(file, "config.toml")?;
     let known_keys = serde_json::to_value(crate::config::SparesExternalConfig::default())
         .ok()
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    match doc
-        .iter()
-        .map(|(key, _)| key)
-        .find(|key| !is_local_key(key))
-    {
-        None => Ok(()),
-        Some(key) if known_keys.contains_key(key) => Err(invalid(format!(
-            "`{key}` in {} is one of the collection's settings, which are kept in the collection: \
-             set it on the web app's Settings page or with `spares config edit`, and remove it \
-             from config.toml, which holds only this machine's settings ({})",
-            crate::config::get_external_config_file().display(),
-            LOCAL_KEYS.join(", "),
-        ))),
-        Some(key) => Err(invalid(format!(
-            "unknown key `{key}` in {} (valid keys for this machine are: {})",
-            crate::config::get_external_config_file().display(),
-            LOCAL_KEYS.join(", "),
-        ))),
+    for (key, _) in doc.iter() {
+        if is_local_key(key) {
+            continue;
+        }
+        if known_keys.contains_key(key) {
+            return Err(invalid(format!(
+                "`{key}` in {} is one of the collection's settings, which are kept in the collection: \
+                 set it on the web app's Settings page or with `spares config edit`, and remove it \
+                 from config.toml, which holds only this machine's settings ({})",
+                crate::config::get_external_config_file().display(),
+                LOCAL_KEYS.join(", "),
+            )));
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            return Err(invalid(format!(
+                "unknown key `{key}` in {} (valid keys for this machine are: {})",
+                crate::config::get_external_config_file().display(),
+                LOCAL_KEYS.join(", "),
+            )));
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            log::warn!(
+                "Ignoring unknown device config key `{key}` from host (written by a newer version \
+                 of spares)"
+            );
+        }
     }
+    Ok(())
 }
 
 /// The item at `path` of a document, through tables and inline tables.
@@ -500,20 +514,39 @@ pub async fn reload(db: &SqlitePool) -> Result<(), Error> {
 /// Checks that `text` is a valid set of the collection's settings: TOML, no keys of
 /// [`LOCAL_KEYS`], and valid with this machine's `config.toml` over it.
 pub fn validate(text: &str) -> Result<(), Error> {
-    let doc = parse_document(text, "the collection's settings")?;
+    validate_edit("", text)
+}
+
+/// [`validate`], tolerating unknown future fields or enum variants that were already present in
+/// `before` (for example, synced from a newer version of Spares) while still rejecting any new
+/// unknown key or typo introduced by `after`.
+fn validate_edit(before: &str, after: &str) -> Result<(), Error> {
+    let doc = parse_document(after, "the collection's settings")?;
     if let Some((key, _)) = doc.iter().find(|(key, _)| is_local_key(key)) {
         return Err(invalid(format!(
             "`{key}` is this machine's setting, kept in its config.toml, not the collection's"
         )));
     }
-    // On their own first, so an error's line is the line of `text`
-    crate::config::parse_named(text, "the settings")?;
+    // On their own first, so an error's line is the line of `after`
+    let cleaned_after =
+        crate::config::validate_preserving_existing_unknowns(before, after, "the settings")?;
     let Some(file) = read_config_file()? else {
         return Ok(());
     };
-    let effective = overlay(text, &local_part(&file)?)?;
-    crate::config::parse_named(&effective, "the settings, with this machine's config.toml,")
+    let effective = overlay(&cleaned_after, &local_part(&file)?)?;
+    #[cfg(target_family = "wasm")]
+    {
+        crate::config::parse_forward_compatible(
+            &effective,
+            "the settings, with this machine's config.toml,",
+        )
         .map(|_| ())
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        crate::config::parse_named(&effective, "the settings, with this machine's config.toml,")
+            .map(|_| ())
+    }
 }
 
 /// The collection's `config.toml`, if it has one.
@@ -607,7 +640,7 @@ pub async fn edit(
     if !result.changed() {
         return Ok(result);
     }
-    validate(&result.after)?;
+    validate_edit(&result.before, &result.after)?;
     write_text(&mut tx, &result.after).await?;
     if log {
         let payload = crate::api::undo::payloads::UpdateSettingsPayload {

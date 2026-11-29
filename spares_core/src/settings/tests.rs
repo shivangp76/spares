@@ -553,3 +553,70 @@ fn a_merge_takes_each_sides_web_preferences() {
         "[web.editor]\nvim_keybindings = { fine = true, coarse = true }\nfont_size = 16\n"
     );
 }
+
+/// When a newer version of spares has synced an unknown key into `collection_settings` (such as
+/// per-preset `fsrs_parameters`), a v1.0 replica can still update `[web]` preferences and other
+/// known settings without dropping the newer key, while new typos remain rejected.
+#[sqlx::test]
+async fn edits_preserve_preexisting_future_settings_and_reject_new_typos(pool: SqlitePool) {
+    let future_settings = indoc::indoc! {r#"
+        new_cards_daily_limit = 15
+
+        [queue.presets.math]
+        query = "tag=math"
+        fsrs_parameters = [0.4, 0.6]
+    "#};
+    in_collection(
+        &pool,
+        Some(FILE),
+        Some(future_settings),
+        |collection| async move {
+            let pool = collection.db.clone();
+            let response = update_web_settings(
+                &pool,
+                web_values(&[(&["show_review_timer"], serde_json::json!(false))]),
+            )
+            .await
+            .unwrap();
+            assert!(
+                response
+                    .settings
+                    .text
+                    .contains("fsrs_parameters = [0.4, 0.6]"),
+                "pre-existing v1.1+ key must survive v1.0 edits: {}",
+                response.settings.text
+            );
+
+            // Setting a known key works too
+            let change = set_values(
+                &pool,
+                &[(vec!["new_cards_daily_limit".into()], Some("30".into()))],
+            )
+            .await
+            .unwrap();
+            assert!(change.after.contains("fsrs_parameters = [0.4, 0.6]"));
+            assert_eq!(read_external_config().unwrap().new_cards_daily_limit, 30);
+
+            // Adding a brand-new unknown key is still rejected
+            let err = set_values(&pool, &[(vec!["brand_new_typo".into()], Some("1".into()))])
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("unknown field"), "{err}");
+
+            // 3-way merge of local edit + remote v1.1+ key validates forward-compatibly
+            let base = "new_cards_daily_limit = 15\n\n[queue.presets.math]\nquery = \"tag=math\"\n";
+            let local =
+                "new_cards_daily_limit = 25\n\n[queue.presets.math]\nquery = \"tag=math\"\n";
+            let remote = future_settings;
+            let (merged, conflicts) = merge3(base, local, remote, Prefer::Local).unwrap();
+            assert_eq!(conflicts, Vec::<String>::new());
+            assert!(
+                crate::config::parse_forward_compatible(&merged, "merged").is_ok(),
+                "merged: {merged}"
+            );
+            assert!(merged.contains("new_cards_daily_limit = 25"));
+            assert!(merged.contains("fsrs_parameters = [0.4, 0.6]"));
+        },
+    )
+    .await;
+}
