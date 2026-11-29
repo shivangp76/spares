@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { Component, lazy, Suspense, useEffect, type ErrorInfo, type ReactNode } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 
 import { AskDialogHost } from "./components/AskDialog";
@@ -56,105 +56,143 @@ function NavbarLayout() {
   return credentials ? <Navbar onLogout={logout}>{page}</Navbar> : page;
 }
 
+class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Unhandled UI error:", error, info);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div
+        className="page"
+        role="alert"
+      >
+        <h1>Something went wrong</h1>
+        <p style={{ color: "var(--error)" }}>{this.state.error.message}</p>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={() => window.location.reload()}>Reload</button>
+          <button
+            onClick={() => {
+              this.setState({ error: null });
+              window.location.assign("/");
+            }}
+          >
+            Go Home
+          </button>
+        </div>
+      </div>
+    );
+  }
+}
+
 export default function App() {
   return (
-    <Suspense fallback={<PageSkeleton />}>
-      <AskDialogHost />
-      <Routes>
-        {DEMO ? (
-          // The demo's one account is always logged in
-          ["/login", "/signup", "/reset-password"].map((path) => (
+    <AppErrorBoundary>
+      <Suspense fallback={<PageSkeleton />}>
+        <AskDialogHost />
+        <Routes>
+          {DEMO ? (
+            // The demo's one account is always logged in
+            ["/login", "/signup", "/reset-password"].map((path) => (
+              <Route
+                key={path}
+                path={path}
+                element={
+                  <Navigate
+                    to="/review"
+                    replace
+                  />
+                }
+              />
+            ))
+          ) : (
+            <>
+              <Route
+                path="/login"
+                element={<LoginPage />}
+              />
+              <Route
+                path="/signup"
+                element={<SignupPage />}
+              />
+              <Route
+                path="/reset-password"
+                element={<ResetPasswordPage />}
+              />
+            </>
+          )}
+          <Route element={<NavbarLayout />}>
             <Route
-              key={path}
-              path={path}
-              element={
-                <Navigate
-                  to="/review"
-                  replace
-                />
-              }
-            />
-          ))
-        ) : (
-          <>
-            <Route
-              path="/login"
-              element={<LoginPage />}
+              path="/notes"
+              element={<NotesPage />}
             />
             <Route
-              path="/signup"
-              element={<SignupPage />}
+              path="/graph"
+              element={<GraphPage />}
             />
             <Route
-              path="/reset-password"
-              element={<ResetPasswordPage />}
+              path="/cards"
+              element={<CardsPage />}
             />
-          </>
-        )}
-        <Route element={<NavbarLayout />}>
-          <Route
-            path="/notes"
-            element={<NotesPage />}
-          />
-          <Route
-            path="/graph"
-            element={<GraphPage />}
-          />
-          <Route
-            path="/cards"
-            element={<CardsPage />}
-          />
-          <Route
-            path="/tags"
-            element={<TagsPage />}
-          />
-          <Route
-            path="/parsers"
-            element={<ParsersPage />}
-          />
-          <Route
-            path="/keywords"
-            element={<KeywordsPage />}
-          />
-          <Route
-            path="/image-occlusion"
-            element={<ImageOcclusionPage />}
-          />
-          <Route
-            path="/review"
-            element={<ReviewPage />}
-          />
-          <Route
-            path="/statistics"
-            element={<StatisticsPage />}
-          />
-          <Route
-            path="/settings"
-            element={<SettingsPage />}
-          />
-          <Route
-            path="/conflicts"
-            element={<ConflictsPage />}
-          />
-          <Route
-            path="/history"
-            element={<HistoryPage />}
-          />
-          <Route
-            path="/manual/:page?"
-            element={<ManualPage />}
-          />
-        </Route>
-        <Route
-          path="*"
-          element={
-            <Navigate
-              to="/review"
-              replace
+            <Route
+              path="/tags"
+              element={<TagsPage />}
             />
-          }
-        />
-      </Routes>
-    </Suspense>
+            <Route
+              path="/parsers"
+              element={<ParsersPage />}
+            />
+            <Route
+              path="/keywords"
+              element={<KeywordsPage />}
+            />
+            <Route
+              path="/image-occlusion"
+              element={<ImageOcclusionPage />}
+            />
+            <Route
+              path="/review"
+              element={<ReviewPage />}
+            />
+            <Route
+              path="/statistics"
+              element={<StatisticsPage />}
+            />
+            <Route
+              path="/settings"
+              element={<SettingsPage />}
+            />
+            <Route
+              path="/conflicts"
+              element={<ConflictsPage />}
+            />
+            <Route
+              path="/history"
+              element={<HistoryPage />}
+            />
+            <Route
+              path="/manual/:page?"
+              element={<ManualPage />}
+            />
+          </Route>
+          <Route
+            path="*"
+            element={
+              <Navigate
+                to="/review"
+                replace
+              />
+            }
+          />
+        </Routes>
+      </Suspense>
+    </AppErrorBoundary>
   );
 }

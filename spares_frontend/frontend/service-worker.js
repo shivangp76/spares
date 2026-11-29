@@ -5,8 +5,11 @@
 // device that keeps a copy of the collection, in caches of its own (see src/local/copy.ts).
 
 const BUILD = __BUILD__;
-// The page and the scripts, styles and fonts it loads, relative to this file
+// Hashed scripts, styles, and fonts (`assets/*`), kept across builds until dropped
 const PRECACHE = __PRECACHE__;
+// Unhashed root files (`index.html`, `manifest.webmanifest`, icons, `build.json`), replaced on
+// every build inside `PAGE_CACHE`
+const PAGE_FILES = __PAGE_FILES__;
 // Files of this build cached when first loaded, e.g. the Typst compiler, which are kept across
 // builds that have them since their names are hashed
 const KEEP = __KEEP__;
@@ -33,6 +36,7 @@ const PAGE_URL = new URL("index.html", self.registration.scope).href;
 // The demo's collection, which src/local/demo.ts keeps in the copy's caches itself
 const DEMO_DATA_URL = new URL("demo/", self.registration.scope).href;
 const precacheUrls = PRECACHE.map((path) => new URL(path, self.registration.scope).href);
+const pageFileUrls = PAGE_FILES.map((path) => new URL(path, self.registration.scope).href);
 const keepUrls = KEEP.map((path) => new URL(path, self.registration.scope).href);
 const editorUrls = EDITOR.map((path) => new URL(path, self.registration.scope).href);
 
@@ -40,7 +44,10 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const page = await caches.open(PAGE_CACHE);
-      await page.add(new Request(PAGE_URL, { cache: "reload" }));
+      const pageTargets = pageFileUrls.includes(PAGE_URL)
+        ? pageFileUrls
+        : [PAGE_URL, ...pageFileUrls];
+      await page.addAll(pageTargets.map((url) => new Request(url, { cache: "reload" })));
       const localCopy = (await caches.keys()).some((name) =>
         name.startsWith(LOCAL_COPY_MARKER + ":"),
       );
@@ -161,10 +168,12 @@ async function cacheEditor(page) {
 }
 
 async function cacheFirst(cacheName, request) {
+  // Check this build's page cache first so unhashed root files (manifest, icons, build.json) and
+  // editor assets are served from the active build before falling back to shared hashed assets.
+  const pageCached = await caches.match(request, { cacheName: PAGE_CACHE });
+  if (pageCached) return pageCached;
   const cache = await caches.open(cacheName);
-  // Or this build's page cache, which has the editor's files on a device that keeps a copy
-  const cached =
-    (await cache.match(request)) ?? (await caches.match(request, { cacheName: PAGE_CACHE }));
+  const cached = await cache.match(request);
   if (cached) return cached;
   const response = await fetch(request);
   if (response.ok) await cache.put(request, response.clone());

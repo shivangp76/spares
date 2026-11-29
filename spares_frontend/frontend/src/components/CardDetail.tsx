@@ -3,7 +3,7 @@ import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { forgetCard, getCard, getNote, getReviewCardById, updateCards } from "../api/client";
 import { useCardStates } from "../hooks/useCardStates";
 import { useFieldAbout } from "../hooks/useFieldAbout";
-import type { CardResponse, GetReviewCardResponse, NoteResponse } from "../types/spares";
+import type { CardFlag, CardResponse, GetReviewCardResponse, NoteResponse } from "../types/spares";
 import {
   backPath,
   backWebPath,
@@ -137,6 +137,20 @@ export default function CardDetail({
       onCardChanged(res.cards[0]);
       return {
         message: buried ? "Card unburied." : "Card buried.",
+        eventIds: res.event_id === null ? [] : [res.event_id],
+      };
+    });
+  }
+
+  function setFlag(flag: CardFlag) {
+    run(async () => {
+      const res = await updateCards({
+        selector: { Ids: [card.id] },
+        flag,
+      });
+      onCardChanged(res.cards[0]);
+      return {
+        message: flag === "none" ? "Card flag cleared." : `Card flagged (${flag}).`,
         eventIds: res.event_id === null ? [] : [res.event_id],
       };
     });
@@ -348,6 +362,30 @@ export default function CardDetail({
             {card.special_state}
           </div>
         )}
+        <div>
+          <div
+            style={metaLabel}
+            className="explained"
+            title={about("c.flag")}
+          >
+            Flag
+          </div>
+          <select
+            aria-label="Card flag"
+            value={card.flag ?? "none"}
+            onChange={(e) => setFlag(e.target.value as CardFlag)}
+            style={{ fontSize: 13, padding: "2px 6px" }}
+          >
+            <option value="none">None</option>
+            <option value="red">Red</option>
+            <option value="orange">Orange</option>
+            <option value="green">Green</option>
+            <option value="blue">Blue</option>
+            <option value="pink">Pink</option>
+            <option value="turquoise">Turquoise</option>
+            <option value="purple">Purple</option>
+          </select>
+        </div>
       </div>
 
       {!loaded && (
