@@ -1,0 +1,16 @@
+# What the image's build (Dockerfile) doesn't need: build outputs, dependencies it installs
+# itself, and version control
+target/
+**/node_modules/
+spares_frontend/frontend/dist/
+spares_frontend/frontend/dist-demo/
+spares_frontend/frontend/src/local/pkg/
+.git/
+.jj/
+benchmarks/
+nvim/
+# So that changing them doesn't rebuild spares
+Dockerfile
+compose.yaml
+.dockerignore
+**/.DS_Store

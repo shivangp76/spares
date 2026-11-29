@@ -123,6 +123,29 @@ To use spares on the phone without a connection, add the page to the home screen
 
 Spares uses about 15 MB of memory idle and 30 MB while sending the whole database, so 512 MB is plenty. `setup_vps.sh` adds 1 GB of swap for `apt`.
 
+## Running in a container
+
+If you run your services in containers, the repo's `Dockerfile` and `compose.yaml` run `spares_server` in one instead of the steps above. The image has the server and the web app, and serves both on port 8080. Unlike `spares deploy`, it doesn't set up Tailscale, HTTPS, the laptop's side of the sync or the server's system: put it behind the reverse proxy or VPN you already use.
+
+From a checkout with its submodule (`git clone --recurse-submodules`, or `git submodule update --init` in one you have), on the machine that runs it:
+```sh
+docker compose build    # compiles spares: 10 minutes or more the first time
+docker compose run --rm spares host init --user <you> --bind 0.0.0.0:8080   # asks for a password
+docker compose up -d
+```
+Then open <http://localhost:8080> and log in. The host's root is the volume `spares-data`, mounted at `/data`; `spares host backup` (below) backs it up while it runs.
+
+- **Admin commands** (`spares_server host --help`): those that read the host, such as `backup`, run in the running container (`docker compose exec spares spares_server host backup /data/backups`). Those that change it, such as `add-user`, refuse while it serves: run `docker compose stop`, then `docker compose run --rm spares host add-user <name>`, then `docker compose start`.
+- **Markdown and LaTeX notes** need LaTeX and pandoc in the image, which makes it 5 GB instead of 750 MB: set `LATEX: "true"` under `build.args` in `compose.yaml` and build again. Typst notes need neither.
+- **A faster server:** `FAT_LTO: "true"` under `build.args` compiles it as `spares deploy` does, with fat LTO. Its link needs more than 10 GB of memory, so the image doesn't by default.
+- **Time zone:** set `TZ` (e.g. `TZ=America/New_York docker compose up -d`), as spares counts days in the server's time zone.
+- **Over HTTPS:** the port is published on `127.0.0.1` only. Point your reverse proxy at it, and set `public_url` in `host.toml` (in the volume) to the address browsers use, such as `https://spares.example.com`: session cookies are then `Secure`, and the API only answers the web app from that origin.
+- **The render sandbox:** renders run in bubblewrap, which needs user namespaces and to mount `/proc`. Docker's default seccomp and AppArmor profiles refuse the first, and its masking of parts of `/proc` the second, so `compose.yaml` lifts all three for this container (`security_opt`). The container logs a warning at start, with bubblewrap's error, if the sandbox still can't run. If every account on the host trusts the others, you can remove `security_opt` and set `sandbox = "none"` under `[render]` in `host.toml` instead.
+- **On Ubuntu 23.10 or newer**, which allows user namespaces only to programs an AppArmor profile lets, load the profile in `scripts/apparmor/spares-container` once (`sudo cp scripts/apparmor/spares-container /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/spares-container`), and change `apparmor=unconfined` to `apparmor=spares-container` in `compose.yaml`. It lets this container create user namespaces, without allowing them to every program on the machine.
+- **Creating the host without a prompt**, e.g. from an orchestrator: set `SPARES_ADMIN` (the account's name) and `SPARES_ADMIN_PASSWORD_FILE` (a file whose first line is its password, such as a secret), and the first start creates it. `scripts/docker_entrypoint.sh` says more.
+- **Syncing your laptop with it:** run `spares sync login <its URL>` on the laptop, which then syncs as `[sync]` in its `config.toml` says. `spares sync cloud` syncs there too, but doesn't copy your templates and the files your notes read, as it copies those over SSH to `sync.remote_host`, which a container has none of. Notes that read such files then render only on the laptop.
+- **Updating:** pull or change the checkout, then `docker compose up -d --build`. The server migrates its databases when it starts. Update the laptop at the same time: the two refuse to sync across database versions.
+
 ## Multi-user hosting
 
 A single `spares_server` host can serve multiple isolated accounts, each with its own SQLite database, media, and settings under `<SPARES_ROOT>/users/<id>/`. Configuration lives in `<SPARES_ROOT>/host.toml` (documented on `spares_server::host::HostConfig`):

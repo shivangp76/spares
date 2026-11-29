@@ -58,7 +58,7 @@ Spares was built to address the numerous drawbacks of Anki. See [this](spares_fr
 
 ### Sync
 - **Self-hosted Sync Server**: Two-way sync that merges notes changed on both sides, tagging conflicts with `sync-conflict`, between your machine, the server and phones that keep a copy
-- **Deployment**: `spares deploy` sets up a VPS reached over Tailscale (see [Deploying a Sync Server](spares_frontend/frontend/src/manual/deploying.md))
+- **Deployment**: `spares deploy` sets up a VPS reached over Tailscale, or `docker compose up` runs the server in a container (see [Deploying a Sync Server](spares_frontend/frontend/src/manual/deploying.md))
 
 ### Interface and Tools
 - **CLI**: Full-featured command-line interface, including reviewing
