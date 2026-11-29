@@ -101,6 +101,8 @@ async fn a_package_imports_through_the_server() {
         "{body}"
     );
     assert_eq!(body["event_ids"].as_array().unwrap().len(), 1, "{body}");
+    // The notes the server renders after it
+    assert_eq!(body["note_ids"].as_array().unwrap().len(), 11, "{body}");
     assert_eq!(note_count(&host).await, 11);
     let collection = host.collection("me").await.unwrap();
     let tagged: i64 = sqlx::query_scalar(
