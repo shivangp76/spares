@@ -143,6 +143,9 @@ pub fn resolve_media_path(path: &Path) -> PathBuf {
 
 /// Replaces every valid `spares-media/<subdir>/<filename>` reference in `text` with its resolved
 /// absolute path for the current collection.
+///
+/// When the resolved local path contains whitespace and appears directly inside a Markdown link or
+/// image destination `](...)`, it is wrapped in `<...>` so CommonMark/Pandoc parses it cleanly.
 pub fn resolve_media_paths_in_text(text: &str) -> String {
     if !text.contains(PORTABLE_MEDIA_PREFIX) {
         return text.to_string();
@@ -159,7 +162,15 @@ pub fn resolve_media_paths_in_text(text: &str) -> String {
             continue;
         };
         out.push_str(&text[last..m.start()]);
-        out.push_str(resolved_str);
+        let in_markdown_dest = text[..m.start()].ends_with("](")
+            && text[m.end()..].starts_with(|c: char| c == ')' || c.is_ascii_whitespace());
+        if in_markdown_dest && resolved_str.chars().any(char::is_whitespace) {
+            out.push('<');
+            out.push_str(resolved_str);
+            out.push('>');
+        } else {
+            out.push_str(resolved_str);
+        }
         last = m.end();
     }
     out.push_str(&text[last..]);

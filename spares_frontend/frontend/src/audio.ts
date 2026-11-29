@@ -31,9 +31,15 @@ export function audioMimeType(path: string): string {
   return MIME_TYPES[extension(path)] ?? 'application/octet-stream';
 }
 
-/** The absolute path an audio link in a rendered card points at, or `null` if it is not one. */
+/** The absolute or portable `spares-media/` path an audio link in a rendered card points at, or `null` if it is not one. */
 export function audioLinkPath(href: string | null): string | null {
-  if (!href || !href.startsWith('/') || !isAudioPath(href)) return null;
+  if (
+    !href ||
+    !(href.startsWith('/') || href.startsWith('spares-media/')) ||
+    !isAudioPath(href)
+  ) {
+    return null;
+  }
   try {
     // pandoc escapes characters such as spaces
     return decodeURI(href);

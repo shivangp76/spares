@@ -337,13 +337,45 @@ pub struct RestoreReport {
     pub restored_host_toml: bool,
 }
 
-/// Restores a host from a directory created by [`backup`] (`accounts.sqlite`, optional
-/// `host.toml`, and `<user_id>.tar.gz` archives).
+/// Manifest written at the root of a full-host backup directory (`spares host backup`).
+pub const BACKUP_MANIFEST_FILE_NAME: &str = "backup.json";
+const BACKUP_FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+struct BackupManifest {
+    format_version: u32,
+    spares_version: String,
+    created_at: i64,
+}
+
+fn validate_backup_manifest(backup_dir: &Path) -> Result<(), Error> {
+    let manifest_path = backup_dir.join(BACKUP_MANIFEST_FILE_NAME);
+    if !manifest_path.is_file() {
+        return Ok(());
+    }
+    let bytes = std::fs::read(&manifest_path).map_err(|e| io(&manifest_path, e))?;
+    let manifest: BackupManifest = serde_json::from_slice(&bytes)
+        .map_err(|e| invalid(format!("{} is invalid: {e}", manifest_path.display())))?;
+    if manifest.format_version == 0 || manifest.format_version > BACKUP_FORMAT_VERSION {
+        return Err(invalid(format!(
+            "backup {} uses format version {}, which this version of spares does not support \
+             (supported: 1..={BACKUP_FORMAT_VERSION}). Update spares and try again.",
+            backup_dir.display(),
+            manifest.format_version
+        )));
+    }
+    Ok(())
+}
+
+/// Restores a host from a directory created by [`backup`] (`backup.json`, `accounts.sqlite`,
+/// optional `host.toml`, and `<user_id>.tar.gz` archives).
 ///
-/// Validates the entire backup (accounts database, `host.toml`, and every user archive) before
-/// modifying `root`. Refuses to overwrite an existing host unless `force` is `true`. The caller
-/// must hold [`super::lock::HostLock`] on `root` (or ensure no server is running against it).
+/// Validates the entire backup (`backup.json`, accounts database, `host.toml`, and every user
+/// archive) before modifying `root`. Refuses to overwrite an existing host unless `force` is
+/// `true`. The caller must hold [`super::lock::HostLock`] on `root` (or ensure no server is
+/// running against it).
 pub async fn restore(backup_dir: &Path, root: &Path, force: bool) -> Result<RestoreReport, Error> {
+    validate_backup_manifest(backup_dir)?;
     let backup_accounts = backup_dir.join(super::accounts::ACCOUNTS_FILE_NAME);
     if !backup_accounts.is_file() {
         return Err(invalid(format!(
@@ -470,6 +502,15 @@ pub async fn backup(host: &Host, dir: &Path) -> Result<Vec<PathBuf>, Error> {
         export(host, &user.id, &out).await?;
         written.push(out);
     }
+    let manifest_path = dir.join(BACKUP_MANIFEST_FILE_NAME);
+    let manifest = serde_json::to_vec_pretty(&BackupManifest {
+        format_version: BACKUP_FORMAT_VERSION,
+        spares_version: env!("CARGO_PKG_VERSION").to_string(),
+        created_at: chrono::Utc::now().timestamp(),
+    })
+    .map_err(|e| invalid(format!("Failed to serialize backup manifest: {e}")))?;
+    std::fs::write(&manifest_path, manifest).map_err(|e| io(&manifest_path, e))?;
+    written.push(manifest_path);
     Ok(written)
 }
 
@@ -529,7 +570,8 @@ mod tests {
 
         let backups = to_root.0.join("backups");
         let written = backup(&to, &backups).await.unwrap();
-        assert_eq!(written.len(), 4, "{written:?}");
+        assert_eq!(written.len(), 5, "{written:?}");
+        assert!(backups.join(BACKUP_MANIFEST_FILE_NAME).is_file());
         assert!(
             backups
                 .join(crate::host::config::HOST_CONFIG_FILE_NAME)
