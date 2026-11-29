@@ -9,13 +9,38 @@ const FORBIDDEN_ELEMENTS = [
   "object",
   "embed",
 ];
+const FORBIDDEN_TYPST_ELEMENTS = new Set([
+  "script",
+  "iframe",
+  "object",
+  "embed",
+  "applet",
+  "base",
+  "meta",
+  "link",
+  "form",
+  "noscript",
+  "noembed",
+  "textarea",
+  "xmp",
+  "template",
+  "title",
+  "desc",
+  "animate",
+  "set",
+  "animatetransform",
+  "animatemotion",
+  "handler",
+]);
+const FOREIGN_OBJECT_ATTRS = new Set(["x", "y", "width", "height"]);
+const TSEL_STYLE = /^\s*font-size:\s*\d+(?:\.\d+)?px\s*;?\s*$/i;
 
 function isSafeTypstHref(href: string): boolean {
   const trimmed = href.trim();
   if (!trimmed || trimmed.startsWith("#")) return true;
   if (audioLinkPath(trimmed) !== null) return true;
   const base =
-    typeof window !== "undefined"
+    typeof window !== "undefined" && /^https?:\/\//i.test(window.location.href)
       ? window.location.href
       : "http://app.invalid/";
   return openableUrl(trimmed, base) !== null;
@@ -23,37 +48,81 @@ function isSafeTypstHref(href: string): boolean {
 
 /**
  * Strips executable content from Typst-compiled SVGs before they are placed in the DOM:
- * removes `<script>` / `<foreignObject>` elements, all `on*` event handler attributes (such as
- * those typst-ts-renderer emits for `#link("@typst:...")`), and any `href`/`xlink:href` that is
- * not an internal `#` fragment, an audio clip link, or an `openableUrl`.
+ * parses as HTML (matching `dangerouslySetInnerHTML`, since `typst-ts-renderer` embeds a
+ * `<script>` block with unescaped `&&` that fails strict `image/svg+xml` parsing), removes
+ * `<script>` and other active elements, restricts `<foreignObject>` to Typst's plain `.tsel`
+ * text-selection layer, strips all `on*` event handler attributes (such as those
+ * `typst-ts-renderer` emits for `#link("@typst:...")`), and strips unsafe `href`/`xlink:href`
+ * values.
  */
 export function sanitizeTypstSvg(svg: string): string {
   if (!svg || typeof DOMParser === "undefined") return svg;
-  const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
-  if (doc.querySelector("parsererror")) return "";
-  for (const tag of FORBIDDEN_ELEMENTS) {
-    for (const el of Array.from(doc.getElementsByTagName(tag))) {
+  const doc = new DOMParser().parseFromString(svg, "text/html");
+  const root = doc.body.querySelector("svg");
+  if (!root) return "";
+  for (const el of [root, ...Array.from(root.querySelectorAll("*"))]) {
+    if (!el.isConnected) continue;
+    const tag = el.localName.toLowerCase();
+    if (FORBIDDEN_TYPST_ELEMENTS.has(tag)) {
       el.remove();
+      continue;
     }
-  }
-  for (const el of Array.from(doc.querySelectorAll("*"))) {
+    if (tag === "style") {
+      const css = el.textContent ?? "";
+      if (css.includes("<")) {
+        el.remove();
+        continue;
+      }
+      if (el.childElementCount > 0) el.textContent = css;
+    }
+    if (tag === "foreignobject") {
+      const child = el.children.length === 1 ? el.children[0] : null;
+      if (
+        !child ||
+        child.childElementCount > 0 ||
+        !child.classList.contains("tsel")
+      ) {
+        el.remove();
+        continue;
+      }
+      for (const attr of Array.from(el.attributes)) {
+        if (!FOREIGN_OBJECT_ATTRS.has(attr.name.toLowerCase())) {
+          el.removeAttribute(attr.name);
+        }
+      }
+      const div = doc.createElement("div");
+      div.className = "tsel";
+      const style = child.getAttribute("style");
+      if (style && TSEL_STYLE.test(style)) {
+        div.setAttribute("style", style.trim());
+      }
+      div.textContent = child.textContent ?? "";
+      el.replaceChildren(div);
+      continue;
+    }
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase();
       if (name.startsWith("on")) {
         el.removeAttribute(attr.name);
         continue;
       }
-      if (
-        (name === "href" || name === "xlink:href") &&
-        el.localName.toLowerCase() === "a" &&
-        !isSafeTypstHref(attr.value)
-      ) {
-        el.removeAttribute(attr.name);
-        el.removeAttributeNS(XLINK, "href");
+      if (name === "href" || name === "xlink:href") {
+        const val = attr.value.trim();
+        const allowed =
+          tag === "a"
+            ? isSafeTypstHref(val)
+            : tag === "image"
+              ? val.startsWith("#") || /^data:image\//i.test(val)
+              : val.startsWith("#");
+        if (!allowed) {
+          el.removeAttribute(attr.name);
+          el.removeAttributeNS(XLINK, "href");
+          el.removeAttribute("href");
+        }
       }
     }
   }
-  return new XMLSerializer().serializeToString(doc.documentElement);
+  return root.outerHTML;
 }
 
 /**
