@@ -16,14 +16,39 @@ use crate::args::TemplateKind;
 use crate::utils::ensure_ok;
 use crate::utils::page_limit_queries;
 
+fn parse_parser_config(
+    base: Option<String>,
+    config: Option<String>,
+) -> Result<Option<serde_json::Value>, Error> {
+    if base.is_none() && config.is_none() {
+        return Ok(None);
+    }
+    let mut obj = match config {
+        Some(raw) => {
+            let value: serde_json::Value =
+                serde_json::from_str(&raw).map_err(|e| miette!("invalid --config JSON: {e}"))?;
+            value
+                .as_object()
+                .cloned()
+                .ok_or_else(|| miette!("--config must be a JSON object"))?
+        }
+        None => serde_json::Map::new(),
+    };
+    if let Some(base) = base {
+        obj.insert("base".to_string(), serde_json::Value::String(base));
+    }
+    Ok(Some(serde_json::Value::Object(obj)))
+}
+
 pub(crate) async fn handle(
     parser_args: ParserArgs,
     base_url: &str,
     client: &Client,
 ) -> Result<(), Error> {
     match parser_args.command {
-        ParserCommands::Add { name } => {
-            let request = CreateParserRequest { name };
+        ParserCommands::Add { name, base, config } => {
+            let config = parse_parser_config(base, config)?;
+            let request = CreateParserRequest { name, config };
             let url = format!("{}/api/parsers", base_url);
             let response = client
                 .post(url)
@@ -35,8 +60,14 @@ pub(crate) async fn handle(
             let response: ParserResponse = response.json().await.map_err(|e| miette!("{}", e))?;
             println!("{}", serde_json::to_string_pretty(&response).unwrap());
         }
-        ParserCommands::Edit { id, name } => {
-            let request = UpdateParserRequest { name: Some(name) };
+        ParserCommands::Edit {
+            id,
+            name,
+            base,
+            config,
+        } => {
+            let config = parse_parser_config(base, config)?;
+            let request = UpdateParserRequest { name, config };
             let url = format!("{}/api/parsers/{}", base_url, id);
             let response = client
                 .patch(url)

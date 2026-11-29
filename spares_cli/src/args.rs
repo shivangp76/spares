@@ -150,12 +150,24 @@ pub(crate) enum ParserCommands {
     Add {
         #[arg(short, long)]
         name: String,
+        /// Built-in parser this custom parser inherits syntax and rendering from (e.g. `latex-note`, `typst`, `markdown`)
+        #[arg(long)]
+        base: Option<String>,
+        /// JSON configuration object stored in `parser.config` (merged with `--base` if both are given)
+        #[arg(long)]
+        config: Option<String>,
     },
     /// Edit a parser
     Edit {
         id: i64,
-        #[arg(short, long)]
-        name: String,
+        #[arg(short, long, required_unless_present_any = ["base", "config"])]
+        name: Option<String>,
+        /// Built-in parser this custom parser inherits syntax and rendering from
+        #[arg(long)]
+        base: Option<String>,
+        /// JSON configuration object stored in `parser.config`
+        #[arg(long)]
+        config: Option<String>,
     },
     /// Delete a parser
     Delete { id: i64 },
@@ -1319,5 +1331,19 @@ mod tests {
     fn parser_edit_requires_name() {
         assert!(Cli::try_parse_from(["spares", "parser", "edit", "1"]).is_err());
         assert!(Cli::try_parse_from(["spares", "parser", "edit", "1", "--name", "x"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["spares", "parser", "edit", "1", "--base", "latex-note"]).is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "spares",
+                "parser",
+                "edit",
+                "1",
+                "--config",
+                r#"{"base":"typst"}"#,
+            ])
+            .is_ok()
+        );
     }
 }

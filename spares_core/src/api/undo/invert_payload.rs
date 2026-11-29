@@ -197,6 +197,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             let delete_payload = DeleteParserPayload {
                 id: payload.id,
                 name: payload.name,
+                config: payload.config,
                 note_ids,
             };
             Ok(serde_json::to_value(delete_payload).unwrap())
@@ -207,6 +208,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             let undo_payload = UpdateParserPayload {
                 id: payload.id,
                 name: payload.name.map(|t| t.swap()),
+                config: payload.config.map(|t| t.swap()),
             };
             Ok(serde_json::to_value(undo_payload).unwrap())
         }
@@ -217,6 +219,7 @@ async fn create_undo_payload(db: &SqlitePool, event: &Event) -> Result<Value, Er
             let create_payload = CreateParserPayload {
                 id: payload.id,
                 name: payload.name,
+                config: payload.config,
             };
             Ok(serde_json::to_value(create_payload).unwrap())
         }

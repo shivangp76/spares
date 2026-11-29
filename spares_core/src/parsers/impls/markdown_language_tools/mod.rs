@@ -164,7 +164,7 @@ fn pandoc_args(contents: &str, pdf: bool) -> Vec<OsString> {
 }
 
 impl Parseable for MarkdownLanguageToolsParser {
-    fn get_parser_name(&self) -> &'static str {
+    fn get_parser_name(&self) -> &str {
         PARSER_NAME
     }
 

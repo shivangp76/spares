@@ -29,7 +29,6 @@ use crate::Error;
 use crate::api::note::update::links::update_note_links;
 use crate::model::NoteId;
 use crate::parsers::extract_and_combine_keywords;
-use crate::parsers::find_parser;
 use crate::parsers::get_all_parsers;
 
 fn sqlx_error(e: sqlx::Error) -> Error {
@@ -66,11 +65,13 @@ pub(crate) async fn upsert_parser(
         )));
     }
     sqlx::query(
-        "INSERT INTO parser (id, name, usn) VALUES (?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET name = excluded.name, usn = excluded.usn",
+        "INSERT INTO parser (id, name, config, usn) VALUES (?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, config = excluded.config,
+             usn = excluded.usn",
     )
     .bind(record.id)
     .bind(&record.name)
+    .bind(&record.config)
     .bind(usn)
     .execute(&mut *conn)
     .await
@@ -237,12 +238,8 @@ pub(crate) async fn upsert_note(
     }
 
     let keywords: Vec<(String, bool)> = if rebuild {
-        let parser_name: String = sqlx::query_scalar("SELECT name FROM parser WHERE id = ?")
-            .bind(record.parser_id)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(sqlx_error)?;
-        let parser = find_parser(&parser_name, &get_all_parsers())?;
+        let parser =
+            crate::parsers::find_parser_on(conn, record.parser_id, &get_all_parsers()).await?;
         update_note_links(&mut *conn, record.id, parser.as_ref(), &record.data).await?;
         sqlx::query(
             "INSERT INTO app_state (key, value) VALUES ('linked_notes_generated', 'false')

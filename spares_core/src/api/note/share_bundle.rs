@@ -292,6 +292,7 @@ pub(crate) async fn parser_id(
     }
     let request = CreateParserRequest {
         name: name.to_string(),
+        config: None,
     };
     let parser = create_parser(db, request, false).await?;
     added.push(name.to_string());
@@ -441,7 +442,7 @@ pub async fn import_shared(
                 custom_data: serde_json::Map::default(),
             });
         }
-        parsed.push((parser.get_parser_name(), requests));
+        parsed.push((parser.get_parser_name().to_string(), requests));
     }
     response.media_count = stored.len();
     if !errors.is_empty() {
@@ -451,7 +452,7 @@ pub async fn import_shared(
         if requests.is_empty() {
             continue;
         }
-        let parser_id = parser_id(db, parser_name, &mut response.parsers_added).await?;
+        let parser_id = parser_id(db, &parser_name, &mut response.parsers_added).await?;
         let created = create_notes(
             db,
             CreateNotesRequest {

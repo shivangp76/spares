@@ -23,6 +23,7 @@ async fn e2e_undo_create_parser_restores_state(pool: SqlitePool) {
         &pool,
         crate::schema::parser::CreateParserRequest {
             name: "e2e".to_string(),
+            config: None,
         },
         true,
     )
@@ -81,6 +82,7 @@ async fn e2e_undo_update_parser_restores_previous_name(pool: SqlitePool) {
         &pool,
         crate::schema::parser::UpdateParserRequest {
             name: Some("updated".to_string()),
+            config: None,
         },
         p.id,
         true,
@@ -114,6 +116,7 @@ async fn e2e_undo_group_undoes_all_events_in_group(pool: SqlitePool) {
         CreateParserPayload {
             id: None,
             name: "g1".to_string(),
+            config: crate::model::empty_json_object(),
         },
         false,
     )
@@ -124,6 +127,7 @@ async fn e2e_undo_group_undoes_all_events_in_group(pool: SqlitePool) {
         CreateParserPayload {
             id: None,
             name: "g2".to_string(),
+            config: crate::model::empty_json_object(),
         },
         false,
     )
@@ -134,6 +138,7 @@ async fn e2e_undo_group_undoes_all_events_in_group(pool: SqlitePool) {
         CreateParserPayload {
             id: None,
             name: "g3".to_string(),
+            config: crate::model::empty_json_object(),
         },
         false,
     )
@@ -188,6 +193,7 @@ async fn e2e_undo_create_parser_with_notes_fails_with_dependency_error(pool: Sql
         &pool,
         crate::schema::parser::CreateParserRequest {
             name: "with_notes".to_string(),
+            config: None,
         },
         true,
     )
@@ -262,6 +268,7 @@ async fn e2e_undo_single_event_in_group_undoes_only_that_event_when_undo_group_f
         CreateParserPayload {
             id: None,
             name: "s1".to_string(),
+            config: crate::model::empty_json_object(),
         },
         false,
     )
@@ -272,6 +279,7 @@ async fn e2e_undo_single_event_in_group_undoes_only_that_event_when_undo_group_f
         CreateParserPayload {
             id: None,
             name: "s2".to_string(),
+            config: crate::model::empty_json_object(),
         },
         false,
     )

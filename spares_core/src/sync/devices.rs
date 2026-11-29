@@ -250,6 +250,15 @@ pub fn device_config() -> Result<DeviceConfig, Error> {
             .join("templates");
         add_text_files(&config_dir, &templates, &mut files)?;
     }
+    // Also include templates of config-driven custom parser variants under `<config_dir>/<name>/templates`.
+    if let Ok(entries) = std::fs::read_dir(&config_dir) {
+        for entry in entries.flatten() {
+            let templates = entry.path().join("templates");
+            if templates.is_dir() {
+                add_text_files(&config_dir, &templates, &mut files)?;
+            }
+        }
+    }
     let web_defaults = web_defaults_filepath();
     if let Ok(contents) = std::fs::read_to_string(&web_defaults) {
         let relative = web_defaults

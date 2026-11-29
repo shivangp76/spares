@@ -65,6 +65,7 @@ async fn rename_parser(pool: &SqlitePool, id: i64, name: &str) {
         pool,
         UpdateParserRequest {
             name: Some(name.to_string()),
+            config: None,
         },
         id,
         true,

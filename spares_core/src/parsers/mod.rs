@@ -96,7 +96,7 @@ pub enum TemplateType {
 // There may be multiple parsers for the same file type. (Ex. Latex parser for math notes and a latex parser for chem notes). Thus, Parseable is a trait, not an enum.
 pub trait Parseable: Send + Sync {
     /// This is used as a directory name, so only certain characters are valid. The preferred format is lower case with dashes.
-    fn get_parser_name(&self) -> &'static str;
+    fn get_parser_name(&self) -> &str;
 
     fn get_notes_data(&self, data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
         let start = self.construct_comment("spares: note start");
@@ -617,12 +617,315 @@ pub fn get_all_parsers() -> Vec<fn() -> Box<dyn Parseable>> {
     all_parsers
 }
 
-/// The names of the parsers spares has, which a parser in the database must have to be used.
-pub fn parser_names() -> Vec<&'static str> {
+/// Configuration stored in `parser.config` for a config-driven custom parser variant.
+///
+/// An empty object `{}` marks a built-in parser resolved by `name`. Setting `base` to a built-in
+/// parser name (e.g. `"latex-note"`, `"typst"`, `"markdown"`) creates a custom variant with its
+/// own template directory (`<config dir>/<name>/templates/`), output directories, and note folder
+/// without recompiling spares. Unknown keys are preserved in JSON for forward compatibility.
+#[derive(Clone, Debug, Default, serde::Deserialize, PartialEq, serde::Serialize)]
+pub struct ParserVariantConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+/// Validates `config` for a parser row `name`. Must be a JSON object; if `base` is set, `name`
+/// must be valid for directory names (lowercase ASCII letters and dashes) and `base` must name a
+/// built-in parser.
+pub fn validate_parser_config(
+    name: &str,
+    config: &serde_json::Value,
+    all_parsers: &[fn() -> Box<dyn Parseable>],
+) -> Result<ParserVariantConfig, Error> {
+    if !config.is_object() {
+        return Err(Error::Library(LibraryError::InvalidConfig(
+            "parser `config` must be a JSON object".to_string(),
+        )));
+    }
+    let parsed: ParserVariantConfig = serde_json::from_value(config.clone()).map_err(|e| {
+        Error::Library(LibraryError::InvalidConfig(format!(
+            "invalid parser `config`: {e}"
+        )))
+    })?;
+    if let Some(base) = &parsed.base {
+        if name.is_empty() || name.chars().any(|c| !(c.is_ascii_lowercase() || c == '-')) {
+            return Err(Error::Library(LibraryError::InvalidConfig(format!(
+                "invalid custom parser name `{name}`: use only lowercase ASCII letters and dashes"
+            ))));
+        }
+        find_parser(base, all_parsers)?;
+    }
+    Ok(parsed)
+}
+
+/// A config-driven custom parser wrapping a built-in parser under a custom name.
+pub struct VariantParser {
+    name: String,
+    inner: Box<dyn Parseable>,
+}
+
+impl VariantParser {
+    pub fn new(name: String, inner: Box<dyn Parseable>) -> Self {
+        Self { name, inner }
+    }
+}
+
+impl Parseable for VariantParser {
+    fn get_parser_name(&self) -> &str {
+        &self.name
+    }
+
+    fn get_notes_data(&self, data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
+        self.inner.get_notes_data(data)
+    }
+
+    fn get_linked_notes(&self, data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
+        self.inner.get_linked_notes(data)
+    }
+
+    fn get_linked_notes_with_relations(
+        &self,
+        data: &str,
+    ) -> Result<Vec<LinkedNoteMatch>, LibraryError> {
+        self.inner.get_linked_notes_with_relations(data)
+    }
+
+    fn get_embedded_keywords(&self, data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
+        self.inner.get_embedded_keywords(data)
+    }
+
+    fn get_settings(&self, data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
+        self.inner.get_settings(data)
+    }
+
+    fn note_settings_keys(&self) -> NoteSettingsKeys {
+        self.inner.note_settings_keys()
+    }
+
+    fn get_clozes(&self, data: &str) -> Result<Vec<ClozeMatch>, LibraryError> {
+        self.inner.get_clozes(data)
+    }
+
+    fn cloze_settings_keys(&self) -> ClozeSettingsKeys {
+        self.inner.cloze_settings_keys()
+    }
+
+    fn construct_cloze(&self, cloze_settings_string: &str) -> (String, String) {
+        self.inner.construct_cloze(cloze_settings_string)
+    }
+
+    fn construct_cloze_replacement(
+        &self,
+        cloze_replacement: &ClozeReplacement,
+        side: CardSide,
+        id: Option<&str>,
+    ) -> String {
+        self.inner
+            .construct_cloze_replacement(cloze_replacement, side, id)
+    }
+
+    fn typed_answer_text(&self, text: &str) -> String {
+        self.inner.typed_answer_text(text)
+    }
+
+    fn typed_answer_alternatives(&self, text: &str) -> Vec<String> {
+        self.inner.typed_answer_alternatives(text)
+    }
+
+    fn note_render_source(&self, contents: String) -> String {
+        self.inner.note_render_source(contents)
+    }
+
+    fn audio_refs(&self, text: &str) -> Vec<audio::AudioRef> {
+        self.inner.audio_refs(text)
+    }
+
+    fn unspoken_ranges(&self, text: &str) -> Vec<Range<usize>> {
+        self.inner.unspoken_ranges(text)
+    }
+
+    fn spoken_text(&self, text: &str) -> String {
+        self.inner.spoken_text(text)
+    }
+
+    fn construct_setting(&self, data: &str) -> String {
+        self.inner.construct_setting(data)
+    }
+
+    fn construct_comment(&self, data: &str) -> String {
+        self.inner.construct_comment(data)
+    }
+
+    fn extract_comment<'a>(&self, data: &'a str) -> &'a str {
+        self.inner.extract_comment(data)
+    }
+
+    fn get_image_occlusions(&self, data: &str) -> Result<Vec<ImageOcclusionMatch>, LibraryError> {
+        self.inner.get_image_occlusions(data)
+    }
+
+    fn construct_image_occlusion(
+        &self,
+        image_occlusion_data: &ImageOcclusionData,
+        output_type: ConstructImageOcclusionType<'_>,
+    ) -> String {
+        self.inner
+            .construct_image_occlusion(image_occlusion_data, output_type)
+    }
+
+    fn image_occlusion_overlays(&self) -> bool {
+        self.inner.image_occlusion_overlays()
+    }
+
+    fn construct_image(&self, file_path: &Path) -> String {
+        self.inner.construct_image(file_path)
+    }
+
+    fn construct_audio(&self, file_path: &Path) -> Option<String> {
+        self.inner.construct_audio(file_path)
+    }
+
+    fn construct_linked_note(&self, keyword: &str) -> Option<String> {
+        self.inner.construct_linked_note(keyword)
+    }
+
+    fn construct_keyword(&self, keyword: &str) -> Option<String> {
+        self.inner.construct_keyword(keyword)
+    }
+
+    fn construct_file_data(
+        &self,
+        output_type: ConstructFileDataType,
+        request: &GenerateNoteFilesRequest,
+        note_import_action: &NoteImportAction,
+        include_separator: bool,
+    ) -> String {
+        self.inner
+            .construct_file_data(output_type, request, note_import_action, include_separator)
+    }
+
+    fn render_file(
+        &self,
+        aux_dir: &Path,
+        output_text_filepath: &Path,
+        output_rendered_dir: &Path,
+        output_rendered_filepath: &Path,
+    ) -> Result<RenderedFile, Error> {
+        self.inner.render_file(
+            aux_dir,
+            output_text_filepath,
+            output_rendered_dir,
+            output_rendered_filepath,
+        )
+    }
+
+    fn file_extension(&self) -> &'static str {
+        self.inner.file_extension()
+    }
+
+    fn default_template(&self) -> &'static str {
+        self.inner.default_template()
+    }
+
+    fn renders_in_browser(&self) -> bool {
+        self.inner.renders_in_browser()
+    }
+
+    fn has_web_render(&self) -> bool {
+        self.inner.has_web_render()
+    }
+
+    fn render_web_file(
+        &self,
+        output_text_filepath: &Path,
+        output_rendered_filepath: &Path,
+        output_web_filepath: &Path,
+        mode: WebRenderMode,
+        dependencies: &mut RenderDependencies,
+    ) -> Result<(), String> {
+        self.inner.render_web_file(
+            output_text_filepath,
+            output_rendered_filepath,
+            output_web_filepath,
+            mode,
+            dependencies,
+        )
+    }
+
+    fn get_output_filename(&self, output_type: RenderOutputType, note_id: NoteId) -> String {
+        self.inner.get_output_filename(output_type, note_id)
+    }
+}
+
+/// The names of the built-in parsers spares ships with.
+pub fn parser_names() -> Vec<String> {
     get_all_parsers()
         .iter()
-        .map(|parser| parser().get_parser_name())
+        .map(|parser| parser().get_parser_name().to_string())
         .collect()
+}
+
+/// Resolves a database [`crate::model::Parser`] row into a [`Parseable`], supporting both built-in
+/// parsers and config-driven custom variants (`config.base`).
+pub fn resolve_parser(
+    parser: &crate::model::Parser,
+    all_parsers: &[fn() -> Box<dyn Parseable>],
+) -> Result<Box<dyn Parseable>, Error> {
+    let config = validate_parser_config(&parser.name, &parser.config, all_parsers)?;
+    if let Some(base) = config.base {
+        let inner = find_parser(&base, all_parsers)?;
+        return Ok(Box::new(VariantParser::new(parser.name.clone(), inner)));
+    }
+    find_parser(&parser.name, all_parsers)
+}
+
+/// Resolves `parser_name`, checking built-in parsers first and falling back to the `parser` table
+/// for config-driven custom parser variants.
+pub async fn find_parser_in_db(
+    db: &sqlx::SqlitePool,
+    parser_name: &str,
+    all_parsers: &[fn() -> Box<dyn Parseable>],
+) -> Result<Box<dyn Parseable>, Error> {
+    if let Ok(parser) = find_parser(parser_name, all_parsers) {
+        return Ok(parser);
+    }
+    let row: Option<crate::model::Parser> =
+        sqlx::query_as("SELECT id, name, config FROM parser WHERE name = ?")
+            .bind(parser_name)
+            .fetch_optional(db)
+            .await
+            .map_err(|e| Error::Sqlx { source: e })?;
+    let Some(row) = row else {
+        return Err(Error::Library(LibraryError::Parser(
+            ParserErrorKind::NotFound(parser_name.to_string()),
+        )));
+    };
+    resolve_parser(&row, all_parsers)
+}
+
+/// Resolves a parser row by `parser_id` from the database.
+pub async fn find_parser_by_id(
+    db: &sqlx::SqlitePool,
+    parser_id: i64,
+    all_parsers: &[fn() -> Box<dyn Parseable>],
+) -> Result<Box<dyn Parseable>, Error> {
+    let mut conn = db.acquire().await.map_err(|e| Error::Sqlx { source: e })?;
+    find_parser_on(&mut conn, parser_id, all_parsers).await
+}
+
+/// Resolves a parser row by `parser_id` on an existing SQLite connection/transaction.
+pub async fn find_parser_on(
+    conn: &mut sqlx::SqliteConnection,
+    parser_id: i64,
+    all_parsers: &[fn() -> Box<dyn Parseable>],
+) -> Result<Box<dyn Parseable>, Error> {
+    let row: crate::model::Parser =
+        sqlx::query_as("SELECT id, name, config FROM parser WHERE id = ?")
+            .bind(parser_id)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|e| Error::Sqlx { source: e })?;
+    resolve_parser(&row, all_parsers)
 }
 
 pub fn find_parser(
@@ -677,7 +980,7 @@ mod tests {
         let mut all_parser_names = Vec::new();
         for parser_fn in all_parsers {
             let parser = parser_fn();
-            all_parser_names.push(parser.get_parser_name());
+            all_parser_names.push(parser.get_parser_name().to_string());
             assert!(validate_parser(parser.as_ref()).is_none());
         }
         assert_eq!(

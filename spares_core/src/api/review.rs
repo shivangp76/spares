@@ -1274,7 +1274,7 @@ async fn add_card_extras(
         .await
         .map_err(|e| Error::Sqlx { source: e })?
         .unwrap_or(crate::model::CardFlag::None);
-    let parser = find_parser(&response.parser_name, all_parsers)?;
+    let parser = crate::parsers::find_parser_in_db(db, &response.parser_name, all_parsers).await?;
     let loaded = load_review_card(db, parser.as_ref(), response).await;
     // Only cards compiled in the browser need their note parsed to be shown at all
     let (request, card) = match loaded {
@@ -1360,7 +1360,7 @@ pub async fn unmasked_image_occlusion(
     else {
         return Ok(UnmaskedImageOcclusionFile::NotFound);
     };
-    let parser = find_parser(&note_data.parser_name, all_parsers)?;
+    let parser = crate::parsers::find_parser_in_db(db, &note_data.parser_name, all_parsers).await?;
     let generate_request = render_note_data_to_generate_files_request::<
         std::collections::hash_map::RandomState,
     >(&note_data, None);

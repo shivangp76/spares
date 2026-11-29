@@ -105,7 +105,8 @@ impl MarkdownParser {
 }
 
 impl Parseable for MarkdownParser {
-    fn get_parser_name(&self) -> &'static str {
+    #[expect(clippy::unnecessary_literal_bound)]
+    fn get_parser_name(&self) -> &str {
         "markdown"
     }
 

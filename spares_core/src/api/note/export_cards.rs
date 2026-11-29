@@ -44,7 +44,6 @@ use crate::LibraryError;
 use crate::api::note::get_render_note_data;
 use crate::model::NoteId;
 use crate::parsers::NotePart;
-use crate::parsers::find_parser;
 use crate::parsers::get_all_parsers;
 use crate::parsers::get_cards;
 use crate::search::evaluator::Evaluator;
@@ -171,7 +170,7 @@ pub async fn export_cards(
     let mut cards = Vec::new();
     let mut links_left_out = 0;
     for note in &notes {
-        let parser = find_parser(&note.parser_name, &all_parsers)?;
+        let parser = crate::parsers::find_parser_in_db(db, &note.parser_name, &all_parsers).await?;
         links_left_out += parser.get_linked_notes(&note.data)?.len();
         links_left_out += parser.get_embedded_keywords(&note.data)?.len();
         let note_tags: Vec<String> =

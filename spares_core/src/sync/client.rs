@@ -104,7 +104,6 @@ use crate::model::ReviewLogKind;
 use crate::model::SpecialState;
 use crate::model::TagId;
 use crate::parsers::add_order_to_note_data;
-use crate::parsers::find_parser;
 use crate::parsers::get_all_parsers;
 use crate::schedulers::get_default_scheduler_name;
 use crate::schedulers::get_scheduler_from_string;
@@ -113,12 +112,7 @@ async fn parser_of(
     conn: &mut SqliteConnection,
     parser_id: i64,
 ) -> Result<Box<dyn crate::parsers::Parseable>, Error> {
-    let name: String = sqlx::query_scalar("SELECT name FROM parser WHERE id = ?")
-        .bind(parser_id)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(sqlx_error)?;
-    find_parser(&name, &get_all_parsers())
+    crate::parsers::find_parser_on(conn, parser_id, &get_all_parsers()).await
 }
 
 /// The tag put on notes that need a look after a sync: a text conflict, or an edit on one side
@@ -278,6 +272,7 @@ impl Merger<'_> {
                 ParserRecord {
                     id: remote.id,
                     name: merge3_or(&base.name, &local.name, &remote.name, Side::Local),
+                    config: merge_json(&base.config, &local.config, &remote.config, Side::Local).0,
                 }
             }
             _ => remote.clone(),

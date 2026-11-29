@@ -297,6 +297,7 @@ export interface UpdateTagRequest {
 export interface ParserResponse {
   id: number;
   name: string;
+  config?: Record<string, unknown>;
 }
 
 export type SpecialState =

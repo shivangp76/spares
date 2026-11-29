@@ -35,7 +35,6 @@ use crate::model::NoteLink;
 use crate::notes_vcs;
 use crate::parsers::Parseable;
 use crate::parsers::card_tags::CardTagsByOrder;
-use crate::parsers::find_parser;
 use crate::parsers::generate_files::GenerateNoteFilesRequest;
 use crate::parsers::generate_files::GenerateNoteFilesRequests;
 use crate::parsers::generate_files::create_note_files_bulk;
@@ -596,7 +595,7 @@ async fn render_note_groups(
         force_generate_rendered,
     } = options;
     for (parser_name, generate_note_files_request) in grouped_parse_note_requests {
-        let parser = find_parser(parser_name, all_parsers)?;
+        let parser = crate::parsers::find_parser_in_db(db, parser_name, all_parsers).await?;
         for request in &generate_note_files_request {
             commit_paths.push(notes_vcs::note_rel_path(parser.as_ref(), request.note_id));
             rendered_ids.push(request.note_id);

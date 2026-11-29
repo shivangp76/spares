@@ -52,7 +52,6 @@ use crate::parsers::CardData;
 use crate::parsers::Parseable;
 use crate::parsers::RenderOutputDirectoryType;
 use crate::parsers::TemplateType;
-use crate::parsers::find_parser;
 use crate::parsers::generate_files::CardSide;
 use crate::parsers::generate_files::GenerateNoteFilesRequest;
 use crate::parsers::generate_files::RenderOutputType;
@@ -223,7 +222,7 @@ pub async fn get_note_render(
     .await
     .map_err(|e| Error::Sqlx { source: e })?
     .ok_or_else(|| not_found(format!("Note {} not found.", note_id.letters())))?;
-    let parser = find_parser(&parser_name, all_parsers)?;
+    let parser = crate::parsers::find_parser_in_db(db, &parser_name, all_parsers).await?;
 
     let mut rendered_path = parser.get_output_rendered_dir(RenderOutputDirectoryType::Note);
     rendered_path.push(parser.get_output_filename(RenderOutputType::Note, note_id));

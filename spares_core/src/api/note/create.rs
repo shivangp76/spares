@@ -21,7 +21,6 @@ use crate::api::note::CardMove;
 use crate::api::note::basic::fetch_note_snapshot;
 use crate::api::note::check_card_moves;
 use crate::api::note::move_cards;
-use crate::api::parser::get_parser_name;
 use crate::api::placeholders;
 use crate::api::placeholders_2d;
 use crate::api::tag::DEFAULT_TAG_AUTO_DELETE;
@@ -55,7 +54,6 @@ use crate::parsers::InheritMode;
 use crate::parsers::Parseable;
 use crate::parsers::add_order_to_note_data;
 use crate::parsers::extract_and_combine_keywords;
-use crate::parsers::find_parser;
 use crate::parsers::generate_files::GenerateNoteFilesRequest;
 use crate::parsers::generate_files::GenerateNoteFilesRequests;
 use crate::parsers::generate_files::create_note_files_bulk;
@@ -107,8 +105,8 @@ async fn create_notes_inner(
     log: bool,
 ) -> Result<NotesResponse, Error> {
     // Get parser
-    let parser_name = get_parser_name(db, body.parser_id).await?;
-    let parser = find_parser(parser_name.as_str(), all_parsers)?;
+    let parser = crate::parsers::find_parser_by_id(db, body.parser_id, all_parsers).await?;
+    let parser_name = parser.get_parser_name().to_string();
 
     // Validate tags do not contain filtered tags
     let tags_by_note = body

@@ -682,6 +682,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -779,6 +780,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -873,6 +875,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -958,6 +961,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -1017,6 +1021,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -1145,6 +1150,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -1276,6 +1282,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -1432,6 +1439,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -1536,6 +1544,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -1622,6 +1631,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -1813,6 +1823,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -1855,6 +1866,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -1924,6 +1936,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )
@@ -2062,6 +2075,7 @@ mod tests {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             true,
         )

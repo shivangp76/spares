@@ -155,6 +155,7 @@ async fn init(pool: &SqlitePool) -> Vec<NoteId> {
         pool,
         CreateParserRequest {
             name: "markdown".to_string(),
+            config: None,
         },
         true,
     )

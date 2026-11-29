@@ -22,12 +22,10 @@ use crate::Error;
 use crate::api::image_occlusion::HASH_LENGTH;
 use crate::api::image_occlusion::other_error;
 use crate::api::image_occlusion::sanitized_stem;
-use crate::api::parser::get_parser_name;
 use crate::config::get_media_dir;
 use crate::parsers::Parseable;
 use crate::parsers::audio::AUDIO_EXTENSIONS;
 use crate::parsers::audio::is_audio_path;
-use crate::parsers::find_parser;
 use crate::platform::create_dir_all;
 use crate::platform::is_file;
 use crate::platform::rename;
@@ -98,8 +96,8 @@ pub async fn create_audio(
     audio_filename: &str,
     all_parsers: &[fn() -> Box<dyn Parseable>],
 ) -> Result<CreateAudioResponse, Error> {
-    let parser_name = get_parser_name(db, parser_id).await?;
-    let parser = find_parser(&parser_name, all_parsers)?;
+    let parser = crate::parsers::find_parser_by_id(db, parser_id, all_parsers).await?;
+    let parser_name = parser.get_parser_name().to_string();
     // Checked before storing, so a parser without clips leaves no file behind
     if parser.construct_audio(Path::new("/a.mp3")).is_none() {
         return Err(other_error(format!(
@@ -119,6 +117,7 @@ mod tests {
     use super::*;
     use crate::api::note::create_notes;
     use crate::api::parser::tests::create_parser_helper;
+    use crate::parsers::find_parser;
     use crate::parsers::get_all_parsers;
     use crate::schema::note::CreateNoteRequest;
     use crate::schema::note::CreateNotesRequest;

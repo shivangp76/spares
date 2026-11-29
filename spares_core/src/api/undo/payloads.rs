@@ -110,18 +110,24 @@ pub struct CreateParserPayload {
     // - Undo delete tag: Create tag (This tag won't restore to the correct note id because the note id changed.)
     pub id: Option<i64>,
     pub name: String,
+    #[serde(default = "crate::model::empty_json_object")]
+    pub config: Value,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct UpdateParserPayload {
     pub id: i64,
     pub name: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: FieldChange<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct DeleteParserPayload {
     pub id: Option<i64>,
     pub name: String,
+    #[serde(default = "crate::model::empty_json_object")]
+    pub config: Value,
     /// Note ids that used the parser
     pub note_ids: Vec<NoteId>,
 }

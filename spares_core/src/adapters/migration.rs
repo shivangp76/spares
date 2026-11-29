@@ -44,11 +44,13 @@ async fn create_parsers(
     for (i, parser_name) in create_note_requests.keys().enumerate() {
         let request = CreateParserRequest {
             name: parser_name.clone(),
+            config: None,
         };
         let parser_response = if dry_run {
             ParserResponse {
                 id: i64::try_from(i).unwrap_or_default(),
                 name: parser_name.clone(),
+                config: crate::model::empty_json_object(),
             }
         } else {
             let response = client

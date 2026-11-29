@@ -33,7 +33,6 @@ use crate::api::note::stale_files::delete_files_of_deleted_notes;
 use crate::config::read_external_config;
 use crate::model::NoteId;
 use crate::notes_vcs;
-use crate::parsers::find_parser;
 use crate::parsers::get_all_parsers;
 use crate::schema::note::NotesSelector;
 use crate::schema::note::RenderNotesRequest;
@@ -327,7 +326,7 @@ async fn update_files(
         }
     }
     for (parser_name, notes) in remaining {
-        let parser = find_parser(&parser_name, &parsers)?;
+        let parser = crate::parsers::find_parser_in_db(db, &parser_name, &parsers).await?;
         let ids: BTreeSet<NoteId> = notes.keys().copied().collect();
         let on_disk = card_orders_on_disk(parser.as_ref(), &ids);
         for (note_id, orders) in on_disk {

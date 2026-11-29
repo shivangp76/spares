@@ -88,6 +88,7 @@ impl Setup {
                     db,
                     CreateParserRequest {
                         name: "markdown".to_string(),
+                        config: None,
                     },
                     false,
                 )
