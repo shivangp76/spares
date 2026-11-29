@@ -18,6 +18,8 @@ use spares_core::schema::review::ReschedulePreviewResponse;
 use spares_core::schema::review::RescheduleResponse;
 use spares_core::schema::review::StudyAction;
 use spares_core::schema::review::SubmitStudyActionRequest;
+use spares_core::schema::statistics::SimulateWorkloadRequest;
+use spares_core::schema::statistics::SimulateWorkloadResponse;
 use spares_core::search::QueryReturnItemType;
 
 use crate::args::AdvanceArgs;
@@ -29,6 +31,7 @@ use crate::args::OptimizeArgs;
 use crate::args::PostponeArgs;
 use crate::args::RescheduleArgs;
 use crate::args::SearchArgs;
+use crate::args::SimulateArgs;
 use crate::args::SpecialStateLocal;
 use crate::args::StepsArgs;
 use crate::card_info::fetch_card_reviews;
@@ -374,6 +377,113 @@ pub(crate) async fn handle(
         }
         CardCommands::Statistics(args) => {
             print_statistics(args, base_url, client).await?;
+        }
+        CardCommands::Simulate(args) => {
+            simulate_workload_cmd(args, base_url, client).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn simulate_workload_cmd(
+    args: SimulateArgs,
+    base_url: &str,
+    client: &Client,
+) -> Result<(), Error> {
+    let url = format!(
+        "{}/api/scheduler/{}/simulate",
+        base_url, args.scheduler_name
+    );
+    let req = SimulateWorkloadRequest {
+        retentions: args.retention,
+        days: args.days,
+        preset: args.preset,
+        per_preset: args.per_preset,
+        new_cards_per_day: args.new_cards_per_day,
+        include_plain_fsrs: args.plain_fsrs,
+        tz: None,
+    };
+    let result: SimulateWorkloadResponse = with_spinner("Simulating workload", async {
+        let response = client
+            .post(&url)
+            .json(&req)
+            .send()
+            .await
+            .map_err(|e| miette!("{}", e))?;
+        let response = ensure_ok(response).await?;
+        response.json().await.map_err(|e| miette!("{}", e))
+    })
+    .await?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&result).unwrap());
+        return Ok(());
+    }
+
+    println!(
+        "Simulated {} days ({} existing cards, {} new{}; {} scenarios):",
+        result.days,
+        result.existing_cards,
+        result.existing_new_cards,
+        if result.new_cards_per_day > 0 {
+            format!(" + {}/day added", result.new_cards_per_day)
+        } else {
+            String::new()
+        },
+        result.scenarios.len(),
+    );
+    println!();
+    if args.plain_fsrs {
+        println!(
+            "{:>10}  {:>11}  {:>9}  {:>9}  {:>11}  {:>12}  {:>11}",
+            "Retention",
+            "Reviews/day",
+            "Min/day",
+            "Peak/day",
+            "Cards known",
+            "Plain rev/d",
+            "Plain known",
+        );
+    } else {
+        println!(
+            "{:>10}  {:>11}  {:>9}  {:>9}  {:>11}",
+            "Retention", "Reviews/day", "Min/day", "Peak/day", "Cards known",
+        );
+    }
+    for s in &result.scenarios {
+        if let Some(plain) = &s.plain_fsrs {
+            println!(
+                "{:>9.0}%  {:>11.1}  {:>9.1}  {:>9}  {:>11.0}  {:>12.1}  {:>11.0}",
+                s.desired_retention * 100.0,
+                s.avg_reviews_per_day,
+                s.avg_minutes_per_day,
+                s.peak_reviews_per_day,
+                s.cards_known_at_end,
+                plain.avg_reviews_per_day,
+                plain.cards_known_at_end,
+            );
+        } else {
+            println!(
+                "{:>9.0}%  {:>11.1}  {:>9.1}  {:>9}  {:>11.0}",
+                s.desired_retention * 100.0,
+                s.avg_reviews_per_day,
+                s.avg_minutes_per_day,
+                s.peak_reviews_per_day,
+                s.cards_known_at_end,
+            );
+        }
+        if !s.by_preset.is_empty() {
+            for p in &s.by_preset {
+                let label = p.preset.as_deref().unwrap_or("(default)");
+                println!(
+                    "  {:<14}  {:>7.1}/d  {:>6.1}m/d  {:>8.0} known  ({} new)",
+                    label,
+                    p.avg_reviews_per_day,
+                    p.avg_minutes_per_day,
+                    p.cards_known_at_end,
+                    p.new_cards_introduced,
+                );
+            }
         }
     }
     Ok(())

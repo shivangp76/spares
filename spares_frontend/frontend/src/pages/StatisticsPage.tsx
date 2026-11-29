@@ -29,6 +29,7 @@ import {
   type Series,
 } from "../components/charts/chartData";
 import Histogram from "../components/charts/Histogram";
+import WorkloadSimulator from "../components/WorkloadSimulator";
 import RecentSearches from "../components/RecentSearches";
 import SavedSearches from "../components/SavedSearches";
 import SearchInput from "../components/SearchInput";
@@ -1565,9 +1566,11 @@ const formatRmse = (v: number) => `${(v * 100).toFixed(2)}%`;
  */
 function SchedulerSection({
   enabled,
+  canSimulate,
   onChanged,
 }: {
   enabled: boolean;
+  canSimulate: boolean;
   /** After the cards changed, or an undo of that */
   onChanged: () => void;
 }) {
@@ -1798,6 +1801,7 @@ function SchedulerSection({
         usually predicts your memory better; again every month or so keeps them
         in step. Not affected by the search query.
       </p>
+      <WorkloadSimulator enabled={canSimulate} />
     </>
   );
 }
@@ -2138,7 +2142,11 @@ export default function StatisticsPage() {
           <StepsSection periodDays={view.periodDays} enabled={canSchedule} />
 
           <SectionTitle>Scheduler</SectionTitle>
-          <SchedulerSection enabled={online} onChanged={reload} />
+          <SchedulerSection
+            enabled={online}
+            canSimulate={canSchedule}
+            onChanged={reload}
+          />
 
           {statistics && (
             <>

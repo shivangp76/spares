@@ -555,6 +555,12 @@ pub(crate) enum CardCommands {
     /// the cards and parameters it changed. Optimizing again every month or so keeps the
     /// parameters in step with your history.
     Optimize(OptimizeArgs),
+    /// Simulate future review workload across candidate desired retentions
+    ///
+    /// Projects the collection's own cards forward N days using the configured FSRS parameters,
+    /// daily limits, easy days, load balancing, sibling burying, linked-note gating, and empirical
+    /// review durations.
+    Simulate(SimulateArgs),
     /// Recommend learning and relearning steps from how quickly cards are forgotten in them
     ///
     /// Like fsrs4anki-helper's Steps Stats. Each review in a step is paired with the card's next
@@ -801,6 +807,33 @@ pub(crate) struct OptimizeArgs {
     /// Skip the confirmation prompt for `--apply`
     #[arg(short, long)]
     pub(crate) yes: bool,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct SimulateArgs {
+    #[arg(short, long, env = "SPARES_SCHEDULER", default_value = get_default_scheduler_name())]
+    pub(crate) scheduler_name: String,
+    /// Comma-separated desired retentions in [0.70, 0.99]
+    #[arg(long, value_delimiter = ',', default_values_t = vec![0.85, 0.90, 0.95])]
+    pub(crate) retention: Vec<f64>,
+    /// Days to simulate forward (1..=3650)
+    #[arg(long, default_value_t = 365)]
+    pub(crate) days: u32,
+    /// Restrict simulation to one preset (`[queue.presets.<name>]`)
+    #[arg(long)]
+    pub(crate) preset: Option<String>,
+    /// Show a per-preset breakdown under each retention
+    #[arg(long, default_value_t = false)]
+    pub(crate) per_preset: bool,
+    /// Optional synthetic new cards added per day on top of existing new cards
+    #[arg(long)]
+    pub(crate) new_cards_per_day: Option<u32>,
+    /// Also run plain `fsrs::simulate` to compare against spares' load balancing and link gating
+    #[arg(long, default_value_t = false)]
+    pub(crate) plain_fsrs: bool,
+    /// Print the raw simulation response as JSON
+    #[arg(long, default_value_t = false)]
+    pub(crate) json: bool,
 }
 
 #[derive(Args, Debug)]

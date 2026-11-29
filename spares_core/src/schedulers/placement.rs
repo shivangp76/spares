@@ -281,7 +281,7 @@ impl PlacementContext {
 }
 
 /// How much of the normal workload `day` should get, where 1.0 is an ordinary day.
-fn easy_day_weight(config: &SparesExternalConfig, day: NaiveDate) -> f64 {
+pub(crate) fn easy_day_weight(config: &SparesExternalConfig, day: NaiveDate) -> f64 {
     if config.easy_days.specific_dates.contains(&day) {
         return 0.0;
     }
@@ -289,7 +289,7 @@ fn easy_day_weight(config: &SparesExternalConfig, day: NaiveDate) -> f64 {
 }
 
 /// Halves the penalty for every day further from the nearest sibling, from 0 on the same day.
-fn sibling_weight(day: NaiveDate, sibling_days: &[NaiveDate]) -> f64 {
+pub(crate) fn sibling_weight(day: NaiveDate, sibling_days: &[NaiveDate]) -> f64 {
     sibling_days
         .iter()
         .map(|sibling_day| (day - *sibling_day).num_days().unsigned_abs())

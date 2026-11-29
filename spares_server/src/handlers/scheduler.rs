@@ -21,10 +21,12 @@ use spares_core::api::scheduler::optimize_status;
 use spares_core::api::scheduler::reschedule_preview;
 use spares_core::api::scheduler::reschedule_scheduler;
 use spares_core::api::scheduler::resolve_rating_from_score;
+use spares_core::api::statistics::simulate_workload;
 use spares_core::config::FittedAt;
 use spares_core::schema::review::OptimizeRequest;
 use spares_core::schema::review::OptimizeResponse;
 use spares_core::schema::review::OptimizeStatusResponse;
+use spares_core::schema::statistics::SimulateWorkloadRequest;
 
 use crate::Coll;
 use crate::handlers::error_to_response;
@@ -79,6 +81,17 @@ pub(crate) async fn optimize_scheduler_handler(
     Json(body): Json<OptimizeRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     let res = optimize_scheduler(&data.db, name.as_str(), body, Utc::now())
+        .await
+        .map_err(error_to_response)?;
+    Ok(Json(res))
+}
+
+pub(crate) async fn simulate_workload_handler(
+    Path(name): Path<String>,
+    Coll(data): Coll,
+    Json(body): Json<SimulateWorkloadRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let res = simulate_workload(&data.db, name.as_str(), body, Utc::now())
         .await
         .map_err(error_to_response)?;
     Ok(Json(res))

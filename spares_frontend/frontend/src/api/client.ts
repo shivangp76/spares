@@ -53,6 +53,8 @@ import type {
   SettingValue,
   SearchPage,
   SearchSort,
+  SimulateWorkloadRequest,
+  SimulateWorkloadResponse,
   StatisticsGraphsRequest,
   StatisticsGraphsResponse,
   StatisticsResponse,
@@ -1552,6 +1554,21 @@ export async function exportCards(
     method: "POST",
     body: JSON.stringify(request),
   });
+}
+
+/** Simulates the collection forward N days across candidate desired retentions. */
+export async function simulateWorkload(
+  schedulerName: string,
+  request: SimulateWorkloadRequest,
+): Promise<SimulateWorkloadResponse> {
+  return apiFetch(
+    "Workload simulation",
+    `/api/scheduler/${encodeURIComponent(schedulerName)}/simulate`,
+    {
+      method: "POST",
+      body: JSON.stringify(request),
+    },
+  );
 }
 
 /** A year in review, of `year` or else the latest with reviews. */
