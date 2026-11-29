@@ -126,6 +126,20 @@ cd spares_frontend/frontend && bun run build && SPARES_SERVER_BIN=$PWD/../../tar
 
 `svgedit` has to be a real directory: vite rejects a symlinked one. `bun run e2e` uses a temporary root of its own and port 8796, and takes about five minutes.
 
+### Anki packages
+
+The `.apkg` import's tests (`spares_core/src/adapters/impls/anki/apkg_tests.rs`) read packages that Anki made, in `spares_core/tests/fixtures/anki`: every stock note type, with media, flags, suspended, buried and filtered-deck cards and FSRS reviews, in Anki's default format, its "Support older Anki versions" format, and without scheduling. `make_fixtures.py` there makes them again with Anki's own Python library, which Anki's launcher installs (on macOS, `~/Library/Application Support/AnkiProgramFiles/.venv/bin/python3`); a note added there needs its checks in `apkg_tests.rs`. The tests build packages Anki can't be made to write, such as broken ones, row by row (`LegacyPackage`).
+
+To check that Anki takes the packages spares exports, write one and import it with Anki's library:
+
+```sh
+SPARES_APKG_OUT=$SCRATCH/spares.apkg cargo test -p spares_core --lib writes_a_package -- --ignored
+"$HOME/Library/Application Support/AnkiProgramFiles/.venv/bin/python3" -I \
+  spares_core/tests/fixtures/anki/check_export.py $SCRATCH/spares.apkg
+```
+
+`cargo test --release -p spares_core --lib importing_a_large_deck -- --ignored --nocapture` times importing a large deck (`SPARES_APKG_BENCH_NOTES`, 2000 notes with 10 reviews each by default), and `bun e2e/anki_import.ts chromium` imports a package on the Notes page (port 18799, `SPARES_E2E_SHOTS=<dir>` for screenshots).
+
 ### The web app in a headless browser
 
 To check a change in the web app, or take screenshots of it, build it into a directory of its own and let a scratch host serve it, instead of starting a second `vite` dev server (that one shares `node_modules/.vite` with yours, and opens a tab):
@@ -189,7 +203,7 @@ cargo xtask deploy-demo [--no-push] [rev]   # build, test and publish the demo (
 cargo xtask release [--dry-run] v1.2.3 [rev]   # binaries, web app, GitHub Release, Homebrew formula
 ```
 
-The checks are those `checks.yml` runs: the Rust workspace's tests and clippy, without `language-tools` too, spares_wasm's build for wasm, the web app's unit tests, lint and `tsc -b`, then the end-to-end tests (`bun run e2e` and `e2e/language_tools.ts`) in Chromium, or the browsers `--browsers` (or `SPARES_CI_BROWSERS`) names. `cargo xtask check-rev` runs them on a commit in the CI workspace, a jj workspace named `spares-ci` in `~/.cache/spares-ci/workspace` (`SPARES_CI_HOME`), which keeps its builds between runs and which nothing else edits, so the commit is checked as it is. It remembers the trees that passed, so checking one again is instant; logs are in `~/.cache/spares-ci/logs`. One run happens at a time, and others wait.
+The checks are those `checks.yml` runs: the Rust workspace's tests and clippy, without `language-tools` too, spares_wasm's build for wasm, the web app's unit tests, lint and `tsc -b`, then the end-to-end tests (`bun run e2e`, `e2e/language_tools.ts` and `e2e/anki_import.ts`) in Chromium, or the browsers `--browsers` (or `SPARES_CI_BROWSERS`) names. `cargo xtask check-rev` runs them on a commit in the CI workspace, a jj workspace named `spares-ci` in `~/.cache/spares-ci/workspace` (`SPARES_CI_HOME`), which keeps its builds between runs and which nothing else edits, so the commit is checked as it is. It remembers the trees that passed, so checking one again is instant; logs are in `~/.cache/spares-ci/logs`. One run happens at a time, and others wait.
 
 **The push gate.** After `scripts/ci/install_push_gate.sh` (once per clone), a push that would move `main`, with `jj git push` or `git push`, first runs `cargo xtask check-rev` on the commit it moves `main` to, and fails if the checks fail. jj doesn't run git hooks, so the gate is the `git` jj runs (`git.executable-path` in the repository's jj config); `scripts/ci/push_gate.sh` explains it. Pushes of other branches, and fetches, go straight through. A full run takes 10 to 20 minutes, so where commands have a time limit (an agent's shell), run `cargo xtask check-rev <rev>` first, in the background, then push. `SPARES_PUSH_UNCHECKED=1 jj git push …` skips the checks when `main` must move now.
 
