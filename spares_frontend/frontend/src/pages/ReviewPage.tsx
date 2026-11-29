@@ -622,37 +622,6 @@ export default function ReviewPage() {
   } | null>(null);
   const [emptyCollection, setEmptyCollection] = useState(false);
   const [openingFirst, setOpeningFirst] = useState(false);
-  /** Adds a sample note in each markup, tagged `sample`, and reviews them. */
-  async function addSampleNotes() {
-    setOpeningFirst(true);
-    try {
-      for (const starter of STARTERS) {
-        const parser = await ensureParser(starter.parser);
-        const [note] = await createNotes(parser.id, [
-          {
-            data: starter.sample,
-            keywords: [],
-            tags: [SAMPLE_TAG],
-            is_suspended: false,
-            custom_data: {},
-          },
-        ]);
-        await renderNote(note.id);
-      }
-      setEmptyCollection(false);
-      setStatus(
-        `Added ${STARTERS.length} sample notes, tagged ${SAMPLE_TAG}: delete them from the Notes page with tag=${SAMPLE_TAG}.`,
-      );
-      void refreshStatistics();
-      void startReview("query", `tag=${SAMPLE_TAG}`);
-    } catch (error) {
-      setError(errorMessage(error));
-      setPhase("error");
-    } finally {
-      setOpeningFirst(false);
-    }
-  }
-
   const nextDueDate = Object.keys(
     statistics?.due_count_by_date ?? {},
   ).sort()[0];
@@ -1017,19 +986,6 @@ export default function ReviewPage() {
     [refreshStatistics, loadCard],
   );
 
-  // `&start` starts the filter in the URL, then is dropped so a reload doesn't start it again
-  const startParam = searchParams.has("start");
-  const startFromUrl = useEffectEvent(() => {
-    const { mode, input } = initialFilter(searchParams);
-    setFilterMode(mode);
-    setFilterInput(input);
-    void startReview(mode, input);
-  });
-  useEffect(() => {
-    // After this render, as starting changes the page's state
-    if (startParam) queueMicrotask(startFromUrl);
-  }, [startParam]);
-
   async function startReview(mode: FilterMode, rawInput: string) {
     setPhase("loading");
     setError(null);
@@ -1096,6 +1052,50 @@ export default function ReviewPage() {
     loadCard(filter);
   }
 
+  /** Adds a sample note in each markup, tagged `sample`, and reviews them. */
+  async function addSampleNotes() {
+    setOpeningFirst(true);
+    try {
+      for (const starter of STARTERS) {
+        const parser = await ensureParser(starter.parser);
+        const [note] = await createNotes(parser.id, [
+          {
+            data: starter.sample,
+            keywords: [],
+            tags: [SAMPLE_TAG],
+            is_suspended: false,
+            custom_data: {},
+          },
+        ]);
+        await renderNote(note.id);
+      }
+      setEmptyCollection(false);
+      setStatus(
+        `Added ${STARTERS.length} sample notes, tagged ${SAMPLE_TAG}: delete them from the Notes page with tag=${SAMPLE_TAG}.`,
+      );
+      void refreshStatistics();
+      void startReview("query", `tag=${SAMPLE_TAG}`);
+    } catch (error) {
+      setError(errorMessage(error));
+      setPhase("error");
+    } finally {
+      setOpeningFirst(false);
+    }
+  }
+
+  // `&start` starts the filter in the URL, then is dropped so a reload doesn't start it again
+  const startParam = searchParams.has("start");
+  const startFromUrl = useEffectEvent(() => {
+    const { mode, input } = initialFilter(searchParams);
+    setFilterMode(mode);
+    setFilterInput(input);
+    void startReview(mode, input);
+  });
+  useEffect(() => {
+    // After this render, as starting changes the page's state
+    if (startParam) queueMicrotask(startFromUrl);
+  }, [startParam]);
+
   /**
    * Leaves the session for the landing page, which shows its summary above the day's statistics,
    * keeping the current filter prefilled to edit.
@@ -1125,33 +1125,6 @@ export default function ReviewPage() {
     setUnmaskedCard(null);
     setPhase("back");
   }
-
-  async function rate(ratingId: number) {
-    // One at a time, e.g. if a rating's key is pressed twice
-    if (pendingRating.current) return;
-    const rating = rateNow(ratingId);
-    pendingRating.current = rating;
-    try {
-      await rating;
-    } finally {
-      if (pendingRating.current === rating) pendingRating.current = null;
-      setRatingsDone((n) => n + 1);
-    }
-  }
-
-  const { offset: swipeOffset, canSwipeUp } = useCardSwipe(
-    backSideRef,
-    swipeEnabled && phase === "back" && !!card && !card.cli,
-    (direction) => {
-      const rating = swipeRating(ratings, direction);
-      if (rating) void rate(rating.id);
-    },
-  );
-  const swipedRating =
-    swipeOffset.direction && swipeRating(ratings, swipeOffset.direction);
-  const swipeTone =
-    swipedRating &&
-    ratingTone(swipedRating, ratings.indexOf(swipedRating), ratings.length);
 
   async function rateNow(ratingId: number) {
     if (!card || !credentials || recallDuration.current === null) return;
@@ -1186,6 +1159,33 @@ export default function ReviewPage() {
       typedAnswers,
     });
   }
+
+  async function rate(ratingId: number) {
+    // One at a time, e.g. if a rating's key is pressed twice
+    if (pendingRating.current) return;
+    const rating = rateNow(ratingId);
+    pendingRating.current = rating;
+    try {
+      await rating;
+    } finally {
+      if (pendingRating.current === rating) pendingRating.current = null;
+      setRatingsDone((n) => n + 1);
+    }
+  }
+
+  const { offset: swipeOffset, canSwipeUp } = useCardSwipe(
+    backSideRef,
+    swipeEnabled && phase === "back" && !!card && !card.cli,
+    (direction) => {
+      const rating = swipeRating(ratings, direction);
+      if (rating) void rate(rating.id);
+    },
+  );
+  const swipedRating =
+    swipeOffset.direction && swipeRating(ratings, swipeOffset.direction);
+  const swipeTone =
+    swipedRating &&
+    ratingTone(swipedRating, ratings.indexOf(swipedRating), ratings.length);
 
   /** Sends the rating that failed again, as it was, with its `action_id`. */
   async function retryRating() {
