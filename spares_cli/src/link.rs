@@ -17,6 +17,7 @@ pub(crate) async fn handle(
         LinkCommands::List {
             score_threshold,
             output_format: _,
+            json: _,
         } => {
             let url = format!("{}/api/notes/search/note-links", base_url);
             let request = NoteLinksRequest { score_threshold };

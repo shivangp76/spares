@@ -11,6 +11,7 @@ use crate::args::KeywordArgs;
 use crate::args::KeywordCommands;
 use crate::utils::ensure_ok;
 
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn handle(
     keyword_args: KeywordArgs,
     base_url: &str,
@@ -20,6 +21,7 @@ pub(crate) async fn handle(
         KeywordCommands::List {
             short,
             output_format: _,
+            json: _,
         } => {
             let url = format!("{}/api/notes/keywords", base_url);
             let response = client.get(url).send().await.map_err(|e| miette!("{}", e))?;
@@ -42,6 +44,7 @@ pub(crate) async fn handle(
         KeywordCommands::Search {
             keyword,
             output_format: _,
+            json: _,
         } => {
             let request = SearchKeywordRequest { keyword };
             let url = format!("{}/api/notes/search/keyword", base_url);
@@ -66,6 +69,7 @@ pub(crate) async fn handle(
         KeywordCommands::Ranking {
             keyword,
             output_format: _,
+            json: _,
         } => {
             let request = SearchKeywordRequest { keyword };
             let url = format!("{}/api/notes/search/keyword", base_url);
@@ -82,7 +86,10 @@ pub(crate) async fn handle(
                 response.into_iter().map(Into::into).collect();
             crate::json_output::print_json(&items);
         }
-        KeywordCommands::Unmatched { output_format: _ } => {
+        KeywordCommands::Unmatched {
+            output_format: _,
+            json: _,
+        } => {
             let url = format!("{}/api/notes/unmatched-keywords", base_url);
             let response = client.get(url).send().await.map_err(|e| miette!("{}", e))?;
             let response = ensure_ok(response).await?;
@@ -92,7 +99,10 @@ pub(crate) async fn handle(
                 response.into_iter().map(Into::into).collect();
             crate::json_output::print_json(&items);
         }
-        KeywordCommands::Duplicate { output_format: _ } => {
+        KeywordCommands::Duplicate {
+            output_format: _,
+            json: _,
+        } => {
             let url = format!("{}/api/notes/duplicate-keywords", base_url);
             let response = client.get(url).send().await.map_err(|e| miette!("{}", e))?;
             let response = ensure_ok(response).await?;

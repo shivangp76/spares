@@ -120,16 +120,30 @@ pub(crate) fn check_server_version(response: &reqwest::Response) {
     }
 }
 
+async fn response_error_message(response: reqwest::Response) -> String {
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if let Ok(json) = serde_json::from_str::<Value>(&body) {
+        if let Some(Value::String(message)) = json.get("message") {
+            return message.clone();
+        }
+        if let Some(message) = json.get("message") {
+            return message.to_string();
+        }
+    }
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        status.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 pub(crate) async fn ensure_ok(response: reqwest::Response) -> Result<reqwest::Response, Error> {
     check_server_version(&response);
     let status = response.status();
     if status != StatusCode::OK {
-        let response_json: Value = response.json().await.map_err(|e| miette!("{}", e))?;
-        let message = match response_json.get("message") {
-            Some(Value::String(message)) => message.clone(),
-            Some(message) => message.to_string(),
-            None => status.to_string(),
-        };
+        let message = response_error_message(response).await;
         return Err(miette!("{message}"));
     }
     Ok(response)
@@ -149,9 +163,8 @@ pub(crate) async fn undo_event(
         .map_err(|e| format!("{}", e))?;
     check_server_version(&response);
     if response.status() != StatusCode::OK {
-        let response_json: Value = response.json().await.map_err(|e| format!("{}", e))?;
-        let message = response_json.get("message");
-        return Err(format!("Failed to undo event: {:?}", message));
+        let message = response_error_message(response).await;
+        return Err(format!("Failed to undo event: {message}"));
     }
     let undo_response: Option<UndoEventResponse> =
         response.json().await.map_err(|e| format!("{}", e))?;
@@ -184,9 +197,8 @@ pub(crate) async fn redo_event(
         .map_err(|e| format!("{}", e))?;
     check_server_version(&response);
     if response.status() != StatusCode::OK {
-        let response_json: Value = response.json().await.map_err(|e| format!("{}", e))?;
-        let message = response_json.get("message");
-        return Err(format!("Failed to redo event: {:?}", message));
+        let message = response_error_message(response).await;
+        return Err(format!("Failed to redo event: {message}"));
     }
     let redo_response: Option<RedoEventResponse> =
         response.json().await.map_err(|e| format!("{}", e))?;

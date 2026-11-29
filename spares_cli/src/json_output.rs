@@ -264,6 +264,64 @@ impl CardJson {
 }
 
 #[derive(Debug, Serialize)]
+pub(crate) struct NotesCreatedJson {
+    pub notes: Vec<NoteJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct RescheduleJson {
+    pub previous_due: DateTime<Utc>,
+    pub due: DateTime<Utc>,
+    pub origin: spares_core::model::RescheduleOrigin,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CardReviewEntryJson {
+    pub id: i64,
+    pub kind: spares_core::model::ReviewLogKind,
+    pub reviewed_at: DateTime<Utc>,
+    pub rating: Option<spares_core::model::RatingId>,
+    pub scheduler_name: String,
+    pub previous_state: StateId,
+    pub scheduled_time: Option<i64>,
+    pub recall_duration: Option<i64>,
+    pub rate_duration: Option<i64>,
+    pub tag_id: Option<spares_core::model::TagId>,
+    pub stability: Option<f64>,
+    pub difficulty: Option<f64>,
+    pub lapse: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reschedule: Option<RescheduleJson>,
+}
+
+impl From<spares_core::schema::card::CardReviewEntry> for CardReviewEntryJson {
+    fn from(entry: spares_core::schema::card::CardReviewEntry) -> Self {
+        Self {
+            id: entry.id,
+            kind: entry.kind,
+            reviewed_at: entry.reviewed_at,
+            rating: entry.rating,
+            scheduler_name: entry.scheduler_name,
+            previous_state: entry.previous_state,
+            scheduled_time: entry.scheduled_time,
+            recall_duration: entry.recall_duration,
+            rate_duration: entry.rate_duration,
+            tag_id: entry.tag_id,
+            stability: entry.stability,
+            difficulty: entry.difficulty,
+            lapse: entry.lapse,
+            reschedule: entry.reschedule.map(|r| RescheduleJson {
+                previous_due: r.previous_due,
+                due: r.due,
+                origin: r.origin,
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct QueueCardJson {
     pub card_id: CardId,
     pub note_id: String,

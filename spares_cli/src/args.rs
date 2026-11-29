@@ -271,6 +271,9 @@ pub(crate) enum TagCommands {
         /// Output format (JSON is the default)
         #[arg(long)]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long)]
+        json: bool,
     },
     /// List tags
     List {
@@ -282,14 +285,17 @@ pub(crate) enum TagCommands {
         #[arg(long, conflicts_with_all = ["short", "tree"])]
         long: bool,
         /// Display results in short format
-        #[arg(long, conflicts_with_all = ["long", "tree", "output_format"])]
+        #[arg(long, conflicts_with_all = ["long", "tree", "output_format", "json"])]
         short: bool,
         /// Display results as a tree
-        #[arg(long, conflicts_with_all = ["long", "short", "output_format"])]
+        #[arg(long, conflicts_with_all = ["long", "short", "output_format", "json"])]
         tree: bool,
         /// Output format (`json`)
         #[arg(long, conflicts_with_all = ["short", "tree"])]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long, conflicts_with_all = ["short", "tree"])]
+        json: bool,
     },
 }
 
@@ -348,6 +354,9 @@ pub(crate) enum NoteCommands {
         /// Output format (`json`)
         #[arg(long)]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long)]
+        json: bool,
     },
     /// List notes
     List {
@@ -356,11 +365,14 @@ pub(crate) enum NoteCommands {
         #[arg(short, long)]
         limit: Option<usize>,
         /// Display notes as a graph
-        #[arg(long, conflicts_with = "output_format")]
+        #[arg(long, conflicts_with_all = ["output_format", "json"])]
         graph: bool,
         /// Output format (`json`)
         #[arg(long, conflicts_with = "graph")]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long, conflicts_with = "graph")]
+        json: bool,
     },
     /// View notes matching a search query
     View(ViewNoteArgs),
@@ -507,6 +519,9 @@ pub(crate) enum CardCommands {
         /// Output format (`json`)
         #[arg(long)]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long)]
+        json: bool,
     },
     /// List cards
     List {
@@ -517,13 +532,19 @@ pub(crate) enum CardCommands {
         /// Output format (`json`)
         #[arg(long)]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long)]
+        json: bool,
     },
     /// Show a card's review log and totals (card info)
     Reviews {
         id: CardId,
-        /// Print the raw review log as JSON
+        /// Print the review log as JSON
         #[arg(long)]
         json: bool,
+        /// Output format (`json`)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
     },
     /// View cards matching a search query (opens card backs)
     View(ViewCardArgs),
@@ -623,6 +644,12 @@ pub(crate) enum CardCommands {
     Leeches {
         #[arg(short, long, env = "SPARES_SCHEDULER", default_value = get_default_scheduler_name())]
         scheduler_name: String,
+        /// Output format (`json`)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long)]
+        json: bool,
     },
     /// Studying statistics
     #[command(alias = "stats")]
@@ -635,6 +662,9 @@ pub(crate) enum CardCommands {
         /// Print the review count of each day as JSON
         #[arg(long)]
         json: bool,
+        /// Output format (`json`)
+        #[arg(long)]
+        output_format: Option<JsonOutputFormat>,
     },
 }
 
@@ -654,6 +684,9 @@ pub(crate) enum LinkCommands {
         /// Output format (`json`)
         #[arg(long)]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -675,7 +708,7 @@ pub(crate) enum SpecialStateLocal {
 pub(crate) struct NotesSelectorLocal {
     #[arg(long, value_delimiter = ' ', num_args = 1..)]
     pub(crate) ids: Option<Vec<NoteId>>,
-    #[arg(short, long, value_delimiter = ' ', num_args = 1..)]
+    #[arg(short, long, num_args = 1..)]
     pub(crate) files: Option<Vec<PathBuf>>,
     #[arg(short, long)]
     pub(crate) query: Option<String>,
@@ -743,7 +776,7 @@ pub(crate) struct StatisticsArgs {
 #[derive(Args, Debug)]
 pub(crate) struct ExportArgs {
     pub(crate) query: String,
-    #[arg(short, long)]
+    #[arg(short, long, visible_alias = "output")]
     pub(crate) output_dir: PathBuf,
     /// Export the notes to share with someone else: another collection imports them as new notes,
     /// and what is private or only means something here is left out, such as notes tagged
@@ -991,11 +1024,14 @@ pub(crate) enum KeywordCommands {
     /// List all keywords
     List {
         /// Display only deduped keyword strings, one per line
-        #[arg(long, conflicts_with = "output_format")]
+        #[arg(long, conflicts_with_all = ["output_format", "json"])]
         short: bool,
         /// Output format (`json`)
         #[arg(long, conflicts_with = "short")]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long, conflicts_with = "short")]
+        json: bool,
     },
     /// Search for a keyword (returns best match)
     Search {
@@ -1003,6 +1039,9 @@ pub(crate) enum KeywordCommands {
         /// Output format (`json`)
         #[arg(long)]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long)]
+        json: bool,
     },
     /// Search for a keyword and show all matches ranked
     Ranking {
@@ -1010,18 +1049,27 @@ pub(crate) enum KeywordCommands {
         /// Output format (`json`)
         #[arg(long)]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long)]
+        json: bool,
     },
     /// Get unmatched keywords
     Unmatched {
         /// Output format (`json`)
         #[arg(long)]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long)]
+        json: bool,
     },
     /// Get keywords associated with more than 1 note
     Duplicate {
         /// Output format (`json`)
         #[arg(long)]
         output_format: Option<JsonOutputFormat>,
+        /// Shorthand for `--output-format json`
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1201,11 +1249,13 @@ mod tests {
                         page,
                         limit,
                         output_format,
+                        json,
                     },
             }) => {
                 assert!(page.is_none());
                 assert!(limit.is_none());
                 assert!(output_format.is_none());
+                assert!(!json);
             }
             _ => panic!("expected card list"),
         }
@@ -1228,14 +1278,57 @@ mod tests {
                         page,
                         limit,
                         output_format,
+                        json,
                     },
             }) => {
                 assert_eq!(page, Some(2));
                 assert_eq!(limit, Some(50));
                 assert_eq!(output_format, Some(JsonOutputFormat::Json));
+                assert!(!json);
             }
             _ => panic!("expected card list"),
         }
+        assert!(Cli::try_parse_from(["spares", "card", "list", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["spares", "note", "list", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["spares", "tag", "list", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["spares", "keyword", "list", "--json"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["spares", "card", "reviews", "1", "--output-format", "json"])
+                .is_ok()
+        );
+        // `--files` preserves paths containing spaces (no space delimiter)
+        let cli = Cli::try_parse_from([
+            "spares",
+            "note",
+            "edit",
+            "--files",
+            "my note.md",
+            "--tags-to-add",
+            "math",
+        ])
+        .unwrap();
+        if let Commands::Note(NoteArgs {
+            command: NoteCommands::Edit { selector, .. },
+        }) = cli.command
+        {
+            assert_eq!(selector.files, Some(vec![PathBuf::from("my note.md")]));
+        } else {
+            panic!("expected note edit");
+        }
+        // `--output` works as an alias for `--output-dir`
+        assert!(
+            Cli::try_parse_from([
+                "spares",
+                "note",
+                "export",
+                "tag=math",
+                "--share",
+                "--zip",
+                "--output",
+                "shared.zip"
+            ])
+            .is_ok()
+        );
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub(crate) async fn handle(
                 .map_err(|e| miette!("{}", e))?;
             let response = ensure_ok(response).await?;
             let response: TagResponse = response.json().await.map_err(|e| miette!("{}", e))?;
-            println!("{}", serde_json::to_string_pretty(&response).unwrap());
+            crate::json_output::print_json(&crate::json_output::TagJson::from(response));
         }
         TagCommands::Edit {
             id: tag_id_opt,
@@ -113,7 +113,7 @@ pub(crate) async fn handle(
                     .map_err(|e| miette!("{}", e))?;
                 let response = ensure_ok(response).await?;
                 let response: TagResponse = response.json().await.map_err(|e| miette!("{}", e))?;
-                println!("{}", serde_json::to_string_pretty(&response).unwrap());
+                crate::json_output::print_json(&crate::json_output::TagJson::from(response));
             }
         }
         TagCommands::Delete { id } => {
@@ -130,16 +130,23 @@ pub(crate) async fn handle(
             id,
             name,
             output_format: _,
+            json: _,
         } => {
             let url = if let Some(id) = id {
-                format!("{}/api/tags/{}", base_url, id)
+                reqwest::Url::parse(&format!("{}/api/tags/{}", base_url, id))
+                    .map_err(|e| miette!("{}", e))?
             } else if let Some(name) = name {
-                format!("{}/api/tags/name/{}", base_url, name)
+                let mut parsed = reqwest::Url::parse(base_url).map_err(|e| miette!("{}", e))?;
+                parsed
+                    .path_segments_mut()
+                    .map_err(|()| miette!("Invalid base URL: {base_url}"))?
+                    .extend(["api", "tags", "name", name.as_str()]);
+                parsed
             } else {
                 unreachable!("by clap required_unless_present");
             };
             let response = client
-                .get(&url)
+                .get(url)
                 .send()
                 .await
                 .map_err(|e| miette!("{}", e))?;
@@ -154,6 +161,7 @@ pub(crate) async fn handle(
             short,
             tree,
             output_format: _,
+            json: _,
         } => {
             let url = format!("{}/api/tags", base_url);
             let response = client
