@@ -379,6 +379,7 @@ pub async fn move_cards(
             desired_retention: None,
             special_state: None,
             state: None,
+            flag: None,
             custom_data: None,
         });
 
@@ -609,6 +610,7 @@ pub async fn schedule_break(
             desired_retention: None,
             special_state: None,
             state: None,
+            flag: None,
             custom_data: None,
         });
     }

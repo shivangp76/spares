@@ -301,6 +301,7 @@ pub(crate) async fn bury_cards(
         desired_retention: None,
         special_state: Some(Some(SpecialStateUpdate::Buried)),
         due: None,
+        flag: None,
         tags: UpdateTags::None,
     };
     let url = format!("{}/api/cards", base_url);
@@ -355,6 +356,7 @@ pub(crate) async fn suspend_cards(
         desired_retention: None,
         special_state: Some(Some(SpecialStateUpdate::Suspended)),
         due: None,
+        flag: None,
         tags: UpdateTags::None,
     };
     let url = format!("{}/api/cards", base_url);
@@ -452,6 +454,7 @@ pub(crate) async fn set_due_date(
         desired_retention: None,
         special_state: None,
         due: Some(due_date),
+        flag: None,
         tags: UpdateTags::None,
     };
     let url = format!("{}/api/cards", base_url);
@@ -486,6 +489,7 @@ pub(super) async fn bury_until_later_today(
         desired_retention: None,
         special_state: Some(Some(SpecialStateUpdate::BuriedUntilLaterToday)),
         due: Some(Utc::now()),
+        flag: None,
         tags: UpdateTags::None,
     };
     let url = format!("{}/api/cards", base_url);

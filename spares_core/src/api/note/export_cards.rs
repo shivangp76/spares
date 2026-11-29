@@ -110,6 +110,7 @@ struct Schedule {
     card_id: i64,
     state: i64,
     special_state: Option<i64>,
+    flag: i64,
     due: i64,
     stability: f64,
     difficulty: f64,
@@ -148,8 +149,8 @@ pub async fn export_cards(
         get_render_note_data(db, Some(note_ids)).await?
     };
     let all_parsers = get_all_parsers();
-    let schedules: Vec<(i64, u32, Schedule)> = sqlx::query_as::<_, (i64, u32, i64, i64, Option<i64>, i64, f64, f64, f64, Option<i64>)>(
-        r#"SELECT c.note_id, c."order", c.id, c.state, c.special_state, c.due, c.stability,
+    let schedules: Vec<(i64, u32, Schedule)> = sqlx::query_as::<_, (i64, u32, i64, i64, Option<i64>, i64, i64, f64, f64, f64, Option<i64>)>(
+        r#"SELECT c.note_id, c."order", c.id, c.state, c.special_state, c.flag, c.due, c.stability,
                   c.difficulty, c.desired_retention,
                   (SELECT MAX(rl.reviewed_at) FROM review_log rl WHERE rl.card_id = c.id AND rl.kind = 0)
            FROM card c"#,
@@ -158,8 +159,8 @@ pub async fn export_cards(
     .await
     .map_err(|e| Error::Sqlx { source: e })?
     .into_iter()
-    .map(|(note, order, card_id, state, special_state, due, stability, difficulty, desired_retention, last_review)| {
-        (note, order, Schedule { card_id, state, special_state, due, stability, difficulty, desired_retention, last_review })
+    .map(|(note, order, card_id, state, special_state, flag, due, stability, difficulty, desired_retention, last_review)| {
+        (note, order, Schedule { card_id, state, special_state, flag, due, stability, difficulty, desired_retention, last_review })
     })
     .collect();
     let mut schedule_of: HashMap<(i64, u32), Schedule> = schedules
@@ -690,7 +691,7 @@ mod apkg {
                 .iter()
                 .filter(|r| r.rating == Some(1) && r.previous_state == 2)
                 .count();
-            sqlx::query("INSERT INTO cards VALUES (?, ?, ?, 0, ?, -1, ?, ?, ?, ?, 2500, ?, ?, 0, 0, 0, 0, ?)")
+            sqlx::query("INSERT INTO cards VALUES (?, ?, ?, 0, ?, -1, ?, ?, ?, ?, 2500, ?, ?, 0, 0, 0, ?, ?)")
                 .bind(id)
                 .bind(id)
                 .bind(DECK_ID)
@@ -701,6 +702,7 @@ mod apkg {
                 .bind(ivl)
                 .bind(i64::try_from(reviews.len()).unwrap_or(0))
                 .bind(i64::try_from(lapses).unwrap_or(0))
+                .bind(schedule.map_or(0, |s| s.flag))
                 .bind(data)
                 .execute(&mut db)
                 .await

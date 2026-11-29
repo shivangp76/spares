@@ -1039,6 +1039,7 @@ pub(crate) fn cards_equal(a: &CardRecord, b: &CardRecord) -> bool {
         && a.back_type == b.back_type
         && a.created_at == b.created_at
         && a.special_state == b.special_state
+        && a.flag == b.flag
         && a.custom_data == b.custom_data
         && a.tags == b.tags
 }
@@ -1117,6 +1118,7 @@ pub(crate) fn merge_card(
             newer,
         ),
         state: scheduling.state,
+        flag: merge3_or(&base.flag, &local.flag, &remote.flag, newer),
         custom_data: merge_json(
             &base.custom_data,
             &local.custom_data,

@@ -157,6 +157,7 @@ pub async fn populate_reviews(
                         desired_retention: Some(desired_retention),
                         special_state: None,
                         due: None,
+                        flag: None,
                         tags: UpdateTags::None,
                     };
                     update_cards(spares_pool, body, card.created_at, false).await?;

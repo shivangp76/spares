@@ -66,6 +66,7 @@ pub(crate) async fn handle(
             desired_retention,
             special_state: special_state_local,
             due,
+            flag,
             tags_to_remove,
             tags_to_add,
             remove_all_tags,
@@ -101,6 +102,7 @@ pub(crate) async fn handle(
                 desired_retention,
                 special_state,
                 due,
+                flag,
                 tags,
             };
             let url = format!("{}/api/cards", base_url);

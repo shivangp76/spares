@@ -219,6 +219,10 @@ pub(crate) fn build_update_card_payload(
             before: existing_card.state,
             after: final_card.state,
         }),
+        flag: (final_card.flag != existing_card.flag).then_some(Transition {
+            before: existing_card.flag,
+            after: final_card.flag,
+        }),
         custom_data: (final_card.custom_data != existing_card.custom_data).then_some(Transition {
             before: existing_card.custom_data.clone(),
             after: final_card.custom_data.clone(),
@@ -285,7 +289,8 @@ pub async fn update_cards(
     let changes_cards = body.tags.is_none()
         || body.desired_retention.is_some()
         || body.special_state.is_some()
-        || body.due.is_some();
+        || body.due.is_some()
+        || body.flag.is_some();
     let tagged_card_ids = card_ids.clone();
     let mut card_responses = Vec::new();
     let mut card_payloads: Vec<UpdateCardPayload> = Vec::new();
@@ -324,6 +329,7 @@ pub async fn update_cards(
             .desired_retention
             .unwrap_or(existing_card.desired_retention);
         let new_special_state = requested_special_state.unwrap_or(existing_card.special_state);
+        let new_flag = body.flag.unwrap_or(existing_card.flag);
         // In whole seconds, as stored, so that a due date the card already has changes nothing
         let new_due = body.due.map_or(existing_card.due, |due| {
             DateTime::from_timestamp(due.timestamp(), 0).expect("from a valid date")
@@ -344,10 +350,11 @@ pub async fn update_cards(
             }
         }
         let updated_at: i64 =
-        sqlx::query_scalar(r"UPDATE card SET desired_retention = ?, special_state = ?, due = ?, updated_at = ? WHERE id = ? RETURNING updated_at")
+        sqlx::query_scalar(r"UPDATE card SET desired_retention = ?, special_state = ?, due = ?, flag = ?, updated_at = ? WHERE id = ? RETURNING updated_at")
             .bind(new_desired_retention)
             .bind(new_special_state)
             .bind(new_due.timestamp())
+            .bind(new_flag)
             .bind(at.timestamp())
             .bind(card_id)
             .fetch_one(db)
@@ -358,6 +365,7 @@ pub async fn update_cards(
         updated_card.desired_retention = new_desired_retention;
         updated_card.special_state = new_special_state;
         updated_card.due = new_due;
+        updated_card.flag = new_flag;
         updated_card.updated_at = updated_at;
         if new_due != existing_card.due && existing_card.state != NEW_CARD_STATE {
             log_due_set_by_hand(db, &existing_card, new_due, at).await?;
@@ -491,12 +499,16 @@ pub async fn update_card_event(
             .state
             .as_ref()
             .map_or(existing_card.state, |t| t.after);
+        let new_flag = payload
+            .flag
+            .as_ref()
+            .map_or(existing_card.flag, |t| t.after);
         let new_custom_data = payload
             .custom_data
             .as_ref()
             .map_or_else(|| existing_card.custom_data.clone(), |t| t.after.clone());
         sqlx::query(
-            r"UPDATE card SET due = ?, stability = ?, stability_fast = ?, difficulty = ?, desired_retention = ?, special_state = ?, state = ?, custom_data = ?, updated_at = ? WHERE id = ?",
+            r"UPDATE card SET due = ?, stability = ?, stability_fast = ?, difficulty = ?, desired_retention = ?, special_state = ?, state = ?, flag = ?, custom_data = ?, updated_at = ? WHERE id = ?",
         )
         .bind(new_due.timestamp())
         .bind(new_stability)
@@ -505,6 +517,7 @@ pub async fn update_card_event(
         .bind(new_desired_retention)
         .bind(new_special_state)
         .bind(new_state)
+        .bind(new_flag)
         .bind(&new_custom_data)
         .bind(at.timestamp())
         .bind(payload.card_id)
@@ -693,6 +706,7 @@ pub async fn forget_card(
                 before: before_card.state,
                 after: card.state,
             }),
+            flag: None,
             custom_data: None,
         };
         let event_ids = crate::api::undo::insert_events_on(
@@ -793,6 +807,7 @@ pub(crate) async fn unbury_cards_logged_as(
                         after: None,
                     }),
                     state: None,
+                    flag: None,
                     custom_data: None,
                 })
                 .collect();
@@ -925,6 +940,7 @@ mod tests {
             desired_retention: None,
             special_state: Some(Some(SpecialStateUpdate::Suspended)),
             due: None,
+            flag: None,
             tags: UpdateTags::None,
         };
         let update_card_response =
@@ -971,6 +987,7 @@ mod tests {
                 desired_retention: None,
                 special_state: Some(Some(SpecialStateUpdate::BuriedUntilLaterToday)),
                 due: Some(now),
+                flag: None,
                 tags: UpdateTags::None,
             },
             now,
@@ -1006,6 +1023,7 @@ mod tests {
                 desired_retention: None,
                 special_state: Some(Some(SpecialStateUpdate::BuriedUntilLaterToday)),
                 due: Some(t1),
+                flag: None,
                 tags: UpdateTags::None,
             },
             now,
@@ -1022,6 +1040,7 @@ mod tests {
                 desired_retention: None,
                 special_state: Some(Some(SpecialStateUpdate::BuriedUntilLaterToday)),
                 due: Some(t2),
+                flag: None,
                 tags: UpdateTags::None,
             },
             now,
@@ -1055,6 +1074,7 @@ mod tests {
                 desired_retention: None,
                 special_state: Some(Some(SpecialStateUpdate::BuriedUntilLaterToday)),
                 due: Some(now),
+                flag: None,
                 tags: UpdateTags::None,
             },
             now,
@@ -1256,6 +1276,7 @@ mod forget_tests {
                 desired_retention: Some(0.85),
                 special_state: None,
                 due: None,
+                flag: None,
                 tags: UpdateTags::None,
             },
             now,
@@ -1510,5 +1531,89 @@ mod forget_tests {
     #[sqlx::test]
     async fn card_reviews_of_missing_card_is_an_error(pool: SqlitePool) {
         assert!(get_card_reviews(&pool, 12_345).await.is_err());
+    }
+
+    #[sqlx::test]
+    async fn card_flag_updates_searches_and_undoes(pool: SqlitePool) {
+        let card_id = create_single_card(&pool).await;
+        assert_eq!(
+            fetch_card(&pool, card_id).await.flag,
+            crate::model::CardFlag::None
+        );
+
+        let now = Utc::now();
+        let res = update_cards(
+            &pool,
+            UpdateCardsRequest {
+                selector: CardsSelector::Ids(vec![card_id]),
+                desired_retention: None,
+                special_state: None,
+                due: None,
+                flag: Some(crate::model::CardFlag::Red),
+                tags: crate::schema::note::UpdateTags::None,
+            },
+            now,
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.cards[0].flag, crate::model::CardFlag::Red);
+        assert_eq!(
+            Evaluator::new("c.flag=red")
+                .get_card_ids(&pool)
+                .await
+                .unwrap(),
+            vec![card_id]
+        );
+        assert_eq!(
+            Evaluator::new("c.flag=1")
+                .get_card_ids(&pool)
+                .await
+                .unwrap(),
+            vec![card_id]
+        );
+        assert_eq!(
+            Evaluator::new("c.flag!=none")
+                .get_card_ids(&pool)
+                .await
+                .unwrap(),
+            vec![card_id]
+        );
+        assert_eq!(
+            Evaluator::new("c.flag=blue")
+                .get_card_ids(&pool)
+                .await
+                .unwrap(),
+            Vec::<i64>::new()
+        );
+
+        // Undo restores `CardFlag::None`; redo restores `CardFlag::Red`.
+        crate::api::undo::undo_event(
+            &pool,
+            crate::schema::undo::UndoEventRequest {
+                event_id: None,
+                undo_group: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fetch_card(&pool, card_id).await.flag,
+            crate::model::CardFlag::None
+        );
+
+        crate::api::undo::redo_event(
+            &pool,
+            crate::schema::undo::RedoEventRequest {
+                event_id: None,
+                redo_group: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fetch_card(&pool, card_id).await.flag,
+            crate::model::CardFlag::Red
+        );
     }
 }

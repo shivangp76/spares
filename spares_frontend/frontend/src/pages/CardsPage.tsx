@@ -161,6 +161,29 @@ const BULK_ACTIONS: BulkAction[] = [
       ),
   },
   {
+    label: "Set flag",
+    input: {
+      kind: "choice",
+      initial: "red",
+      options: async () => [
+        { value: "none", label: "None (clear flag)" },
+        { value: "red", label: "Red" },
+        { value: "orange", label: "Orange" },
+        { value: "green", label: "Green" },
+        { value: "blue", label: "Blue" },
+        { value: "pink", label: "Pink" },
+        { value: "turquoise", label: "Turquoise" },
+        { value: "purple", label: "Purple" },
+      ],
+    },
+    run: (selector, [flag]) =>
+      editCards(
+        selector,
+        { flag: flag as import("../types/spares").CardFlag },
+        flag === "none" ? "Cleared flag on" : `Flagged (${flag})`,
+      ),
+  },
+  {
     label: "Forget",
     danger: true,
     run: async (selector) => {
@@ -333,6 +356,14 @@ function cardColumns(
       label: "Special",
       hideNarrow: true,
       render: (r) => r.card.special_state ?? "—",
+    },
+    {
+      id: "flag",
+      label: "Flag",
+      sortField: "c.flag",
+      hideNarrow: true,
+      render: (r) =>
+        r.card.flag && r.card.flag !== "none" ? r.card.flag : "—",
     },
     {
       id: "stability",
@@ -1063,10 +1094,7 @@ export default function CardsPage() {
                   ))}
                   {displayedCards.length === 0 && (
                     <tr>
-                      <td
-                        colSpan={columns.length + 1}
-                        className="empty-state"
-                      >
+                      <td colSpan={columns.length + 1} className="empty-state">
                         {searchResults === null && page === 1 ? (
                           <>
                             No cards yet. Cards are made by the clozes of notes,

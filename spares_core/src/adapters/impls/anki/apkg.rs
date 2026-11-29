@@ -144,6 +144,7 @@ mod native {
         did: i64,
         ord: i64,
         queue: i64,
+        flags: i64,
         data: String,
     }
 
@@ -998,7 +999,7 @@ mod native {
                 .await
                 .map_err(|e| Error::Sqlx { source: e })?;
         let card_rows: Vec<ApkgCardRow> = sqlx::query_as(
-            "SELECT id, nid, did, ord, queue, data FROM cards ORDER BY nid ASC, ord ASC, id ASC",
+            "SELECT id, nid, did, ord, queue, flags, data FROM cards ORDER BY nid ASC, ord ASC, id ASC",
         )
         .fetch_all(&anki_pool)
         .await
@@ -1172,8 +1173,13 @@ mod native {
                     -2 => Some(Some(SpecialStateUpdate::Buried)),
                     _ => None,
                 };
+                let flag = u8::try_from(anki_card.flags & 7)
+                    .ok()
+                    .and_then(crate::model::CardFlag::from_u8)
+                    .filter(|f| *f != crate::model::CardFlag::None);
                 if desired_retention.is_some_and(|dr| (dr - DEFAULT_DESIRED_RETENTION).abs() > 1e-9)
                     || special_state.is_some()
+                    || flag.is_some()
                 {
                     update_cards(
                         db,
@@ -1182,6 +1188,7 @@ mod native {
                             desired_retention,
                             special_state,
                             due: None,
+                            flag,
                             tags: UpdateTags::None,
                         },
                         card.created_at,
