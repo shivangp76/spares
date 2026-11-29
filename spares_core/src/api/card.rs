@@ -766,7 +766,15 @@ pub(crate) async fn unbury_cards_logged_as(
         String::new()
     };
     if let Some(kind) = kind {
-        let mut tx = db.begin().await.map_err(|e| Error::Sqlx { source: e })?;
+        // The write lock up front (`IMMEDIATE`): opening the review page on a new day makes
+        // several requests at once, which each unbury. With a transaction that reads first and
+        // writes after, the second to write fails at once with "database is locked", which waiting
+        // can't help (it can't see what the first committed). This way it waits its turn, and
+        // finds nothing buried.
+        let mut tx = db
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|e| Error::Sqlx { source: e })?;
         let select_query = format!(
             "SELECT * FROM card WHERE special_state IN (?, ?, ?){}",
             card_id_filter
@@ -1095,6 +1103,42 @@ mod tests {
             card.special_state, None,
             "unbury_cards should clear BuriedUntilLaterToday"
         );
+    }
+
+    /// Opening the review page on a new day unburies in several requests at once. They must wait
+    /// for each other, rather than fail with "database is locked".
+    #[sqlx::test]
+    async fn test_concurrent_unburies_do_not_fail(pool: SqlitePool) -> () {
+        let card_id = create_single_card(&pool).await;
+        for _ in 0..8 {
+            let now = Utc::now();
+            update_cards(
+                &pool,
+                UpdateCardsRequest {
+                    selector: CardsSelector::Ids(vec![card_id]),
+                    desired_retention: None,
+                    special_state: Some(Some(SpecialStateUpdate::Buried)),
+                    due: Some(now),
+                    flag: None,
+                    tags: UpdateTags::None,
+                },
+                now,
+                false,
+            )
+            .await
+            .unwrap();
+            let tasks: Vec<_> = (0..8)
+                .map(|_| {
+                    let pool = pool.clone();
+                    tokio::spawn(async move {
+                        unbury_cards_logged_as(&pool, None, now, Some(EventType::DailyUnbury)).await
+                    })
+                })
+                .collect();
+            for task in tasks {
+                task.await.unwrap().unwrap();
+            }
+        }
     }
 }
 
