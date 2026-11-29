@@ -715,6 +715,8 @@ export interface ExportCardsResponse {
   note_count: number;
   card_count: number;
   links_left_out: number;
+  /** Cards whose clozes are all image occlusions, which the file can't hold */
+  cards_left_out: number;
 }
 
 /** `spares_core::api::statistics::recap::YearRecap`: a year in review */
