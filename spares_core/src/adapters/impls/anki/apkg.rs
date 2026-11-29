@@ -5,11 +5,18 @@
 //!   (`collection.anki21`), and Anki 23.10+ (`collection.anki21b` when `zstd` is on `PATH`).
 //! - **Cloze** note types (`{{c1::answer}}` and `{{c1::answer::hint}}`), **Basic**, **Basic
 //!   (and reversed card)**, **Basic (optional reversed card)**, **Basic (type in the answer)**,
-//!   and custom multi-field note types.
+//!   **Image Occlusion** (see `apkg_occlusion`), and custom multi-field note types. Fields become
+//!   Markdown as `apkg_fields` says.
 //! - Embedded images (`<img src="...">`) and audio (`[sound:...]`), stored in the collection's
 //!   media directory under spares' content-hashed names so they sync across devices.
-//! - Deck hierarchy mapped to hierarchical tags (`Parent::Child` -> `Parent:Child`), Anki tags
-//!   (`a::b` -> `a:b`), and optional review history / scheduling replay (`with_history`).
+//! - Deck hierarchy mapped to hierarchical tags (`Parent::Child` -> `Parent:Child`), a filtered
+//!   deck's cards by their home deck, Anki tags (`a::b` -> `a:b`), flags, suspended and buried
+//!   cards, and optional review history / scheduling replay (`with_history`).
+//!
+//! An import is one undo, and all or nothing: if it fails partway, what it imported is undone. A
+//! dry run counts what it would import. Notes keep their Anki note's id and guid in their custom
+//! data ([`ANKI_APKG_NOTE_ID_KEY`], [`ANKI_GUID_KEY`]), and importing a package again leaves out
+//! the notes it imported before.
 
 use serde::Deserialize;
 use serde::Serialize;
@@ -56,6 +63,9 @@ pub struct ImportApkgResponse {
     /// by their Anki guid ([`ANKI_GUID_KEY`])
     #[serde(default)]
     pub duplicate_notes: usize,
+    /// The notes it made, which the server renders after it
+    #[serde(default)]
+    pub note_ids: Vec<crate::model::NoteId>,
     pub parsers_added: Vec<String>,
     pub event_ids: Vec<i64>,
     pub warnings: Vec<String>,
@@ -1353,6 +1363,7 @@ mod native {
                 duplicate_notes,
                 parsers_added,
                 event_ids: Vec::new(),
+                note_ids: Vec::new(),
                 warnings,
             });
         }
@@ -1398,6 +1409,7 @@ mod native {
                 duplicate_notes,
                 parsers_added,
                 event_ids: events.first().copied().into_iter().collect(),
+                note_ids: created.notes.iter().map(|note| note.id).collect(),
                 warnings,
             }),
             // All or nothing: what it imported is undone

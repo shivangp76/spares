@@ -203,5 +203,45 @@ pub(crate) async fn import_apkg_handler(
         ),
         e => error_to_response(e),
     })?;
+    // Their cards are shown from rendered files, which creating the notes doesn't make: rendered
+    // in the background, as a large deck takes a while, and a note at a time, so one that fails
+    // to render (its PDF, say) leaves the others rendered
+    if !imported.note_ids.is_empty() {
+        let db = data.db.clone();
+        let note_ids = imported.note_ids.clone();
+        spares_core::collection::spawn(async move {
+            let mut failed = 0usize;
+            for note_id in note_ids {
+                let db = db.clone();
+                let rendered = run_shared(async move {
+                    spares_core::api::note::render_notes(
+                        &db,
+                        spares_core::schema::note::RenderNotesRequest {
+                            selector: spares_core::schema::note::NotesSelector::Ids(vec![note_id]),
+                            immutable_note_ids: None,
+                            overridden_output_raw_dir: None,
+                            include_linked_notes: false,
+                            include_cards: true,
+                            generate_rendered: true,
+                            force_generate_rendered: false,
+                        },
+                        &get_all_parsers(),
+                    )
+                    .await
+                })
+                .await;
+                if let Err(e) = rendered {
+                    failed += 1;
+                    log::warn!(
+                        "Failed to render note {} of an Anki package: {e}",
+                        note_id.letters()
+                    );
+                }
+            }
+            if failed > 0 {
+                log::error!("Failed to render {failed} note(s) of an Anki package");
+            }
+        });
+    }
     Ok(Json(imported))
 }
