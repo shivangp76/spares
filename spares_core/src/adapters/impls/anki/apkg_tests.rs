@@ -1,0 +1,594 @@
+//! Importing Anki packages (`.apkg`), end to end: the packages Anki itself made in
+//! `tests/fixtures/anki` (see `make_fixtures.py` there for what each note is for), and packages
+//! built here for what Anki can't be made to write.
+
+use std::io::Cursor;
+use std::io::Write as _;
+
+use chrono::Utc;
+use serde_json::Value;
+use serde_json::json;
+use sqlx::SqlitePool;
+
+use super::apkg::ImportApkgOptions;
+use super::apkg::ImportApkgResponse;
+use super::apkg::import_apkg;
+
+/// Anki 23.10+'s default export: `collection.anki21b`, zstd-compressed, protobuf media index
+const EVERYTHING: &[u8] = include_bytes!("../../../../tests/fixtures/anki/everything.apkg");
+/// "Support older Anki versions": `collection.anki21`, JSON media index
+const EVERYTHING_LEGACY: &[u8] =
+    include_bytes!("../../../../tests/fixtures/anki/everything_legacy.apkg");
+/// The default export without scheduling, as a shared deck is
+const EVERYTHING_NO_SCHEDULING: &[u8] =
+    include_bytes!("../../../../tests/fixtures/anki/everything_no_scheduling.apkg");
+
+const SCHEDULED: [(&str, &[u8]); 2] = [("default", EVERYTHING), ("legacy", EVERYTHING_LEGACY)];
+const ALL: [(&str, &[u8]); 3] = [
+    ("default", EVERYTHING),
+    ("legacy", EVERYTHING_LEGACY),
+    ("no scheduling", EVERYTHING_NO_SCHEDULING),
+];
+
+/// A fresh collection
+async fn collection() -> SqlitePool {
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    crate::collection::migrate(&pool).await.unwrap();
+    pool
+}
+
+async fn import(bytes: &[u8], options: &ImportApkgOptions) -> (SqlitePool, ImportApkgResponse) {
+    let pool = collection().await;
+    let response = import_apkg(&pool, bytes, options, Utc::now())
+        .await
+        .unwrap();
+    (pool, response)
+}
+
+#[derive(Debug)]
+struct Imported {
+    data: String,
+    tags: Vec<String>,
+    custom_data: Value,
+    cards: Vec<ImportedCard>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct ImportedCard {
+    order: i64,
+    state: i64,
+    special_state: Option<i64>,
+    flag: i64,
+    desired_retention: f64,
+    reviews: i64,
+}
+
+/// The collection's notes, in the order they were created, with their tags and cards
+async fn notes(pool: &SqlitePool) -> Vec<Imported> {
+    let rows: Vec<(i64, String, String, String)> = sqlx::query_as(
+        "SELECT n.id, n.data, n.custom_data,
+                COALESCE((SELECT json_group_array(t.name) FROM note_tag nt JOIN tag t ON t.id = nt.tag_id
+                          WHERE nt.note_id = n.id), '[]')
+         FROM note n ORDER BY n.created_at, n.id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let mut notes = Vec::new();
+    for (id, data, custom_data, tags) in rows {
+        let cards: Vec<ImportedCard> = sqlx::query_as(
+            r#"SELECT c."order", c.state, c.special_state, c.flag, c.desired_retention,
+                      (SELECT COUNT(*) FROM review_log rl WHERE rl.card_id = c.id AND rl.kind = 0) AS reviews
+               FROM card c WHERE c.note_id = ? ORDER BY c."order""#,
+        )
+        .bind(id)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        let mut tags: Vec<String> = serde_json::from_str(&tags).unwrap();
+        tags.sort();
+        notes.push(Imported {
+            data,
+            tags,
+            custom_data: serde_json::from_str(&custom_data).unwrap(),
+            cards,
+        });
+    }
+    notes
+}
+
+/// The note whose text has `needle`
+fn find<'a>(notes: &'a [Imported], needle: &str) -> &'a Imported {
+    let found: Vec<&Imported> = notes.iter().filter(|n| n.data.contains(needle)).collect();
+    assert_eq!(found.len(), 1, "one note with {needle:?} in {notes:#?}");
+    found[0]
+}
+
+#[sqlx::test]
+async fn every_stock_note_type_imports_from_every_format(_pool: SqlitePool) {
+    for (format, bytes) in ALL {
+        let (pool, response) = import(bytes, &ImportApkgOptions::default()).await;
+        assert_eq!(
+            response.note_count + response.skipped_notes,
+            11,
+            "{format}: {response:?}"
+        );
+        assert_eq!(
+            response.warnings.len(),
+            response.skipped_notes,
+            "{format}: {response:?}"
+        );
+        assert_eq!(response.media_count, 4, "{format}: {response:?}");
+        assert_eq!(response.parsers_added, ["markdown"], "{format}");
+        let notes = notes(&pool).await;
+        assert_eq!(notes.len(), response.note_count, "{format}");
+
+        // Basic: the back is a cloze
+        let basic = find(&notes, "Mitochondria");
+        assert!(
+            basic.data.ends_with("{{[o:1] Mitochondria }}"),
+            "{format}: {}",
+            basic.data
+        );
+        assert_eq!(basic.cards.len(), 1, "{format}");
+        // Basic (and reversed card): the reverse asks the front
+        let reversed = find(&notes, "bonjour");
+        assert!(
+            reversed
+                .data
+                .starts_with("{{[o:1] bonjour }}\n\n{{[o:2] hello "),
+            "{format}: {}",
+            reversed.data
+        );
+        assert_eq!(
+            reversed.cards.iter().map(|c| c.order).collect::<Vec<_>>(),
+            [1, 2],
+            "{format}"
+        );
+        // Basic (optional reversed card): a reverse only if "Add Reverse" isn't empty, whose
+        // text isn't part of the note
+        let with_reverse = find(&notes, "chat");
+        assert_eq!(
+            with_reverse.data, "{{[o:1] chat }}\n\n{{[o:2] cat }}",
+            "{format}"
+        );
+        let without_reverse = find(&notes, "chien");
+        assert_eq!(without_reverse.data, "chien\n\n{{[o:1] dog }}", "{format}");
+        // Basic (type in the answer)
+        let typed = find(&notes, "2 + 2");
+        assert!(
+            typed.data.contains("{{[o:1;t] 4 }}"),
+            "{format}: {}",
+            typed.data
+        );
+        // A custom note type: its first field is the front, the others the back
+        let custom = find(&notes, "serendipity");
+        assert_eq!(
+            custom.data,
+            "serendipity\n\n{{[o:1] a happy accident\n\nFinding it was serendipity. }}",
+            "{format}"
+        );
+        // Media are stored under their hashed names, as portable paths
+        assert!(
+            basic.data.contains("![](spares-media/images/cell-"),
+            "{format}: {}",
+            basic.data
+        );
+        assert!(
+            reversed
+                .data
+                .contains("[hello.mp3](spares-media/audio/hello-"),
+            "{format}: {}",
+            reversed.data
+        );
+        // Each note keeps where it came from
+        for note in &notes {
+            assert!(
+                note.custom_data.get("anki-note-id").is_some(),
+                "{format}: {note:?}"
+            );
+        }
+    }
+}
+
+#[sqlx::test]
+async fn decks_and_tags_become_tags(_pool: SqlitePool) {
+    for (format, bytes) in ALL {
+        let (pool, _) = import(
+            bytes,
+            &ImportApkgOptions {
+                tag: Some("from::anki".to_string()),
+                ..ImportApkgOptions::default()
+            },
+        )
+        .await;
+        let notes = notes(&pool).await;
+        // `::` is spares' `:`, and the Default deck is no tag
+        assert_eq!(
+            find(&notes, "Mitochondria").tags,
+            ["Science:Biology", "bio:cells", "from:anki", "vocab"],
+            "{format}"
+        );
+        assert_eq!(
+            find(&notes, "2 + 2").tags,
+            ["from:anki", "math"],
+            "{format}"
+        );
+        // The reversed note's forward card is in a filtered deck, which is no tag: its home deck
+        // is. Without scheduling, Anki exports the filtered deck as a deck like any other, with
+        // the card in it, as importing it into Anki would show.
+        let expected: &[&str] = if bytes == EVERYTHING_NO_SCHEDULING {
+            &[
+                "Filtered-(spares-fixture)",
+                "Languages:French",
+                "french",
+                "from:anki",
+            ]
+        } else {
+            &["Languages:French", "french", "from:anki"]
+        };
+        assert_eq!(find(&notes, "bonjour").tags, expected, "{format}");
+    }
+}
+
+#[sqlx::test]
+async fn cards_keep_their_flags_states_and_reviews(_pool: SqlitePool) {
+    for (format, bytes) in SCHEDULED {
+        let (pool, response) = import(bytes, &ImportApkgOptions::default()).await;
+        // 4 ratings of the Basic card, 1 of the reversed note's forward card, 1 of the first
+        // cloze, but not the set due date of the fourth (a manual reschedule)
+        assert_eq!(response.review_count, 6, "{format}: {response:?}");
+        let notes = notes(&pool).await;
+
+        let basic = &find(&notes, "Mitochondria").cards[0];
+        assert_eq!((basic.flag, basic.reviews), (1, 4), "{format}: {basic:?}");
+        assert_ne!(basic.state, 0, "{format}: reviewed, so not new");
+        assert!((basic.desired_retention - 0.85).abs() < 1e-9, "{format}");
+
+        // Anki's forward card (ord 0) asks the back: spares' card 2
+        let reversed = &find(&notes, "bonjour").cards;
+        assert_eq!(
+            (
+                reversed[1].flag,
+                reversed[1].reviews,
+                reversed[1].special_state
+            ),
+            (4, 1, None),
+            "{format}: {reversed:?}"
+        );
+        // Its reverse was suspended
+        assert_eq!(
+            (reversed[0].special_state, reversed[0].reviews),
+            (Some(1), 0),
+            "{format}: {reversed:?}"
+        );
+
+        let cloze = &find(&notes, "derivative").cards;
+        assert_eq!(
+            (cloze[0].flag, cloze[0].reviews),
+            (7, 1),
+            "{format}: {cloze:?}"
+        );
+        // Buried by hand (queue -3)
+        assert!(
+            matches!(cloze[1].special_state, Some(2 | 3)),
+            "{format}: {cloze:?}"
+        );
+    }
+}
+
+#[sqlx::test]
+async fn without_history_cards_are_new_but_keep_their_flags_and_states(_pool: SqlitePool) {
+    for (format, bytes) in SCHEDULED {
+        let (pool, response) = import(
+            bytes,
+            &ImportApkgOptions {
+                with_history: false,
+                ..ImportApkgOptions::default()
+            },
+        )
+        .await;
+        assert_eq!(response.review_count, 0, "{format}");
+        let notes = notes(&pool).await;
+        for note in &notes {
+            for card in &note.cards {
+                assert_eq!((card.state, card.reviews), (0, 0), "{format}: {note:?}");
+                assert!(
+                    (card.desired_retention - crate::model::DEFAULT_DESIRED_RETENTION).abs() < 1e-9,
+                    "{format}: {note:?}"
+                );
+            }
+        }
+        let basic = &find(&notes, "Mitochondria").cards[0];
+        assert_eq!(basic.flag, 1, "{format}");
+        let reversed = &find(&notes, "bonjour").cards;
+        assert_eq!(
+            (reversed[0].special_state, reversed[1].flag),
+            (Some(1), 4),
+            "{format}"
+        );
+    }
+}
+
+/// An Anki package of the legacy schema, with note types, decks and media as JSON, built row by
+/// row.
+#[derive(Default)]
+struct LegacyPackage {
+    models: serde_json::Map<String, Value>,
+    decks: serde_json::Map<String, Value>,
+    notes: Vec<(i64, i64, String, String)>,
+    /// (id, note, deck, home deck, ord, queue, flags, data)
+    cards: Vec<(i64, i64, i64, i64, i64, i64, i64, String)>,
+    /// (id = time in ms, card, ease, interval, type)
+    revlog: Vec<(i64, i64, i64, i64, i64)>,
+    media: Vec<(String, Vec<u8>)>,
+    /// The collection's file name in the zip
+    collection_name: &'static str,
+}
+
+const BASIC: i64 = 100;
+const CLOZE: i64 = 300;
+
+impl LegacyPackage {
+    /// With Basic and Cloze note types, and the Default deck
+    fn new() -> Self {
+        let mut package = Self {
+            collection_name: "collection.anki21",
+            ..Self::default()
+        };
+        package.model(BASIC, "Basic", 0, &["Front", "Back"], &["{{Front}}"]);
+        package.model(
+            CLOZE,
+            "Cloze",
+            1,
+            &["Text", "Back Extra"],
+            &["{{cloze:Text}}"],
+        );
+        package.deck(1, "Default", false);
+        package
+    }
+
+    fn model(&mut self, id: i64, name: &str, kind: i64, fields: &[&str], qfmts: &[&str]) {
+        self.models.insert(
+            id.to_string(),
+            json!({
+                "id": id, "name": name, "type": kind,
+                "flds": fields.iter().map(|f| json!({"name": f})).collect::<Vec<_>>(),
+                "tmpls": qfmts.iter().map(|q| json!({"qfmt": q, "afmt": ""})).collect::<Vec<_>>(),
+            }),
+        );
+    }
+
+    fn deck(&mut self, id: i64, name: &str, filtered: bool) {
+        self.decks.insert(
+            id.to_string(),
+            json!({"id": id, "name": name, "dyn": i64::from(filtered)}),
+        );
+    }
+
+    /// A note of `model` with `fields`, and a new card of each of `ords` in the Default deck
+    fn note(&mut self, id: i64, model: i64, fields: &[&str], ords: &[i64]) {
+        self.notes
+            .push((id, model, fields.join("\u{1f}"), String::new()));
+        for &ord in ords {
+            self.cards
+                .push((id * 10 + ord, id, 1, 0, ord, 0, 0, "{}".to_string()));
+        }
+    }
+
+    async fn build(&self) -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("collection.anki2");
+        let anki = SqlitePool::connect(&format!("sqlite://{}?mode=rwc", path.display()))
+            .await
+            .unwrap();
+        for stmt in [
+            "CREATE TABLE col (id integer primary key, crt integer, mod integer, scm integer, ver integer, dty integer, usn integer, ls integer, conf text, models text, decks text, dconf text, tags text)",
+            "CREATE TABLE notes (id integer primary key, guid text, mid integer, mod integer, usn integer, tags text, flds text, sfld integer, csum integer, flags integer, data text)",
+            "CREATE TABLE cards (id integer primary key, nid integer, did integer, ord integer, mod integer, usn integer, type integer, queue integer, due integer, ivl integer, factor integer, reps integer, lapses integer, left integer, odue integer, odid integer, flags integer, data text)",
+            "CREATE TABLE revlog (id integer primary key, cid integer, usn integer, ease integer, ivl integer, lastIvl integer, factor integer, time integer, type integer)",
+        ] {
+            sqlx::query(stmt).execute(&anki).await.unwrap();
+        }
+        sqlx::query("INSERT INTO col VALUES (1, 0, 0, 0, 11, 0, 0, 0, '{}', ?, ?, '{}', '{}')")
+            .bind(Value::Object(self.models.clone()).to_string())
+            .bind(Value::Object(self.decks.clone()).to_string())
+            .execute(&anki)
+            .await
+            .unwrap();
+        for (id, mid, flds, tags) in &self.notes {
+            sqlx::query("INSERT INTO notes VALUES (?, ?, ?, 0, 0, ?, ?, 0, 0, 0, '')")
+                .bind(id)
+                .bind(format!("guid{id}"))
+                .bind(mid)
+                .bind(tags)
+                .bind(flds)
+                .execute(&anki)
+                .await
+                .unwrap();
+        }
+        for (id, nid, did, odid, ord, queue, flags, data) in &self.cards {
+            sqlx::query(
+                "INSERT INTO cards VALUES (?, ?, ?, ?, 0, 0, 0, ?, 0, 0, 0, 0, 0, 0, 0, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(nid)
+            .bind(did)
+            .bind(ord)
+            .bind(queue)
+            .bind(odid)
+            .bind(flags)
+            .bind(data)
+            .execute(&anki)
+            .await
+            .unwrap();
+        }
+        for (id, cid, ease, ivl, kind) in &self.revlog {
+            sqlx::query("INSERT INTO revlog VALUES (?, ?, 0, ?, ?, 0, 2500, 5000, ?)")
+                .bind(id)
+                .bind(cid)
+                .bind(ease)
+                .bind(ivl)
+                .bind(kind)
+                .execute(&anki)
+                .await
+                .unwrap();
+        }
+        anki.close().await;
+        let collection = std::fs::read(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(self.collection_name, options).unwrap();
+        zip.write_all(&collection).unwrap();
+        let mut index = serde_json::Map::new();
+        for (i, (name, bytes)) in self.media.iter().enumerate() {
+            zip.start_file(i.to_string(), options).unwrap();
+            zip.write_all(bytes).unwrap();
+            index.insert(i.to_string(), Value::String(name.clone()));
+        }
+        zip.start_file("media", options).unwrap();
+        zip.write_all(Value::Object(index).to_string().as_bytes())
+            .unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+}
+
+/// A zip of `entries`
+fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in entries {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[sqlx::test]
+async fn a_newer_package_spares_cant_read_is_an_error_not_an_empty_import(_pool: SqlitePool) {
+    // The note Anki writes into the `collection.anki2` of its newer packages
+    let mut placeholder = LegacyPackage::new();
+    placeholder.collection_name = "collection.anki2";
+    placeholder.note(
+        1,
+        BASIC,
+        &[
+            "Please update to the latest Anki version, then import the .colpkg/.apkg file again.",
+            "",
+        ],
+        &[0],
+    );
+    let placeholder = placeholder.build().await;
+    let mut zip = zip::ZipArchive::new(Cursor::new(placeholder)).unwrap();
+    let mut anki2 = Vec::new();
+    std::io::Read::read_to_end(&mut zip.by_name("collection.anki2").unwrap(), &mut anki2).unwrap();
+
+    // `collection.anki21b` that isn't zstd, as when `zstd` can't read it: the placeholder beside
+    // it is no fallback
+    let pool = collection().await;
+    let newer = zip_of(&[
+        ("collection.anki21b", b"not zstd"),
+        ("collection.anki2", &anki2),
+    ]);
+    let error = import_apkg(&pool, &newer, &ImportApkgOptions::default(), Utc::now())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("zstd"), "{error}");
+
+    // Only the placeholder
+    let only = zip_of(&[("collection.anki2", &anki2)]);
+    let error = import_apkg(&pool, &only, &ImportApkgOptions::default(), Utc::now())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Support older Anki versions"), "{error}");
+    let notes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM note")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(notes, 0);
+
+    // No collection at all
+    let error = import_apkg(
+        &pool,
+        &zip_of(&[]),
+        &ImportApkgOptions::default(),
+        Utc::now(),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("collection.anki2"), "{error}");
+    // Not a zip
+    let error = import_apkg(&pool, b"PK nope", &ImportApkgOptions::default(), Utc::now())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("zip"), "{error}");
+    // A collection that isn't SQLite
+    let error = import_apkg(
+        &pool,
+        &zip_of(&[("collection.anki21", b"not a database")]),
+        &ImportApkgOptions::default(),
+        Utc::now(),
+    )
+    .await;
+    assert!(error.is_err(), "{error:?}");
+}
+
+#[sqlx::test]
+async fn skipped_notes_say_why(_pool: SqlitePool) {
+    let mut package = LegacyPackage::new();
+    package.note(1, BASIC, &["front", "back"], &[0]);
+    package.note(2, BASIC, &["", ""], &[0]);
+    package.note(3, CLOZE, &["no clozes here", ""], &[0]);
+    let (pool, response) = import(&package.build().await, &ImportApkgOptions::default()).await;
+    assert_eq!(
+        (response.note_count, response.skipped_notes),
+        (1, 2),
+        "{response:?}"
+    );
+    assert_eq!(response.warnings.len(), 2, "{response:?}");
+    assert!(response.warnings[0].contains("Anki note 2"), "{response:?}");
+    assert!(response.warnings[1].contains("Anki note 3"), "{response:?}");
+    assert!(response.warnings[1].contains("Cloze"), "{response:?}");
+    assert_eq!(notes(&pool).await.len(), 1);
+}
+
+#[sqlx::test]
+async fn note_types_are_read_by_their_templates(_pool: SqlitePool) {
+    let mut package = LegacyPackage::new();
+    // A reverse conditional on a field of another name than Basic (optional reversed card)'s
+    package.model(
+        400,
+        "Vocab both ways",
+        0,
+        &["Word", "Meaning", "Notes", "Ask backwards"],
+        &[
+            "{{Word}}",
+            "{{#Ask backwards}}{{Meaning}}{{/Ask backwards}}",
+        ],
+    );
+    package.note(1, 400, &["Hund", "dog", "a note", "yes"], &[0, 1]);
+    package.note(2, 400, &["Katze", "cat", "", ""], &[0]);
+    // Three templates
+    package.model(
+        500,
+        "Three ways",
+        0,
+        &["A", "B", "C"],
+        &["{{A}}", "{{B}}", "{{C}}"],
+    );
+    package.note(3, 500, &["a", "b", "c"], &[0, 1, 2]);
+    let (pool, response) = import(&package.build().await, &ImportApkgOptions::default()).await;
+    assert_eq!(response.note_count, 3, "{response:?}");
+    let notes = notes(&pool).await;
+    assert_eq!(
+        find(&notes, "Hund").data,
+        "{{[o:1] Hund }}\n\n{{[o:2] dog\n\na note }}"
+    );
+    assert_eq!(find(&notes, "Katze").data, "Katze\n\n{{[o:1] cat }}");
+    assert_eq!(response.warnings.len(), 1, "{response:?}");
+    assert!(response.warnings[0].contains("Three ways"), "{response:?}");
+}

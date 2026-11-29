@@ -30,7 +30,8 @@ pub(crate) struct MigrateArgs {
     /// and review history) without needing Anki or `AnkiConnect` running
     #[arg(long)]
     pub(crate) apkg: Option<PathBuf>,
-    /// With `--apkg`, skip importing Anki's review history so all cards start as new
+    /// With `--apkg`, skip importing Anki's review history so all cards start as new (they keep
+    /// their flags, and stay suspended or buried)
     #[arg(long, requires = "apkg")]
     pub(crate) no_history: bool,
     /// With `--apkg`, add this tag to every imported note
