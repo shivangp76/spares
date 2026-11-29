@@ -1,6 +1,7 @@
 import { getCM } from "@replit/codemirror-vim";
 import CodeMirror, { EditorView, type ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import {
   getNoteRender,
@@ -423,7 +424,8 @@ export default function NoteDetail({
       {note.tags.includes(SYNC_CONFLICT_TAG) && (
         <div style={{ marginBottom: 12, fontSize: 13 }}>
           <span className="sync-conflict-badge">conflict</span> A sync could not merge this note.
-          Resolve it on the laptop with <code>spares sync conflicts</code>.
+          Resolve it on the <Link to="/conflicts">Conflicts page</Link> or with{" "}
+          <code>spares sync conflicts</code>.
         </div>
       )}
       {live && (

@@ -140,6 +140,10 @@ async fn e2e_synced_tables_only_get_helper_ids(
     .unwrap();
 
     for table in IdTable::ALL {
+        // Conflicts are only created by two-way sync merges, covered in `sync::tests`.
+        if table == IdTable::SyncConflict {
+            continue;
+        }
         let ids: Vec<i64> =
             sqlx::query_scalar(AssertSqlSafe(format!("SELECT id FROM {}", table.name())))
                 .fetch_all(&pool)

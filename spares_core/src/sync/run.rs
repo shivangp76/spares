@@ -571,7 +571,10 @@ async fn finish_push(
         .await
         .map_err(sqlx_error)?;
     for table in USN_TABLES {
-        if table != "review_log" {
+        if !matches!(
+            table,
+            "review_log" | "sync_conflict" | "collection_settings"
+        ) {
             sqlx::query(AssertSqlSafe(format!(
                 "DELETE FROM sync_base WHERE kind = '{table}'
                  AND oid IN (SELECT id FROM {table} WHERE usn = -2)"

@@ -224,7 +224,7 @@ pub const NEEDS_FULL_SYNC_KEY: &str = "needs_full_sync";
 pub const NOTES_VERSION_OFFSET_KEY: &str = "notes_version_offset";
 
 /// The tables with a `usn` column.
-pub(crate) const USN_TABLES: [&str; 7] = [
+pub(crate) const USN_TABLES: [&str; 8] = [
     "parser",
     "tag",
     "note",
@@ -232,6 +232,7 @@ pub(crate) const USN_TABLES: [&str; 7] = [
     "review_log",
     "saved_search",
     "collection_settings",
+    "sync_conflict",
 ];
 
 fn sqlx_error(e: sqlx::Error) -> Error {
@@ -320,15 +321,23 @@ pub(crate) async fn schema_version(conn: &mut SqliteConnection) -> Result<i64, E
 }
 
 pub(crate) async fn read_counts(conn: &mut SqliteConnection) -> Result<protocol::Counts, Error> {
-    let (parsers, tags, notes, cards, review_logs, saved_searches): (i64, i64, i64, i64, i64, i64) =
-        sqlx::query_as(
-            "SELECT (SELECT COUNT(*) FROM parser), (SELECT COUNT(*) FROM tag),
+    let (parsers, tags, notes, cards, review_logs, saved_searches, sync_conflicts): (
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+    ) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM parser), (SELECT COUNT(*) FROM tag),
                     (SELECT COUNT(*) FROM note), (SELECT COUNT(*) FROM card),
-                    (SELECT COUNT(*) FROM review_log), (SELECT COUNT(*) FROM saved_search)",
-        )
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(sqlx_error)?;
+                    (SELECT COUNT(*) FROM review_log), (SELECT COUNT(*) FROM saved_search),
+                    (SELECT COUNT(*) FROM sync_conflict)",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(sqlx_error)?;
     Ok(protocol::Counts {
         parsers,
         tags,
@@ -336,6 +345,7 @@ pub(crate) async fn read_counts(conn: &mut SqliteConnection) -> Result<protocol:
         cards,
         review_logs,
         saved_searches,
+        sync_conflicts,
     })
 }
 
@@ -395,6 +405,8 @@ pub enum SyncKind {
     SavedSearch,
     /// Only graves: review logs are only ever added, apart from the ones an undo deletes
     ReviewLog,
+    /// Only graves: conflicts are inserted when a merge fails and deleted when resolved
+    SyncConflict,
 }
 
 impl SyncKind {
@@ -406,6 +418,7 @@ impl SyncKind {
             "card" => Ok(Self::Card),
             "saved_search" => Ok(Self::SavedSearch),
             "review_log" => Ok(Self::ReviewLog),
+            "sync_conflict" => Ok(Self::SyncConflict),
             _ => Err(Error::Sync(format!("unknown row kind `{name}`"))),
         }
     }
@@ -418,6 +431,7 @@ impl SyncKind {
             Self::Card => "card",
             Self::SavedSearch => "saved_search",
             Self::ReviewLog => "review_log",
+            Self::SyncConflict => "sync_conflict",
         }
     }
 }

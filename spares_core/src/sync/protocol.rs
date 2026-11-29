@@ -38,7 +38,9 @@ use super::records::Changes;
 /// - `2`: hosts and their devices, with device tokens or sessions; every replica but the root's is
 ///   enrolled, and a host with an upstream relays its devices' requests to it.
 /// - `3`: every record carries every field: a tag its `reschedule`, a card its `stability_fast`.
-pub const SYNC_PROTOCOL_VERSION: u32 = 3;
+/// - `4`: unresolved `sync_conflict` rows and their graves sync across replicas so conflicts can be
+///   resolved on any replica (including the server's web app).
+pub const SYNC_PROTOCOL_VERSION: u32 = 4;
 /// The header that carries [`SYNC_PROTOCOL_VERSION`].
 pub const SYNC_PROTOCOL_HEADER: &str = "x-spares-sync-protocol";
 /// The header listing the hosts a sync request has come through, as their [`host_id`]s separated
@@ -172,6 +174,8 @@ pub struct Counts {
     pub cards: i64,
     pub review_logs: i64,
     pub saved_searches: i64,
+    #[serde(default)]
+    pub sync_conflicts: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

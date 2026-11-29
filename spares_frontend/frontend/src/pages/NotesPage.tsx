@@ -136,13 +136,15 @@ function noteColumns(
         <>
           {formatNoteId(note.id)}
           {note.tags.includes(SYNC_CONFLICT_TAG) && (
-            <span
+            <Link
+              to="/conflicts"
               className="sync-conflict-badge"
-              title="A sync could not merge this note. Resolve it with `spares sync conflicts`."
-              style={{ marginLeft: 6 }}
+              title="A sync could not merge this note. Click to resolve on the Conflicts page."
+              style={{ marginLeft: 6, textDecoration: "none" }}
+              onClick={(e) => e.stopPropagation()}
             >
               conflict
-            </span>
+            </Link>
           )}
         </>
       ),

@@ -612,15 +612,17 @@ pub enum IdTable {
     Tag,
     Parser,
     SavedSearch,
+    SyncConflict,
 }
 
 impl IdTable {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Card,
         Self::ReviewLog,
         Self::Tag,
         Self::Parser,
         Self::SavedSearch,
+        Self::SyncConflict,
     ];
 
     /// The table's name, which is also its `id_counter.tbl` key.
@@ -631,6 +633,7 @@ impl IdTable {
             Self::Tag => "tag",
             Self::Parser => "parser",
             Self::SavedSearch => "saved_search",
+            Self::SyncConflict => "sync_conflict",
         }
     }
 }

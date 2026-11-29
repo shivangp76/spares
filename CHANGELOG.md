@@ -27,7 +27,7 @@ Initial stable release of Spares — a file-based spaced repetition system built
 - **Neovim plugin** (`nvim/`) with tag/keyword completion, link following, and `:SparesLinkRelation` across Markdown, Typst, and LaTeX notes.
 
 ### Sync, Hosting, & Migration
-- Multi-account self-hosted server (`spares_server`) with two-way merging sync (`spares sync cloud`), conflict resolution (`sync-conflict`), and one-command VPS deployment over Tailscale (`spares deploy`).
+- Multi-account self-hosted server (`spares_server`) with two-way merging sync (`spares sync cloud`), cross-replica conflict resolution (resolve `sync-conflict` notes on the server's web app, laptop, offline local copy, or CLI), and one-command VPS deployment over Tailscale (`spares deploy`).
 - Full host backup, restore, and account archive export/import (`spares host backup`, `spares host restore`, `spares host export`, `spares host import`) with format version validation.
 - Direct **Anki `.apkg` import** (`.anki2`, `.anki21`, `.anki21b` with Basic, Reversed, Typed, and Cloze notes, media, deck tags, and review history) in both the CLI (`spares migrate --apkg` / `spares import`) and web UI, plus live AnkiConnect sync and `.apkg` export.
 - Shareable zip bundles (`spares share` / `spares import`) preserving parsers, media, tags, and keywords.

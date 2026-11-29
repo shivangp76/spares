@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { getSyncStatus, runSync, type SyncReport, type SyncStatus } from "../api/client";
+import { useDataVersion } from "../dataVersion";
 import { syncLocalCopy, useLocalStatus } from "../local/copy";
 import { usesLocalCopy } from "../local/transport";
 import { errorMessage, formatNoteId } from "../utils";
@@ -71,6 +72,7 @@ function ConflictsBadge({ count }: { count: number }) {
 function ServerSyncButton({ onStatus }: { onStatus: OnStatus }) {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const dataVersion = useDataVersion();
 
   useEffect(() => {
     // Offline, there is no status, and the button stays hidden
@@ -90,21 +92,26 @@ function ServerSyncButton({ onStatus }: { onStatus: OnStatus }) {
       active = false;
       window.removeEventListener("focus", refresh);
     };
-  }, []);
+  }, [dataVersion]);
 
   const startError = status?.auto_sync_error;
   if (status && startError)
     return (
-      <button
-        className="navbar-button"
-        title={startError}
-        onClick={() => onStatus(startError)}
-      >
-        Sync needs attention ·{" "}
-        {status.last_sync_at ? `last synced ${ago(status.last_sync_at)}` : "no recorded sync"}
-      </button>
+      <span style={{ display: "inline-flex", alignItems: "center" }}>
+        <button
+          className="navbar-button"
+          title={startError}
+          onClick={() => onStatus(startError)}
+        >
+          Sync needs attention ·{" "}
+          {status.last_sync_at ? `last synced ${ago(status.last_sync_at)}` : "no recorded sync"}
+        </button>
+        <ConflictsBadge count={status.conflicts} />
+      </span>
     );
-  if (!status?.sync_url) return null;
+  if (!status?.sync_url) {
+    return status && status.conflicts > 0 ? <ConflictsBadge count={status.conflicts} /> : null;
+  }
 
   async function sync() {
     setSyncing(true);

@@ -61,6 +61,7 @@ use super::apply::upsert_card;
 use super::apply::upsert_note;
 use super::apply::upsert_parser;
 use super::apply::upsert_review_log;
+use super::apply::upsert_sync_conflict;
 use super::apply::upsert_tag;
 use super::apply::write_settings;
 use super::merge::Side;
@@ -206,6 +207,18 @@ pub async fn merge_pulled(
         .graves
         .iter()
         .filter(|g| g.kind == SyncKind::ReviewLog)
+    {
+        delete_row(merger.conn, grave.kind, grave.oid).await?;
+    }
+    for record in &pulled.conflicts {
+        if !has_grave(merger.conn, SyncKind::SyncConflict, record.id).await? {
+            upsert_sync_conflict(merger.conn, record, usn).await?;
+        }
+    }
+    for grave in pulled
+        .graves
+        .iter()
+        .filter(|g| g.kind == SyncKind::SyncConflict)
     {
         delete_row(merger.conn, grave.kind, grave.oid).await?;
     }
@@ -554,8 +567,8 @@ impl Merger<'_> {
             &TagRecord {
                 id,
                 name: SYNC_CONFLICT_TAG.to_string(),
-                description: "Notes that need a look after a sync. Resolve them with `spares sync \
-                              conflicts`."
+                description: "Notes that need a look after a sync. Resolve them on the Conflicts \
+                              page or with `spares sync conflicts`."
                     .to_string(),
                 query: None,
                 auto_delete: i64::from(DEFAULT_TAG_AUTO_DELETE),
@@ -587,15 +600,21 @@ impl Merger<'_> {
         };
         let json =
             |side: Option<ConflictSide>| serde_json::to_string(&side).expect("records serialize");
+        let id = next_id(self.conn, IdTable::SyncConflict).await?;
+        let replica = crate::config::get_replica()
+            .ok()
+            .map(|r| i64::from(r.number()));
         sqlx::query(
-            "INSERT INTO sync_conflict (note_id, base, local, remote, created_at)
-             VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO sync_conflict (id, note_id, base, local, remote, created_at, replica, usn)
+             VALUES (?, ?, ?, ?, ?, ?, ?, -1)",
         )
+        .bind(id)
         .bind(note_id)
         .bind(side(base, &maps.base).map(|b| json(Some(b))))
         .bind(json(side(local, &maps.local)))
         .bind(json(side(remote, &maps.remote)))
         .bind(self.now.timestamp())
+        .bind(replica)
         .execute(&mut *self.conn)
         .await
         .map_err(sqlx_error)?;
