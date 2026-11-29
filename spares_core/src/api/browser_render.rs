@@ -164,7 +164,7 @@ pub(crate) fn add_device_sources(
     request: &GenerateNoteFilesRequest,
     card: &CardData,
 ) -> Result<(), Error> {
-    if !cfg!(target_family = "wasm") || parser.get_parser_name() != "markdown" {
+    if !cfg!(target_family = "wasm") || parser.base_parser_name() != "markdown" {
         return Ok(());
     }
     response.device_sources = Some(card_sources(parser, response, request, card)?);

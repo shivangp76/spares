@@ -99,6 +99,12 @@ pub trait Parseable: Send + Sync {
     /// This is used as a directory name, so only certain characters are valid. The preferred format is lower case with dashes.
     fn get_parser_name(&self) -> &str;
 
+    /// The underlying built-in parser name. For built-in parsers this equals
+    /// [`Self::get_parser_name`]; for [`VariantParser`] it returns the base parser's name.
+    fn base_parser_name(&self) -> &str {
+        self.get_parser_name()
+    }
+
     fn get_notes_data(&self, data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
         let start = self.construct_comment("spares: note start");
         let end = self.construct_comment("spares: note end");
@@ -649,6 +655,11 @@ pub fn validate_parser_config(
         )))
     })?;
     if let Some(base) = &parsed.base {
+        if find_parser(name, all_parsers).is_ok() {
+            return Err(Error::Library(LibraryError::InvalidConfig(format!(
+                "built-in parser `{name}` cannot set `config.base`"
+            ))));
+        }
         if name.is_empty() || name.chars().any(|c| !(c.is_ascii_lowercase() || c == '-')) {
             return Err(Error::Library(LibraryError::InvalidConfig(format!(
                 "invalid custom parser name `{name}`: use only lowercase ASCII letters and dashes"
@@ -676,8 +687,16 @@ impl Parseable for VariantParser {
         &self.name
     }
 
+    fn base_parser_name(&self) -> &str {
+        self.inner.base_parser_name()
+    }
+
     fn get_notes_data(&self, data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
         self.inner.get_notes_data(data)
+    }
+
+    fn start_end_regex(&self) -> Arc<fancy_regex::Regex> {
+        self.inner.start_end_regex()
     }
 
     fn get_linked_notes(&self, data: &str) -> Result<Vec<Range<usize>>, LibraryError> {
@@ -805,6 +824,15 @@ impl Parseable for VariantParser {
             .construct_file_data(output_type, request, note_import_action, include_separator)
     }
 
+    fn construct_full_file_data(
+        &self,
+        requests: &[(ConstructFileDataType, &GenerateNoteFilesRequest)],
+        note_import_action: &NoteImportAction,
+    ) -> String {
+        self.inner
+            .construct_full_file_data(requests, note_import_action)
+    }
+
     fn render_file(
         &self,
         aux_dir: &Path,
@@ -826,6 +854,10 @@ impl Parseable for VariantParser {
 
     fn default_template(&self) -> &'static str {
         self.inner.default_template()
+    }
+
+    fn get_output_rendered_dir(&self, output_type: RenderOutputDirectoryType) -> PathBuf {
+        self.inner.get_output_rendered_dir(output_type)
     }
 
     fn renders_in_browser(&self) -> bool {
@@ -853,6 +885,10 @@ impl Parseable for VariantParser {
         )
     }
 
+    fn get_aux_dir(&self, output_type: RenderOutputType, note_id: NoteId) -> PathBuf {
+        self.inner.get_aux_dir(output_type, note_id)
+    }
+
     fn get_output_filename(&self, output_type: RenderOutputType, note_id: NoteId) -> String {
         self.inner.get_output_filename(output_type, note_id)
     }
@@ -866,6 +902,68 @@ pub fn parser_names() -> Vec<String> {
         .collect()
 }
 
+/// Loads all custom parser variants (`name -> base`) from the database and refreshes the current
+/// collection's variant cache.
+pub async fn load_parser_variants(
+    db: &sqlx::SqlitePool,
+) -> Result<std::collections::HashMap<String, String>, Error> {
+    let rows: Vec<crate::model::Parser> = sqlx::query_as("SELECT id, name, config FROM parser")
+        .fetch_all(db)
+        .await
+        .map_err(|e| Error::Sqlx { source: e })?;
+    let mut map = std::collections::HashMap::new();
+    for row in rows {
+        if let Ok(cfg) = serde_json::from_value::<ParserVariantConfig>(row.config)
+            && let Some(base) = cfg.base
+        {
+            map.insert(row.name, base);
+        }
+    }
+    if let Some(collection) = crate::collection::current() {
+        collection.state.set_parser_variants(map.clone());
+    }
+    Ok(map)
+}
+
+/// Resolves a parser name using built-in parsers first and `variants` (`name -> base`) second.
+pub fn resolve_parser_with_variants<S: std::hash::BuildHasher>(
+    name: &str,
+    variants: &std::collections::HashMap<String, String, S>,
+    all_parsers: &[fn() -> Box<dyn Parseable>],
+) -> Result<Box<dyn Parseable>, Error> {
+    if let Ok(parser) = find_parser(name, all_parsers) {
+        return Ok(parser);
+    }
+    if let Some(base) = variants.get(name) {
+        let inner = find_parser(base, all_parsers)?;
+        return Ok(Box::new(VariantParser::new(name.to_string(), inner)));
+    }
+    Err(Error::Library(LibraryError::Parser(
+        ParserErrorKind::NotFound(name.to_string()),
+    )))
+}
+
+/// Resolves `name` using built-in parsers first and the current collection's cached custom parser
+/// variants second (for synchronous helpers without a DB handle).
+pub fn find_parser_cached(
+    name: &str,
+    all_parsers: &[fn() -> Box<dyn Parseable>],
+) -> Result<Box<dyn Parseable>, Error> {
+    if let Ok(parser) = find_parser(name, all_parsers) {
+        return Ok(parser);
+    }
+    if let Some(collection) = crate::collection::current() {
+        let variants = collection.state.parser_variants();
+        if let Some(base) = variants.get(name) {
+            let inner = find_parser(base, all_parsers)?;
+            return Ok(Box::new(VariantParser::new(name.to_string(), inner)));
+        }
+    }
+    Err(Error::Library(LibraryError::Parser(
+        ParserErrorKind::NotFound(name.to_string()),
+    )))
+}
+
 /// Resolves a database [`crate::model::Parser`] row into a [`Parseable`], supporting both built-in
 /// parsers and config-driven custom variants (`config.base`).
 pub fn resolve_parser(
@@ -875,6 +973,11 @@ pub fn resolve_parser(
     let config = validate_parser_config(&parser.name, &parser.config, all_parsers)?;
     if let Some(base) = config.base {
         let inner = find_parser(&base, all_parsers)?;
+        if let Some(collection) = crate::collection::current() {
+            collection
+                .state
+                .register_parser_variant(&parser.name, Some(&base));
+        }
         return Ok(Box::new(VariantParser::new(parser.name.clone(), inner)));
     }
     find_parser(&parser.name, all_parsers)
@@ -959,7 +1062,7 @@ pub fn linked_note_raw_path(
     note_id: NoteId,
 ) -> PathBuf {
     let linked_parser =
-        linked_parser_name.and_then(|name| find_parser(name, &get_all_parsers()).ok());
+        linked_parser_name.and_then(|name| find_parser_cached(name, &get_all_parsers()).ok());
     let parser = linked_parser.as_deref().unwrap_or(parser);
     let mut path = get_output_raw_dir(parser.get_parser_name(), RenderOutputType::Note, None);
     path.push(parser.get_output_filename(RenderOutputType::Note, note_id));
@@ -1084,6 +1187,45 @@ mod tests {
                 }
                 assert_eq!(data_before, data(&after), "{name}");
             }
+        }
+    }
+
+    #[test]
+    fn variant_parser_delegates_aux_dir_markers_and_rejects_builtin_shadowing() {
+        let all = get_all_parsers();
+        let note_id: NoteId = "aak".parse().unwrap();
+
+        // Built-in parser name cannot set `config.base`
+        let err = validate_parser_config("markdown", &serde_json::json!({ "base": "typst" }), &all)
+            .unwrap_err();
+        assert!(err.to_string().contains("built-in"), "{err}");
+
+        // LaTeX variant delegates `get_aux_dir` and `base_parser_name`
+        let latex_base = find_parser("latex-note", &all).unwrap();
+        let latex_variant = VariantParser::new(
+            "latex-math".to_string(),
+            find_parser("latex-note", &all).unwrap(),
+        );
+        assert_eq!(latex_variant.get_parser_name(), "latex-math");
+        assert_eq!(latex_variant.base_parser_name(), "latex-note");
+        assert_eq!(
+            latex_variant.get_aux_dir(RenderOutputType::Note, note_id),
+            latex_base.get_aux_dir(RenderOutputType::Note, note_id)
+        );
+
+        // Language-tools variant delegates `start_end_regex`
+        #[cfg(feature = "language-tools")]
+        {
+            let lt_base = find_parser("markdown-language-tools", &all).unwrap();
+            let lt_variant = VariantParser::new(
+                "jp-vocab".to_string(),
+                find_parser("markdown-language-tools", &all).unwrap(),
+            );
+            assert_eq!(lt_variant.base_parser_name(), "markdown-language-tools");
+            assert_eq!(
+                lt_variant.start_end_regex().as_str(),
+                lt_base.start_end_regex().as_str()
+            );
         }
     }
 }

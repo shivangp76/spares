@@ -1639,8 +1639,32 @@ export async function rebuildTag(id: number): Promise<void> {
 
 // Parsers
 
+const parserBaseNames = new Map<string, string>();
+
+function recordParserVariants(parsers: ParserResponse[]): void {
+  for (const parser of parsers) {
+    const base = parser.config?.base;
+    if (typeof base === "string" && base.length > 0) {
+      parserBaseNames.set(parser.name, base);
+    } else {
+      parserBaseNames.delete(parser.name);
+    }
+  }
+}
+
+/** Returns the underlying built-in parser name for `parserName` (or `parserName` itself). */
+export function getBaseParserName(parserName: string | null | undefined): string | null {
+  if (!parserName) return null;
+  return parserBaseNames.get(parserName) ?? parserName;
+}
+
 export async function listParsers(page: number, limit: number): Promise<ParserResponse[]> {
-  return apiFetch("Parsers fetch", `/api/parsers?${pageQuery(page, limit)}`);
+  const parsers = await apiFetch<ParserResponse[]>(
+    "Parsers fetch",
+    `/api/parsers?${pageQuery(page, limit)}`,
+  );
+  recordParserVariants(parsers);
+  return parsers;
 }
 
 /** How notes are written for the parser, with the cards each example makes, fetched once. */
@@ -1655,18 +1679,31 @@ export function getKnownParserNames(): Promise<string[]> {
   return memoize("knownParsers", () => apiFetch("Parser names fetch", "/api/parsers/known"));
 }
 
-export async function createParser(name: string): Promise<ParserResponse> {
-  return apiFetch("Create parser", "/api/parsers", {
+export async function createParser(
+  name: string,
+  config?: Record<string, unknown>,
+): Promise<ParserResponse> {
+  const body = config && Object.keys(config).length > 0 ? { name, config } : { name };
+  const parser = await apiFetch<ParserResponse>("Create parser", "/api/parsers", {
     method: "POST",
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(body),
   });
+  recordParserVariants([parser]);
+  return parser;
 }
 
-export async function updateParser(id: number, name: string): Promise<ParserResponse> {
-  return apiFetch("Update parser", `/api/parsers/${id}`, {
+export async function updateParser(
+  id: number,
+  name: string,
+  config?: Record<string, unknown>,
+): Promise<ParserResponse> {
+  const body = config !== undefined ? { name, config } : { name };
+  const parser = await apiFetch<ParserResponse>("Update parser", `/api/parsers/${id}`, {
     method: "PATCH",
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(body),
   });
+  recordParserVariants([parser]);
+  return parser;
 }
 
 /** Deletes the parser `id`. Returns the event to undo it with. */

@@ -35,7 +35,6 @@ use crate::model::NoteId;
 use crate::model::ReviewLogKind;
 use crate::model::StateId;
 use crate::parsers::cloze_contexts;
-use crate::parsers::find_parser;
 use crate::parsers::get_all_parsers;
 use crate::schedulers::all_states;
 use crate::schedulers::card_retrievability_sql;
@@ -610,6 +609,7 @@ impl<'de> Evaluator<'de> {
             })
         })?;
         let all_parsers = get_all_parsers();
+        let parser_variants = crate::parsers::load_parser_variants(db).await?;
         let error = |source| crate::Error::Sqlx { source };
         let mut tx = db.begin().await.map_err(error)?;
         let mut matched_note_ids: HashSet<NoteId> = HashSet::new();
@@ -636,6 +636,7 @@ impl<'de> Evaluator<'de> {
                     sql,
                     &conditions,
                     &all_parsers,
+                    &parser_variants,
                     &mut contexts,
                     &mut matched_note_ids,
                 )
@@ -650,6 +651,7 @@ impl<'de> Evaluator<'de> {
                     sql,
                     &conditions,
                     &all_parsers,
+                    &parser_variants,
                     &mut contexts,
                     &mut matched_note_ids,
                 )
@@ -719,6 +721,7 @@ impl<'de> Evaluator<'de> {
         let mut matched_ids: Vec<CardId> = Vec::new();
         let mut contexts = HashMap::new();
         let all_parsers = get_all_parsers();
+        let parser_variants = crate::parsers::load_parser_variants(db).await?;
         let error = |source| crate::Error::Sqlx { source };
         let mut tx = db.begin().await.map_err(error)?;
         for disjunct in &disjuncts {
@@ -746,6 +749,7 @@ impl<'de> Evaluator<'de> {
                         candidate.note_data.as_deref(),
                         &conditions,
                         &all_parsers,
+                        &parser_variants,
                         &mut contexts,
                     )?
                 {
@@ -775,6 +779,7 @@ async fn collect_positive_cloze_notes(
     sql: String,
     conditions: &[ClozeCondition],
     all_parsers: &[fn() -> Box<dyn crate::parsers::Parseable>],
+    parser_variants: &HashMap<String, String>,
     contexts: &mut HashMap<NoteId, crate::parsers::ClozeContexts>,
     matched_note_ids: &mut HashSet<NoteId>,
 ) -> Result<(), crate::Error> {
@@ -791,6 +796,7 @@ async fn collect_positive_cloze_notes(
             candidate.note_data.as_deref(),
             conditions,
             all_parsers,
+            parser_variants,
             contexts,
         )? {
             matched_note_ids.insert(candidate.note_id);
@@ -804,6 +810,7 @@ async fn collect_negated_cloze_notes(
     sql: String,
     conditions: &[ClozeCondition],
     all_parsers: &[fn() -> Box<dyn crate::parsers::Parseable>],
+    parser_variants: &HashMap<String, String>,
     contexts: &mut HashMap<NoteId, crate::parsers::ClozeContexts>,
     matched_note_ids: &mut HashSet<NoteId>,
 ) -> Result<(), crate::Error> {
@@ -837,6 +844,7 @@ async fn collect_negated_cloze_notes(
             candidate.note_data.as_deref(),
             conditions,
             all_parsers,
+            parser_variants,
             contexts,
         )? {
             disallowed_notes.insert(candidate.note_id);
@@ -851,6 +859,7 @@ async fn collect_negated_cloze_notes(
 }
 
 /// Checks whether a candidate card satisfies all `conditions` (both positive and negated).
+#[allow(clippy::too_many_arguments)]
 fn card_matches_cloze(
     note_id: NoteId,
     card_order: u32,
@@ -858,6 +867,7 @@ fn card_matches_cloze(
     note_data: Option<&str>,
     conditions: &[ClozeCondition],
     all_parsers: &[fn() -> Box<dyn crate::parsers::Parseable>],
+    parser_variants: &HashMap<String, String>,
     contexts: &mut HashMap<NoteId, crate::parsers::ClozeContexts>,
 ) -> Result<bool, crate::Error> {
     let Some(data) = note_data else {
@@ -869,7 +879,11 @@ fn card_matches_cloze(
         let context = match contexts.entry(note_id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let parser = find_parser(parser_name, all_parsers)?;
+                let parser = crate::parsers::resolve_parser_with_variants(
+                    parser_name,
+                    parser_variants,
+                    all_parsers,
+                )?;
                 entry.insert(cloze_contexts(parser.as_ref(), data).map_err(crate::Error::Library)?)
             }
         };

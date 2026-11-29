@@ -48,8 +48,6 @@ use reqwest::header::HeaderValue;
 use spares_core::adapters::get_adapter_from_string;
 use spares_core::config::host_client;
 use spares_core::config::set_host_client;
-use spares_core::parsers::find_parser;
-use spares_core::parsers::get_all_parsers;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::sqlite::SqlitePoolOptions;
 use sync::sync_notes;
@@ -234,16 +232,16 @@ async fn process_args(args: Cli) -> Result<(), Error> {
                 }
                 return Ok(());
             }
-            let parser = parser_string_opt
-                .map(|parser_string| find_parser(parser_string.as_str(), &get_all_parsers()))
-                .transpose()
-                .map_err(|e| miette!("{:?}", e))?;
+            let parser = match parser_string_opt.as_deref() {
+                Some(name) => Some(utils::resolve_cli_parser(&client, &base_url, name).await?),
+                None => None,
+            };
             let mut adapter =
-                get_adapter_from_string(adapter_string.as_str()).map_err(|e| miette!("{:?}", e))?;
-            let to_parser_opt = to_parser_string_opt
-                .map(|to_parser_string| find_parser(to_parser_string.as_str(), &get_all_parsers()))
-                .transpose()
-                .map_err(|e| miette!("{:?}", e))?;
+                get_adapter_from_string(adapter_string.as_str()).map_err(|e| miette!("{e}"))?;
+            let to_parser_opt = match to_parser_string_opt.as_deref() {
+                Some(name) => Some(utils::resolve_cli_parser(&client, &base_url, name).await?),
+                None => None,
+            };
 
             // Into spares, the images, audio and image occlusions of shared files go to the host
             let media_uploader = (adapter_string == "spares").then_some(import::MediaUploader {

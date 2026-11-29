@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::io::IsTerminal;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::sync::RwLock;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
@@ -11,12 +14,17 @@ use reqwest::StatusCode;
 use serde_json::Map;
 use serde_json::Value;
 use spares_core::model::NoteId;
+use spares_core::parsers::Parseable;
+use spares_core::parsers::ParserVariantConfig;
 use spares_core::parsers::RenderOutputDirectoryType;
 use spares_core::parsers::find_parser;
+use spares_core::parsers::find_parser_cached;
 use spares_core::parsers::generate_files::CardSide;
 use spares_core::parsers::generate_files::RenderOutputType;
 use spares_core::parsers::get_all_parsers;
 use spares_core::parsers::get_output_raw_dir;
+use spares_core::parsers::resolve_parser_with_variants;
+use spares_core::schema::parser::ParserResponse;
 use spares_core::schema::undo::EventSummary;
 use spares_core::schema::undo::RedoEventRequest;
 use spares_core::schema::undo::RedoEventResponse;
@@ -185,8 +193,77 @@ pub(crate) async fn redo_event(
     Ok(redo_response)
 }
 
+fn cli_parser_variants() -> &'static RwLock<HashMap<String, String>> {
+    static VARIANTS: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+    VARIANTS.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+pub(crate) fn find_cli_parser(name: &str) -> Result<Box<dyn Parseable>, spares_core::Error> {
+    let all = get_all_parsers();
+    if let Ok(parser) = find_parser_cached(name, &all) {
+        return Ok(parser);
+    }
+    let map = cli_parser_variants()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    resolve_parser_with_variants(name, &map, &all)
+}
+
+/// Fetches custom parser variants from the server if `name` is not a built-in parser and isn't
+/// cached yet, then resolves `name`.
+pub(crate) async fn resolve_cli_parser(
+    client: &Client,
+    base_url: &str,
+    name: &str,
+) -> Result<Box<dyn Parseable>, Error> {
+    if let Ok(parser) = find_cli_parser(name) {
+        return Ok(parser);
+    }
+    load_cli_parser_variants(client, base_url).await;
+    find_cli_parser(name).map_err(|e| miette!("{e}"))
+}
+
+/// Lazily loads custom parser variants from `/api/parsers` into the process cache (used before
+/// formatting paths/JSON when any item uses a non-built-in parser name).
+pub(crate) async fn ensure_cli_parser_variants_for<'a>(
+    client: &Client,
+    base_url: &str,
+    names: impl IntoIterator<Item = &'a str>,
+) {
+    let all = get_all_parsers();
+    let needs_fetch = names
+        .into_iter()
+        .any(|name| find_parser(name, &all).is_err() && find_cli_parser(name).is_err());
+    if needs_fetch {
+        load_cli_parser_variants(client, base_url).await;
+    }
+}
+
+async fn load_cli_parser_variants(client: &Client, base_url: &str) {
+    let url = format!("{base_url}/api/parsers");
+    let Ok(response) = client.get(url).query(&[("limit", "1000")]).send().await else {
+        return;
+    };
+    if !response.status().is_success() {
+        return;
+    }
+    let Ok(parsers) = response.json::<Vec<ParserResponse>>().await else {
+        return;
+    };
+    let mut map = cli_parser_variants()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for p in parsers {
+        if let Ok(cfg) = serde_json::from_value::<ParserVariantConfig>(p.config)
+            && let Some(base) = cfg.base
+        {
+            map.insert(p.name, base);
+        }
+    }
+}
+
 pub(crate) fn compute_note_raw_path(parser_name: &str, note_id: NoteId) -> Result<PathBuf, String> {
-    let parser = find_parser(parser_name, &get_all_parsers()).map_err(|e| format!("{}", e))?;
+    let parser = find_cli_parser(parser_name).map_err(|e| format!("{}", e))?;
     let mut path = get_output_raw_dir(parser.get_parser_name(), RenderOutputType::Note, None);
     path.push(parser.get_output_filename(RenderOutputType::Note, note_id));
     path.set_extension(parser.file_extension());
@@ -197,7 +274,7 @@ pub(crate) fn compute_note_rendered_path(
     parser_name: &str,
     note_id: NoteId,
 ) -> Result<PathBuf, String> {
-    let parser = find_parser(parser_name, &get_all_parsers()).map_err(|e| format!("{}", e))?;
+    let parser = find_cli_parser(parser_name).map_err(|e| format!("{}", e))?;
     let filename = parser.get_output_filename(RenderOutputType::Note, note_id);
     if spares_core::collection::current().is_none() {
         return Ok(PathBuf::from(filename));
@@ -212,7 +289,7 @@ pub(crate) fn compute_card_rendered_back_path(
     note_id: NoteId,
     card_order: u32,
 ) -> Result<PathBuf, String> {
-    let parser = find_parser(parser_name, &get_all_parsers()).map_err(|e| format!("{}", e))?;
+    let parser = find_cli_parser(parser_name).map_err(|e| format!("{}", e))?;
     let card_filename = parser.get_output_filename(
         RenderOutputType::Card(card_order as usize, CardSide::Back),
         note_id,

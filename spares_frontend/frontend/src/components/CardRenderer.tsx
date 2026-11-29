@@ -1,7 +1,7 @@
 import { marked } from "marked";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { fetchFile, getNote } from "../api/client";
+import { fetchFile, getBaseParserName, getNote } from "../api/client";
 import { useAuthedFileUrl } from "../hooks/useAuthedFileUrl";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { usePendingRender } from "../local/copy";
@@ -267,7 +267,7 @@ function PendingRender({
 
   const current = shown?.path === path ? shown : null;
   const markdown =
-    current && "note" in current && current.note.parser_name === "markdown"
+    current && "note" in current && getBaseParserName(current.note.parser_name) === "markdown"
       ? current.note.data
       : null;
   const parsed = useMemo(
