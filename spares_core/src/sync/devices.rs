@@ -1,22 +1,23 @@
 //! The replicas of a collection: every copy of it besides the root's, enrolled with the root.
 //!
-//! A collection has at most 8 replicas, one per residue modulo [`crate::ids::ID_STEP`], too few to
-//! hand blocks of them to each host. So the **root** of its sync chain, the host whose copy has no
-//! upstream, gives out every number, and keeps `1` for itself:
+//! A collection has at most 64 replicas, one per residue modulo [`crate::ids::ID_STEP`], too few
+//! to hand blocks of them to each host. So the **root** of its sync chain, the host whose copy has
+//! no upstream, gives out every number, and keeps `1` for itself:
 //!
 //! - **A host** enrolls when it gets an upstream (`spares sync login`), with a sync-only device
 //!   token. It gets `0`, the laptop's number, whose note ids are the shortest (see
 //!   [`crate::ids`]), if that is free, else a device's. A host that already has a number (`[sync]
 //!   replica` in its config.toml) claims it ([`EnrollRequest`]).
 //! - **A browser** that keeps a copy of the collection asks the host it uses for a number
-//!   (`POST /api/sync/enroll`), and gets the smallest free one from `2` to `4`. A host with an
+//!   (`POST /api/sync/enroll`), and gets the smallest free one from `2` to `38`. A host with an
 //!   upstream relays the request there, so enrolling needs the upstream to be reachable.
 //!
 //! The root records each number in `sync_device`; the device keeps its own outside its database
 //! (in `config.toml` on a host, in its storage in a browser), never in a table, since a full
 //! download replaces those (decision 6 in [`super`]). A browser then does a full download, so that
-//! its first note ids follow the newest note it has seen. Each device has its own letters for
-//! those, which is what limits them to three.
+//! its first note ids follow the newest note it has seen. Replicas `2`–`4` get multi-letter note
+//! id lanes, replicas `5`–`12` get single-letter lanes (`r`–`y`), and replicas `13`–`38` get
+//! `z<letter>` lanes (up to 37 devices).
 //!
 //! **A replica number is never shared.** A full upload keeps `sync_device`, so a number stays
 //! taken until its device is unenrolled, or its host's token revoked. The root refuses to sync with
@@ -49,8 +50,9 @@ use crate::parsers::image_occlusion::get_image_occlusion_directory;
 use crate::parsers::impls::markdown::pandoc_version;
 use crate::parsers::impls::markdown::web_defaults_filepath;
 
-/// The replica numbers browsers are enrolled under. `0` is the laptop and `1` the root.
-pub const DEVICE_REPLICAS: std::ops::RangeInclusive<u8> = 2..=4;
+/// The replica numbers browsers and secondary hosts are enrolled under. `0` is the primary laptop
+/// and `1` the root.
+pub const DEVICE_REPLICAS: std::ops::RangeInclusive<u8> = 2..=38;
 
 fn sqlx_error(e: sqlx::Error) -> Error {
     Error::Sqlx { source: e }
@@ -93,7 +95,7 @@ pub struct Device {
 
 /// Gives a device a replica number (see the [module docs](self)): the one it claims, if it isn't
 /// another device's, else `0` for a host if it is free, else the smallest free one from `2` to
-/// `4`. A number is taken while a device is enrolled under it.
+/// `38`. A number is taken while a device is enrolled under it.
 pub async fn enroll(db: &SqlitePool, request: EnrollRequest) -> Result<EnrollResponse, Error> {
     let name = request.name.trim();
     if name.is_empty() {

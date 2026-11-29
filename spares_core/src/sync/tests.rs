@@ -1640,10 +1640,13 @@ async fn the_server_drops_render_assets_the_laptop_no_longer_has() {
          DELETE FROM render_package WHERE spec = '@preview/gone:0.1.0'",
     )
     .await;
-    // Another host that syncs with the server keeps them
+    // Another host (a replica outside DEVICE_REPLICAS) that syncs with the server keeps them
+    let other_host = i64::from(*super::devices::DEVICE_REPLICAS.end()) + 1;
     exec(
         &replicas.server,
-        "INSERT INTO sync_client (replica, last_usn, last_sync_at) VALUES (5, 0, 0)",
+        &format!(
+            "INSERT INTO sync_client (replica, last_usn, last_sync_at) VALUES ({other_host}, 0, 0)"
+        ),
     )
     .await;
     replicas.sync().await;
@@ -1651,7 +1654,7 @@ async fn the_server_drops_render_assets_the_laptop_no_longer_has() {
 
     exec(
         &replicas.server,
-        "DELETE FROM sync_client WHERE replica = 5",
+        &format!("DELETE FROM sync_client WHERE replica = {other_host}"),
     )
     .await;
     replicas.sync().await;
@@ -1741,7 +1744,7 @@ async fn a_device_has_to_enroll_and_its_number_is_its_own() {
         host: true,
         replica,
     };
-    for taken in [0, 1, 2, 8] {
+    for taken in [0, 1, 2, crate::config::Replica::MAX + 1] {
         assert!(
             on_server_enroll(&replicas.server, host("another host", Some(taken)))
                 .await
@@ -1871,7 +1874,7 @@ async fn a_device_under_a_freed_number_never_hands_out_its_ids_again() {
     let next = on_device(create(&new_device, &["D {{ new phone }}"], &[])).await;
     assert_eq!(
         [made[1].letters(), next[0].letters()],
-        ["aaai", "aaaj"],
+        ["aaah", "aaai"],
         "the deleted note's id came back"
     );
 }
@@ -1898,7 +1901,7 @@ async fn the_laptop_server_and_a_device_converge() {
     assert_eq!(on_web[0].letters(), "aaca");
     assert_eq!(
         on_phone.iter().map(|id| id.letters()).collect::<Vec<_>>(),
-        ["aach", "aaci"]
+        ["aacg", "aach"]
     );
     let all: std::collections::BTreeSet<NoteId> = [&on_laptop[..], &on_web, &on_phone]
         .concat()

@@ -1,4 +1,4 @@
-//! Note ids: short lowercase letter strings (`gir`, `girh`) that are unique across replicas without
+//! Note ids: short lowercase letter strings (`gir`, `girg`) that are unique across replicas without
 //! coordination, sort in creation order, and keep notes created together next to each other.
 //!
 //! # Requirements
@@ -25,7 +25,7 @@
 //!
 //! ```text
 //! laptop:  aaa, aab, …, aaz, aba, …, szz, taaa, …
-//! others:  <the laptop note it follows><a letter of its lane>   e.g. after "giq": "giqa", "giqh"
+//! others:  <the laptop note it follows><a letter of its lane>   e.g. after "giq": "giqa", "giqg"
 //! ```
 //!
 //! - **The laptop's ids are one sequence**, in which every string of the right length is used in
@@ -44,20 +44,24 @@
 //! - **Every other replica follows the laptop's newest note** that it has seen, its *anchor*, with
 //!   letters of its own, its *lane* ([`lane`]):
 //!
-//!   | Replica | Lane | 1 letter after the anchor | Then |
+//!   | Replica | Lane | Shortest after anchor | Then |
 //!   |---|---|---|---|
-//!   | `1`, the server | `a`–`g` | `a`–`f` | `g` + a tail |
-//!   | `2`, a device | `h`–`n` | `h`–`m` | `n` + a tail |
-//!   | `3`, a device | `o`–`t` | `o`–`s` | `t` + a tail |
-//!   | `4`, a device | `u`–`z` | `u`–`y` | `z` + a tail |
+//!   | `1`, the server | `a`–`f` | `a`–`e` (1 letter, 5 ids) | `f` + a tail |
+//!   | `2`, 1st device | `g`–`k` | `g`–`j` (1 letter, 4 ids) | `k` + a tail |
+//!   | `3`, 2nd device | `l`–`n` | `l`–`m` (1 letter, 2 ids) | `n` + a tail |
+//!   | `4`, 3rd device | `o`–`q` | `o`–`p` (1 letter, 2 ids) | `q` + a tail |
+//!   | `5`–`12`, devices | `r`–`y` (1 letter each) | `ra`–`rt` … `ya`–`yt` (2 letters, 20 ids) | `rua`–`ryz`, `rzaa`… |
+//!   | `13`–`38`, devices | `za`–`zz` | `zaa`–`zat` … `zza`–`zzt` (3 letters, 20 ids) | `zaua`–`zayz`, `zazaa`… |
 //!
-//!   The lane's last letter is followed by a tail ([`next_tail`]): `a`–`y` (25 ids one letter
-//!   longer), then `zaa`–`zyz` (650 more, three letters longer). So the server's notes after `giq`
-//!   are `giqa`, …, `giqf`, `giqga`, …, `giqgy`, `giqgzaa`, ….
+//!   The lane's overflow letter (or `z<replica>` prefix for replicas `13`–`38`) is followed by a
+//!   prefix-free tail ([`next_tail`]): `a`–`t` (20 ids, 1 letter), then `ua`–`yz` (130 ids, 2
+//!   letters), then `zaa`–`zyz` (650 ids, 3 letters). So the server's notes after `giq` are
+//!   `giqa`, …, `giqe`, `giqfa`, …, `giqft`, `giqfua`, …, `giqfyz`, `giqfzaa`, …, replica 5's are
+//!   `giqra`, …, `giqrt`, `giqrua`, …, and replica 13's are `giqzaa`, …, `giqzat`, `giqzaua`, ….
 //! - **So the only id that starts another is the laptop note an id follows**, and a laptop note
 //!   sorts before the notes that follow it. Byte order and Finder's order
 //!   (`localizedStandardCompare`) agree, also on file names such as `giq.typ`, `giq-1-front.pdf`,
-//!   `giqa.typ`, `giqgzaa.typ`, `giqh.typ`, `gir.typ`.
+//!   `giqa.typ`, `giqfzaa.typ`, `giqg.typ`, `gir.typ`.
 //! - Creation time stays in `created_at`.
 //!
 //! # Allocation
@@ -67,11 +71,11 @@
 //! table: the newest note this replica has created or seen. Its anchor is the laptop note M is or
 //! follows ([`anchor_of`]).
 //!
-//! - **The laptop takes the next laptop ids after M's anchor:** after `giq` or `giqh`, `gir`,
+//! - **The laptop takes the next laptop ids after M's anchor:** after `giq` or `giqg`, `gir`,
 //!   `gis`, …, `giz`, `gja`, …. A call takes as many as it needs, in order, whatever it crosses.
 //! - **Another replica takes the next ids of its lane after M's anchor**: after its own newest note
 //!   there if it has one (its cursor, or a note of its lane in the table), else from the start of
-//!   its lane. After `giq`, the server takes `giqa`, `giqb`, …, and replica 2 `giqh`, `giqi`, …,
+//!   its lane. After `giq`, the server takes `giqa`, `giqb`, …, and replica 2 `giqg`, `giqh`, …,
 //!   until they see a newer laptop note.
 //!
 //! Why this meets the requirements:
@@ -86,19 +90,22 @@
 //!   above everything its own lane had there, and above every lane before its own. Notes of a lane
 //!   after its own, after the same anchor, are the exception in requirement 6.
 //!
-//! **Cost.** None for the laptop: it never skips an id. Another replica's notes are a letter longer
-//! than the laptop's for its first 5 or 6 after each laptop note it sees, 2 letters longer for the
-//! next 25 and 4 for the next 650. Allocation returns an error rather than produce a 9th letter,
-//! which a replica reaches after about 680 notes on one laptop note while the laptop's ids are 3
-//! or 4 letters, and after about 30 once they are 5 or 6 (some 100,000 laptop notes from now).
+//! **Cost.** None for the laptop: it never skips an id. For replicas `1`–`4`, notes are 1 letter
+//! longer than the laptop's for their first 2–5 after each laptop note, 2 letters longer for the
+//! next 20, 3 letters longer for the next 130, and 4 for the next 650 (800+ per anchor on 3- and
+//! 4-letter laptop ids). Replicas `5`–`12` start at 2 letters longer (20), then 3 (130), then 4
+//! (650). Replicas `13`–`38` start at 3 letters longer (20), then 4 (130), then 5 (650) — giving
+//! 150 notes per anchor even on 4-letter laptop ids. Allocation returns an error rather than
+//! produce a 9th letter.
 //!
 //! [`allocate_note_ids`] gets all of a call's notes at once, so an import gets one run of ids. Undo
 //! and redo replay the ids stored in the event and don't allocate.
 //!
-//! **Three devices at most** (replicas `2`–`4`, see [`crate::sync::devices`]): each lane takes
-//! letters from the others, so more devices would mean fewer 4-letter ids for each. Replicas
-//! `5`–`7` create no notes. A second laptop would be enrolled as a device, and its notes would be
-//! a letter longer than the first's.
+//! **Up to 37 devices** (replicas `2`–`38`, see [`crate::sync::devices`]): replicas `1`–`4` get
+//! multi-letter lanes (`a`–`q`), replicas `5`–`12` get single-letter lanes (`r`–`y`), and replicas
+//! `13`–`38` share the `z` prefix (`za`–`zz` + tail). Replicas `39`–`63` are reserved for future
+//! expansion without changing [`ID_STEP`]. A second laptop enrolls as a device, and its notes
+//! follow the primary laptop's anchor.
 //!
 //! # The high-water mark
 //!
@@ -143,8 +150,8 @@
 //! unique across replicas. New rows take the smallest id above `max(high-water marks, MAX(id))`
 //! that is congruent to the replica's number mod [`ID_STEP`] ([`next_ids`]).
 //!
-//! - The modulus is fixed at 8, not the current replica count, so adding a replica never changes
-//!   the rule for existing ones. Wasting 7/8 of the numbers costs nothing, since these ids are
+//! - The modulus is fixed at 64, not the current replica count, so adding a replica never changes
+//!   the rule for existing ones. Wasting 63/64 of the numbers costs nothing, since these ids are
 //!   never shown.
 //! - `note_tag`, `card_tag`, `note_link` and `note_keyword` keep SQLite's own row ids. They are
 //!   identified by their parent row and contents.
@@ -190,7 +197,11 @@ const RADIX: i64 = 27;
 pub const MIN_PACKED: i64 = RADIX.pow(MAX_LETTERS as u32 - 1);
 /// The packed value of `zzzzzzzz`.
 pub const MAX_PACKED: i64 = RADIX.pow(MAX_LETTERS as u32) - 1;
-/// Letters the first letter of a [tail](next_tail) can take: `a`–`y`. `z` starts the next level.
+/// Letters the 1-letter tail tier uses: `a`–`t` (20 ids). `u`–`y` start 2-letter tails (130 ids),
+/// and `z` starts higher levels.
+const TAIL_SHORT_SLOTS: u8 = 20;
+/// Letters the first letter of a multi-`z` tail level can take: `a`–`y` (25 slots). `z` starts the
+/// next level.
 const SLOTS: u8 = 25;
 const Z: u8 = 25;
 
@@ -372,27 +383,67 @@ fn laptop_ids_after(newest: Option<&[u8]>, n: usize) -> Result<Vec<Vec<u8>>, Err
     Ok(ids)
 }
 
-/// The letters a replica other than the laptop appends to the laptop note it follows, or `None`
-/// for one that creates no notes: the laptop's ids are its own, and replicas `5`–`7` have no
-/// lane. The last letter is the lane's "more" letter: it is followed by a [tail](next_tail) rather
-/// than being an id itself.
-fn lane(replica: u8) -> Option<std::ops::RangeInclusive<u8>> {
+/// How a replica other than the laptop partitions the suffix space after a laptop anchor.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Lane {
+    /// Replicas `1`–`12`: a single-letter range (`start..=more`) directly after the anchor.
+    /// `start..more` are 1-letter suffixes; `more` is followed by a [tail](next_tail).
+    /// For single-letter lanes (`start == more`, replicas `5`–`12`), every id uses `more` + tail.
+    Direct(std::ops::RangeInclusive<u8>),
+    /// Replicas `13`–`38`: the reserved prefix `z` ([`Z`]) plus a dedicated replica letter
+    /// (`a`–`z`, `0..=25`), followed by a [tail](next_tail).
+    Extended(u8),
+}
+
+/// The lane a replica other than the laptop uses after the laptop note it follows, or `None` for
+/// one that creates no notes: the laptop's ids are its own, and replicas `39`–`63` are reserved.
+fn lane(replica: u8) -> Option<Lane> {
     match replica {
-        1 => Some(0..=6),   // a–g: the server
-        2 => Some(7..=13),  // h–n
-        3 => Some(14..=19), // o–t
-        4 => Some(20..=25), // u–z
+        1 => Some(Lane::Direct(0..=5)), // a–f: the server (5 one-letter slots + f tail)
+        2 => Some(Lane::Direct(6..=10)), // g–k: 1st device (4 one-letter slots + k tail)
+        3 => Some(Lane::Direct(11..=13)), // l–n: 2nd device (2 one-letter slots + n tail)
+        4 => Some(Lane::Direct(14..=16)), // o–q: 3rd device (2 one-letter slots + q tail)
+        5..=12 => {
+            let letter = 17 + (replica - 5); // r–y: devices 4–11 (1-letter lane + tail)
+            Some(Lane::Direct(letter..=letter))
+        }
+        13..=38 => Some(Lane::Extended(replica - 13)), // za–zz + tail: devices 12–37
         _ => None,
     }
 }
 
-/// The smallest tail after `tail`. Tails of level `k` are `k` letters `z`, a letter `a`–`y`, then
-/// `k` letters `a`–`z`, so no tail is the start of another and each level sorts after the previous
-/// one: `a`…`y`, `zaa`…`zyz`, `zzaaa`, ….
+/// The smallest tail after `tail`, strictly increasing and prefix-free:
+/// - 1 letter: `a`–`t` (20 ids)
+/// - 2 letters: `ua`–`yz` (5 × 26 = 130 ids)
+/// - `2k + 1` letters for `k >= 1`: `k` letters `z`, a letter `a`–`y`, then `k` letters `a`–`z`
+///   (`zaa`–`zyz` = 650 ids, `zzaaa`–`zzyzz`, …).
 fn next_tail(tail: &[u8]) -> Vec<u8> {
     let level = tail.iter().take_while(|&&l| l == Z).count();
+    if level == 0 {
+        let Some(&first) = tail.first() else {
+            return vec![0];
+        };
+        if first < TAIL_SHORT_SLOTS {
+            return if first + 1 < TAIL_SHORT_SLOTS {
+                vec![first + 1]
+            } else {
+                vec![TAIL_SHORT_SLOTS, 0]
+            };
+        }
+        // `u`–`y` (20..=24): 2-letter tier `ua`–`yz`
+        let Some(&second) = tail.get(1) else {
+            return vec![first, 0];
+        };
+        return if second < Z {
+            vec![first, second + 1]
+        } else if first + 1 < SLOTS {
+            vec![first + 1, 0]
+        } else {
+            vec![Z, 0, 0]
+        };
+    }
     if level == tail.len() {
-        // Only `z`s (or nothing): the start of this level sorts after them.
+        // Only `z`s: the start of this level sorts after them.
         let mut next = vec![Z; level];
         next.extend(std::iter::repeat_n(0, level + 1));
         return next;
@@ -420,34 +471,62 @@ fn next_tail(tail: &[u8]) -> Vec<u8> {
     next
 }
 
-/// The suffix of `lane` after `suffix`, or its first one. The lane's letters but the last come
-/// first, then the last followed by the [tails](next_tail): `a`, …, `f`, `ga`, …, `gy`, `gzaa`, ….
-fn next_suffix(lane: &std::ops::RangeInclusive<u8>, suffix: Option<&[u8]>) -> Vec<u8> {
-    let (start, more) = (*lane.start(), *lane.end());
-    match suffix {
-        None | Some([]) => vec![start],
-        Some([letter]) if *letter + 1 < more => vec![letter + 1],
-        Some([_]) => vec![more, 0],
-        Some([_, tail @ ..]) => {
-            let mut next = vec![more];
-            next.extend(next_tail(tail));
-            next
+/// The suffix of `lane` after `suffix`, or its first one. For a multi-letter direct lane, the
+/// lane's letters but the last come first, then the last followed by the [tails](next_tail):
+/// `a`, …, `e`, `fa`, …, `ft`, `fua`, …, `fyz`, `fzaa`, …. For a single-letter direct lane
+/// (`start == more`), every id carries a tail (`ra`, …, `rt`, `rua`, …). For an extended lane
+/// (`z<letter>`), every id carries a tail (`zaa`, …, `zat`, `zaua`, …).
+fn next_suffix(lane: &Lane, suffix: Option<&[u8]>) -> Vec<u8> {
+    match lane {
+        Lane::Direct(range) => {
+            let (start, more) = (*range.start(), *range.end());
+            match suffix {
+                None | Some([]) => {
+                    if start == more {
+                        vec![more, 0]
+                    } else {
+                        vec![start]
+                    }
+                }
+                Some([letter]) if *letter + 1 < more => vec![letter + 1],
+                Some([_]) => vec![more, 0],
+                Some([_, tail @ ..]) => {
+                    let mut next = vec![more];
+                    next.extend(next_tail(tail));
+                    next
+                }
+            }
         }
+        Lane::Extended(letter) => match suffix {
+            Some([_, _, tail @ ..]) if !tail.is_empty() => {
+                let mut next = vec![Z, *letter];
+                next.extend(next_tail(tail));
+                next
+            }
+            _ => vec![Z, *letter, 0],
+        },
     }
 }
 
 /// `n` ids of `replica` (with lane `lane`) after the laptop note `newest` starts with, after
 /// `own`, its newest note there, if it has one.
 fn lane_ids_after(
-    lane: &std::ops::RangeInclusive<u8>,
+    lane: &Lane,
     newest: Option<&[u8]>,
     own: Option<&[u8]>,
     n: usize,
 ) -> Vec<Vec<u8>> {
     let anchor = newest.map_or_else(|| vec![0; laptop_len(0)], anchor_of);
     let mut suffix = own
-        .filter(|own| own.len() > anchor.len() && own.starts_with(&anchor))
-        .filter(|own| lane.contains(&own[anchor.len()]))
+        .filter(|own| own.starts_with(&anchor))
+        .filter(|own| match lane {
+            Lane::Direct(range) => own.len() > anchor.len() && range.contains(&own[anchor.len()]),
+            Lane::Extended(letter) => {
+                own.len() >= anchor.len() + 2
+                    && own[anchor.len()] == Z
+                    && own[anchor.len() + 1] == *letter
+            }
+        })
         .map(|own| own[anchor.len()..].to_vec());
     let mut ids = Vec::with_capacity(n);
     for _ in 0..n {
@@ -468,9 +547,17 @@ fn lane_bounds(replica: Replica, newest: Option<NoteId>) -> Option<(i64, i64)> {
         .and_then(NoteId::letter_indices)
         .map_or_else(|| vec![0; laptop_len(0)], |id| anchor_of(&id));
     let mut lo = anchor.clone();
-    lo.push(*lane.start());
     let mut hi = anchor;
-    hi.push(*lane.end());
+    match lane {
+        Lane::Direct(range) => {
+            lo.push(*range.start());
+            hi.push(*range.end());
+        }
+        Lane::Extended(letter) => {
+            lo.extend_from_slice(&[Z, letter, 0]);
+            hi.extend_from_slice(&[Z, letter]);
+        }
+    }
     hi.resize(MAX_LETTERS.max(hi.len()), Z);
     Some((pack(&lo)?, pack(&hi)?))
 }
@@ -514,7 +601,7 @@ fn ids_after(
         (number, None) => {
             return Err(note_error(format!(
                 "Replica {number} cannot create notes: only the laptop (0), the server (1) and \
-                 devices 2 to 4 have note id rules. See \"Allocation\" in the `spares_core::ids` \
+                 devices 2 to 38 have note id rules. See \"Allocation\" in the `spares_core::ids` \
                  docs."
             )));
         }
@@ -602,7 +689,7 @@ pub(crate) async fn allocate_note_ids_on(
 /// The step between the ids one replica hands out for [`IdTable`]s. Each replica takes the ids
 /// congruent to its number modulo this, so replicas never collide. It is fixed rather than the
 /// current number of replicas, so adding a replica never changes the rule for the others.
-pub const ID_STEP: i64 = 8;
+pub const ID_STEP: i64 = 64;
 
 /// A table whose ids are handed out by [`next_ids`]. Notes use [`allocate_note_ids`] instead.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -745,7 +832,12 @@ mod tests {
     const SERVER: Replica = Replica::new_unchecked(1);
     /// Browsers that keep a copy of the collection
     const DEVICE: Replica = Replica::new_unchecked(2);
+    const DEVICE_3: Replica = Replica::new_unchecked(3);
     const DEVICE_4: Replica = Replica::new_unchecked(4);
+    const DEVICE_5: Replica = Replica::new_unchecked(5);
+    const DEVICE_12: Replica = Replica::new_unchecked(12);
+    const DEVICE_13: Replica = Replica::new_unchecked(13);
+    const DEVICE_38: Replica = Replica::new_unchecked(38);
 
     fn id(s: &str) -> NoteId {
         s.parse().unwrap()
@@ -856,36 +948,91 @@ mod tests {
         };
         // After the laptop's `giq`, each replica's lane, then its "more" letter and the tails.
         assert_eq!(
-            after(SERVER, Some("giq"), None, 8),
-            [
-                "giqa", "giqb", "giqc", "giqd", "giqe", "giqf", "giqga", "giqgb"
-            ]
+            after(SERVER, Some("giq"), None, 7),
+            ["giqa", "giqb", "giqc", "giqd", "giqe", "giqfa", "giqfb"]
         );
-        assert_eq!(after(DEVICE, Some("giq"), None, 2), ["giqh", "giqi"]);
         assert_eq!(
-            after(DEVICE_4, Some("giq"), None, 6),
-            ["giqu", "giqv", "giqw", "giqx", "giqy", "giqza"]
+            after(DEVICE, Some("giq"), None, 6),
+            ["giqg", "giqh", "giqi", "giqj", "giqka", "giqkb"]
+        );
+        assert_eq!(
+            after(DEVICE_3, Some("giq"), None, 4),
+            ["giql", "giqm", "giqna", "giqnb"]
+        );
+        assert_eq!(
+            after(DEVICE_4, Some("giq"), None, 4),
+            ["giqo", "giqp", "giqqa", "giqqb"]
+        );
+        // Single-letter lanes (replicas 5–12: r–y) start with `<letter>a`.
+        assert_eq!(
+            after(DEVICE_5, Some("giq"), None, 3),
+            ["giqra", "giqrb", "giqrc"]
+        );
+        assert_eq!(after(DEVICE_12, Some("giq"), None, 2), ["giqya", "giqyb"]);
+        // Extended lanes (replicas 13–38: za–zz) start with `z<letter>a`.
+        assert_eq!(
+            after(DEVICE_13, Some("giq"), None, 3),
+            ["giqzaa", "giqzab", "giqzac"]
+        );
+        assert_eq!(after(DEVICE_38, Some("giq"), None, 2), ["giqzza", "giqzzb"]);
+        // Tail tier transitions: `t` -> `ua` (2-letter tier), `uz` -> `va`, `yz` -> `zaa`.
+        assert_eq!(
+            after(SERVER, Some("giq"), Some("giqft"), 2),
+            ["giqfua", "giqfub"]
+        );
+        assert_eq!(after(SERVER, Some("giq"), Some("giqfuz"), 1), ["giqfva"]);
+        assert_eq!(after(SERVER, Some("giq"), Some("giqfyz"), 1), ["giqfzaa"]);
+        assert_eq!(after(DEVICE_5, Some("giq"), Some("giqrt"), 1), ["giqrua"]);
+        assert_eq!(after(DEVICE_5, Some("giq"), Some("giqryz"), 1), ["giqrzaa"]);
+        assert_eq!(
+            after(DEVICE_13, Some("giq"), Some("giqzat"), 1),
+            ["giqzaua"]
+        );
+        assert_eq!(
+            after(DEVICE_13, Some("giq"), Some("giqzayz"), 1),
+            ["giqzazaa"]
         );
         // Continuing after its own newest note on that laptop note, whoever's note is newest
-        assert_eq!(after(DEVICE, Some("giqb"), Some("giqi"), 1), ["giqj"]);
-        assert_eq!(after(DEVICE, Some("giqu"), Some("giqm"), 1), ["giqna"]);
-        assert_eq!(after(SERVER, Some("giqh"), None, 1), ["giqa"]);
-        assert_eq!(after(SERVER, Some("giqgy"), Some("giqgy"), 1), ["giqgzaa"]);
+        assert_eq!(after(DEVICE, Some("giqb"), Some("giqh"), 1), ["giqi"]);
+        assert_eq!(after(DEVICE, Some("giqo"), Some("giqj"), 1), ["giqka"]);
+        assert_eq!(after(SERVER, Some("giqg"), None, 1), ["giqa"]);
+        assert_eq!(
+            after(DEVICE_13, Some("giqzzb"), Some("giqzab"), 1),
+            ["giqzac"]
+        );
         // A newer laptop note starts again at the lane's first letter, whatever came before.
-        assert_eq!(after(DEVICE, Some("gis"), Some("giqk"), 1), ["gish"]);
+        assert_eq!(after(DEVICE, Some("gis"), Some("giqi"), 1), ["gisg"]);
+        assert_eq!(after(DEVICE_5, Some("gis"), Some("giqrb"), 1), ["gisra"]);
+        assert_eq!(after(DEVICE_13, Some("gis"), Some("giqzab"), 1), ["giszaa"]);
         assert_eq!(after(SERVER, None, None, 1), ["aaaa"]);
-        // A longer laptop id gets a longer tail.
-        assert_eq!(after(DEVICE, Some("taaa"), None, 1), ["taaah"]);
+        // A longer laptop id gets a longer tail; 4-letter anchors support 150 notes on extended
+        // lanes (20 at 7 letters + 130 at 8 letters) and 800 on single-letter lanes.
+        assert_eq!(after(DEVICE, Some("taaa"), None, 1), ["taaag"]);
+        assert_eq!(after(DEVICE_5, Some("taaa"), None, 1), ["taaara"]);
+        assert_eq!(
+            after(DEVICE_5, Some("taaa"), Some("taaaryz"), 1),
+            ["taaarzaa"]
+        );
+        assert_eq!(after(DEVICE_13, Some("taaa"), None, 1), ["taaazaa"]);
+        assert_eq!(
+            after(DEVICE_13, Some("taaa"), Some("taaazat"), 1),
+            ["taaazaua"]
+        );
+        assert_eq!(
+            after(DEVICE_13, Some("taaa"), Some("taaazayy"), 1),
+            ["taaazayz"]
+        );
         // Too long: an error, not a 9th letter
-        let err = ids_after(SERVER, Some(id("giq")), Some(id("giqgzyzz")), 1).unwrap_err();
+        let err = ids_after(SERVER, Some(id("giq")), Some(id("giqfzyzz")), 1).unwrap_err();
         assert!(
             err.to_string().contains("after the laptop's note `giq`"),
             "{err}"
         );
-        // The other replicas have no lane.
-        assert!(ids_after(Replica::new_unchecked(5), Some(id("giq")), None, 1).is_err());
+        assert!(ids_after(DEVICE_13, Some(id("taaa")), Some(id("taaazayz")), 1).is_err());
+        // Reserved replicas (39..=63) have no lane yet.
+        assert!(ids_after(Replica::new_unchecked(39), Some(id("giq")), None, 1).is_err());
         // Odd ids still give a later one.
-        for odd in ["g", "gi", "giqg", "giqgz"] {
+        for odd in ["g", "gi", "giqf", "giqfu", "giqfz"] {
             let next = ids_after(SERVER, Some(id(odd)), Some(id(odd)), 1).unwrap()[0];
             assert!(next > id(odd), "{odd} -> {}", next.letters());
         }
@@ -894,20 +1041,45 @@ mod tests {
     /// Lanes don't overlap, and every letter is in one, so no id of one replica is another's.
     #[test]
     fn test_lanes_partition_the_letters() {
-        let mut owners = vec![0; 26];
+        let mut direct_owners = vec![0; 26];
+        let mut extended_owners = vec![0; 26];
         for replica in 0..=Replica::MAX {
-            for letter in lane(replica).into_iter().flatten() {
-                owners[usize::from(letter)] += 1;
+            match lane(replica) {
+                Some(Lane::Direct(range)) => {
+                    for letter in range {
+                        direct_owners[usize::from(letter)] += 1;
+                    }
+                }
+                Some(Lane::Extended(letter)) => {
+                    extended_owners[usize::from(letter)] += 1;
+                }
+                None => {}
             }
         }
-        assert_eq!(owners, vec![1; 26]);
+        // `a`–`y` belong to direct lanes (1–12); `z` is reserved for extended lanes (13–38).
+        let mut expected_direct = vec![1; 26];
+        expected_direct[usize::from(Z)] = 0;
+        assert_eq!(direct_owners, expected_direct);
+        assert_eq!(extended_owners, vec![1; 26]);
         assert!(lane(0).is_none());
     }
 
     #[test]
     fn test_lane_bounds() {
         let (lo, hi) = lane_bounds(DEVICE, Some(id("giqa"))).unwrap();
-        assert_eq!((lo, hi), (id("giqh").packed(), id("giqnzzzz").packed()));
+        assert_eq!((lo, hi), (id("giqg").packed(), id("giqkzzzz").packed()));
+        let (lo5, hi5) = lane_bounds(DEVICE_5, Some(id("giqa"))).unwrap();
+        assert_eq!((lo5, hi5), (id("giqr").packed(), id("giqrzzzz").packed()));
+        let (lo13, hi13) = lane_bounds(DEVICE_13, Some(id("giqa"))).unwrap();
+        assert_eq!(
+            (lo13, hi13),
+            (id("giqzaa").packed(), id("giqzazzz").packed())
+        );
+        let (lo38, hi38) = lane_bounds(DEVICE_38, Some(id("giqa"))).unwrap();
+        assert_eq!(
+            (lo38, hi38),
+            (id("giqzza").packed(), id("giqzzzzz").packed())
+        );
         assert!(lane_bounds(LAPTOP, Some(id("giq"))).is_none());
     }
 
@@ -949,16 +1121,22 @@ mod tests {
             return (anchor, 0);
         }
         let letter = letters[anchor.len()];
-        let owner = (1..=Replica::MAX).find(|r| lane(*r).is_some_and(|l| l.contains(&letter)));
+        let owner = (1..=Replica::MAX).find(|r| match lane(*r) {
+            Some(Lane::Direct(range)) => range.contains(&letter),
+            Some(Lane::Extended(ext)) => letter == Z && letters.get(anchor.len() + 1) == Some(&ext),
+            None => false,
+        });
         (anchor, owner.unwrap())
     }
 
-    /// The laptop, the server and two devices creating notes in random interleavings. Each client
-    /// syncs with the server at random.
+    /// The laptop, the server and devices (including extended lanes) creating notes in random
+    /// interleavings. Each client syncs with the server at random.
     #[test]
     fn test_replicas_random() {
         let mut rng = rand::rng();
-        let replicas = [LAPTOP, SERVER, DEVICE, DEVICE_4];
+        let replicas = [
+            LAPTOP, SERVER, DEVICE, DEVICE_3, DEVICE_4, DEVICE_5, DEVICE_12, DEVICE_13, DEVICE_38,
+        ];
         for _ in 0..300 {
             // Everyone starts from the same notes, as after full downloads.
             let mut sides: Vec<Side> = (0..replicas.len()).map(|_| Side::default()).collect();
@@ -1090,12 +1268,12 @@ mod tests {
         let laptop = next_ids_for(&mut conn, LAPTOP, IdTable::Parser, 3)
             .await
             .unwrap();
-        assert_eq!(laptop, [16, 24, 32]);
+        assert_eq!(laptop, [ID_STEP, 2 * ID_STEP, 3 * ID_STEP]);
         // Above the laptop's mark too, which a full sync brings to the server.
         let server = next_ids_for(&mut conn, SERVER, IdTable::Parser, 2)
             .await
             .unwrap();
-        assert_eq!(server, [33, 41]);
+        assert_eq!(server, [3 * ID_STEP + 1, 4 * ID_STEP + 1]);
         sqlx::query("DELETE FROM parser")
             .execute(&mut *conn)
             .await
@@ -1104,14 +1282,16 @@ mod tests {
             next_ids_for(&mut conn, LAPTOP, IdTable::Parser, 1)
                 .await
                 .unwrap(),
-            [48]
+            [5 * ID_STEP]
         );
         // Without the other replica's mark, only the rows it has seen count.
         sqlx::query("DELETE FROM id_counter WHERE replica = 0")
             .execute(&mut *conn)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO parser (id, name, usn) VALUES (56, 'typst', -1)")
+        let existing = 6 * ID_STEP;
+        sqlx::query("INSERT INTO parser (id, name, usn) VALUES (?, 'typst', -1)")
+            .bind(existing)
             .execute(&mut *conn)
             .await
             .unwrap();
@@ -1119,7 +1299,7 @@ mod tests {
             next_ids_for(&mut conn, SERVER, IdTable::Parser, 1)
                 .await
                 .unwrap(),
-            [57]
+            [existing + 1]
         );
         // Each table has its own counter.
         assert_eq!(
