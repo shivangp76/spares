@@ -34,6 +34,7 @@ import RecentSearches from "../components/RecentSearches";
 import ReviewHeatmap from "../components/ReviewHeatmap";
 import SavedSearches from "../components/SavedSearches";
 import SearchInput from "../components/SearchInput";
+import WorkloadSimulator from "../components/WorkloadSimulator";
 import { useDataVersion } from "../dataVersion";
 import { formatMinutes, reviewQueryPath } from "../goals";
 import { useAuth } from "../hooks/useAuth";
@@ -1565,9 +1566,11 @@ const formatRmse = (v: number) => `${(v * 100).toFixed(2)}%`;
  */
 function SchedulerSection({
   enabled,
+  canSimulate,
   onChanged,
 }: {
   enabled: boolean;
+  canSimulate: boolean;
   /** After the cards changed, or an undo of that */
   onChanged: () => void;
 }) {
@@ -1781,6 +1784,7 @@ function SchedulerSection({
         usually predicts your memory better; again every month or so keeps them in step. Not
         affected by the search query.
       </p>
+      <WorkloadSimulator enabled={canSimulate} />
     </>
   );
 }
@@ -2123,6 +2127,7 @@ export default function StatisticsPage() {
           <SectionTitle>Scheduler</SectionTitle>
           <SchedulerSection
             enabled={online}
+            canSimulate={canSchedule}
             onChanged={reload}
           />
 

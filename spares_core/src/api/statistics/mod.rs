@@ -1,6 +1,7 @@
 mod graphs;
 pub(crate) mod local_time;
 pub mod recap;
+mod simulate;
 mod steps;
 pub mod tag_retention;
 #[cfg(test)]
@@ -17,6 +18,7 @@ pub use graphs::get_statistics_graphs;
 use local_time::Zone;
 use local_time::date_of_day_number;
 use local_time::day_number;
+pub use simulate::simulate_workload;
 use sqlx::AssertSqlSafe;
 use sqlx::sqlite::SqlitePool;
 pub use steps::get_steps_stats;

@@ -581,6 +581,10 @@ fn shared_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             post(crate::handlers::scheduler::preview_intervals_handler),
         )
         .route(
+            "/api/scheduler/{name}/simulate",
+            post(crate::handlers::scheduler::simulate_workload_handler),
+        )
+        .route(
             "/api/scheduler/{name}/rating",
             get(get_rating_from_score_handler),
         )

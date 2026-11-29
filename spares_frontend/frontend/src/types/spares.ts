@@ -627,6 +627,64 @@ export interface IntervalPreviewResponse {
   }[];
 }
 
+/** `spares_core::schema::statistics::SimulateWorkloadRequest` */
+export interface SimulateWorkloadRequest {
+  retentions?: number[];
+  days?: number;
+  preset?: string | null;
+  per_preset?: boolean;
+  new_cards_per_day?: number | null;
+  include_plain_fsrs?: boolean;
+  tz?: string | null;
+}
+
+export interface WorkloadPoint {
+  day: number;
+  reviews_per_day: number;
+  minutes_per_day: number;
+  cards_known: number;
+}
+
+export interface PresetWorkloadSummary {
+  preset: string | null;
+  avg_reviews_per_day: number;
+  avg_minutes_per_day: number;
+  cards_known_at_end: number;
+  new_cards_introduced: number;
+  total_reviews: number;
+}
+
+export interface PlainFsrsComparison {
+  avg_reviews_per_day: number;
+  avg_minutes_per_day: number;
+  cards_known_at_end: number;
+  total_reviews: number;
+}
+
+export interface WorkloadScenario {
+  desired_retention: number;
+  avg_reviews_per_day: number;
+  avg_minutes_per_day: number;
+  peak_reviews_per_day: number;
+  peak_minutes_per_day: number;
+  cards_known_at_end: number;
+  new_cards_introduced: number;
+  total_reviews: number;
+  series: WorkloadPoint[];
+  by_preset?: PresetWorkloadSummary[];
+  plain_fsrs?: PlainFsrsComparison | null;
+}
+
+/** `spares_core::schema::statistics::SimulateWorkloadResponse` */
+export interface SimulateWorkloadResponse {
+  days: number;
+  presets: string[];
+  existing_cards: number;
+  existing_new_cards: number;
+  new_cards_per_day: number;
+  scenarios: WorkloadScenario[];
+}
+
 /** `spares_core::api::note::export_cards::ExportCardsRequest` */
 export interface ExportCardsRequest {
   query: string;

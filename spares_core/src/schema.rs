@@ -1869,6 +1869,115 @@ pub mod statistics {
         /// [`StepsGroupKind::Relearning`]'s interval.
         pub relearning_step: Option<i64>,
     }
+
+    fn default_simulate_retentions() -> Vec<f64> {
+        vec![0.85, 0.90, 0.95]
+    }
+
+    const fn default_simulate_days() -> u32 {
+        365
+    }
+
+    /// `POST /api/scheduler/{name}/simulate`: simulate the collection's cards forward `days` days
+    /// across candidate desired retentions using the fitted FSRS parameters and current limits.
+    #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+    pub struct SimulateWorkloadRequest {
+        /// Desired retention values to compare (each in `0.70..=0.99`).
+        #[serde(default = "default_simulate_retentions")]
+        pub retentions: Vec<f64>,
+        /// Number of days to simulate forward (`1..=3650`, default `365`).
+        #[serde(default = "default_simulate_days")]
+        pub days: u32,
+        /// Optional preset name to restrict the simulation to.
+        #[serde(default)]
+        pub preset: Option<String>,
+        /// Include per-preset workload summaries in each retention scenario.
+        #[serde(default)]
+        pub per_preset: bool,
+        /// Optional synthetic new cards added per day on top of existing new cards.
+        #[serde(default)]
+        pub new_cards_per_day: Option<u32>,
+        /// Also run `fsrs`'s plain simulator on the same cards/limits for direct comparison
+        /// against spares' load balancing, easy days, sibling burying, and linked-note gating.
+        #[serde(default)]
+        pub include_plain_fsrs: bool,
+        /// Client timezone (IANA name), falling back to collection settings.
+        #[serde(default)]
+        pub tz: Option<String>,
+    }
+
+    impl Default for SimulateWorkloadRequest {
+        fn default() -> Self {
+            Self {
+                retentions: default_simulate_retentions(),
+                days: default_simulate_days(),
+                preset: None,
+                per_preset: false,
+                new_cards_per_day: None,
+                include_plain_fsrs: false,
+                tz: None,
+            }
+        }
+    }
+
+    /// One time-series sample in a simulated workload curve.
+    #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+    pub struct WorkloadPoint {
+        /// Day offset from today (1-based end of bucket).
+        pub day: u32,
+        pub reviews_per_day: f64,
+        pub minutes_per_day: f64,
+        pub cards_known: f64,
+    }
+
+    /// Per-preset summary inside a [`WorkloadScenario`].
+    #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+    pub struct PresetWorkloadSummary {
+        /// Preset name, or `None` for cards matching no preset.
+        pub preset: Option<String>,
+        pub avg_reviews_per_day: f64,
+        pub avg_minutes_per_day: f64,
+        pub cards_known_at_end: f64,
+        pub new_cards_introduced: u32,
+        pub total_reviews: u64,
+    }
+
+    /// Plain `fsrs::simulate` baseline (without spares' load balancing, sibling burying, or
+    /// linked-note gating) for side-by-side comparison.
+    #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+    pub struct PlainFsrsComparison {
+        pub avg_reviews_per_day: f64,
+        pub avg_minutes_per_day: f64,
+        pub cards_known_at_end: f64,
+        pub total_reviews: u64,
+    }
+
+    #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+    pub struct WorkloadScenario {
+        pub desired_retention: f64,
+        pub avg_reviews_per_day: f64,
+        pub avg_minutes_per_day: f64,
+        pub peak_reviews_per_day: u32,
+        pub peak_minutes_per_day: f64,
+        pub cards_known_at_end: f64,
+        pub new_cards_introduced: u32,
+        pub total_reviews: u64,
+        pub series: Vec<WorkloadPoint>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub by_preset: Vec<PresetWorkloadSummary>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub plain_fsrs: Option<PlainFsrsComparison>,
+    }
+
+    #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+    pub struct SimulateWorkloadResponse {
+        pub days: u32,
+        pub presets: Vec<String>,
+        pub existing_cards: usize,
+        pub existing_new_cards: usize,
+        pub new_cards_per_day: u32,
+        pub scenarios: Vec<WorkloadScenario>,
+    }
 }
 
 pub mod undo {

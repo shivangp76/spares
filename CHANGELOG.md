@@ -17,12 +17,12 @@ Initial stable release of Spares — a file-based spaced repetition system built
 - Git and Jujutsu (`jj`) notes-repository workflow (`spares vcs init`) for editing notes directly as files.
 
 ### Scheduling & Search
-- **FSRS** scheduler with built-in parameter optimizer (`spares card optimize`), desired retention, load balancing, easy days, leech handling, sibling burying, daily limits, and tag-based review presets.
+- **FSRS** scheduler with built-in parameter optimizer (`spares card optimize`), forward workload simulator (`spares card simulate` and Statistics → Scheduler, comparing candidate retentions with optional per-preset breakdown and plain-FSRS baseline), desired retention, load balancing, easy days, leech handling, sibling burying, daily limits, and tag-based review presets.
 - Full search query language with relative dates, review history fields, link/relation filters, relevance ranking, `--explain`, and synced saved searches.
 - Undo/redo event log across note edits, imports, reviews, and settings changes.
 
 ### Web App, CLI, & Editor Integration
-- **Web app (PWA)** with review interface, CodeMirror editor (with Vim mode, completion, drag-and-drop images, audio recording, image occlusion), statistics and FSRS forecasts, interactive note graph, built-in manual, and **offline local copy** via WebAssembly (`spares_wasm`) + OPFS.
+- **Web app (PWA)** with review interface, CodeMirror editor (with Vim mode, completion, drag-and-drop images, audio recording, image occlusion), statistics, workload simulator and FSRS forecasts, interactive note graph, built-in manual, and **offline local copy** via WebAssembly (`spares_wasm`) + OPFS.
 - **CLI** (`spares`) for reviewing, searching, importing/exporting, note/tag management, config editing, and host administration, with automatic server version compatibility warnings (`X-Spares-Version`).
 - **Neovim plugin** (`nvim/`) with tag/keyword completion, link following, and `:SparesLinkRelation` across Markdown, Typst, and LaTeX notes.
 
