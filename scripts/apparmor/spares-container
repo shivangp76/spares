@@ -1,0 +1,15 @@
+# The AppArmor profile of spares' container (compose.yaml), for hosts that allow user namespaces
+# only to programs a profile lets (Ubuntu 23.10 or newer: kernel.apparmor_restrict_unprivileged_userns
+# is 1). It is unconfined like `apparmor=unconfined`, and also lets the container create the user
+# namespaces bubblewrap sandboxes renders in. Load it once, and it is loaded again at every boot:
+#
+#   sudo cp scripts/apparmor/spares-container /etc/apparmor.d/
+#   sudo apparmor_parser -r /etc/apparmor.d/spares-container
+#
+# then use `apparmor=spares-container` in compose.yaml's security_opt.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile spares-container flags=(unconfined) {
+  userns,
+}

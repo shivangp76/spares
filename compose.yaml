@@ -1,0 +1,41 @@
+# spares_server in a container. See "Running in a container" in
+# spares_frontend/frontend/src/manual/deploying.md. Once, create the host with your account (it asks
+# for the account's password):
+#
+#   docker compose run --rm spares host init --user <name> --bind 0.0.0.0:8080
+#
+# then start it, open http://localhost:8080 and log in:
+#
+#   docker compose up -d
+services:
+  spares:
+    build:
+      context: .
+      args:
+        # true also renders markdown and LaTeX notes: an image of 5 GB instead of 750 MB
+        LATEX: "false"
+    image: spares
+    restart: unless-stopped
+    ports:
+      # Only this machine. To serve it further, put a reverse proxy with HTTPS (Caddy, Traefik,
+      # ...) in front, and set public_url in host.toml to its address.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - spares-data:/data
+    environment:
+      # spares counts days (what is due today, new card limits, the review heatmap) in this time
+      # zone, so make it yours
+      TZ: ${TZ:-UTC}
+    # Renders run in bubblewrap, which needs user namespaces and to mount /proc: Docker's default
+    # seccomp and AppArmor profiles refuse the first, and its masking of parts of /proc the
+    # second. On Ubuntu 23.10 or newer, which allows user namespaces only to the programs an
+    # AppArmor profile lets, load scripts/apparmor/spares-container and use
+    # `apparmor=spares-container` instead of `apparmor=unconfined`. Remove all three and set
+    # `sandbox = "none"` under [render] in host.toml instead if every account on the host trusts
+    # the others.
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+volumes:
+  spares-data:
