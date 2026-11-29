@@ -826,9 +826,9 @@ const CRAM_TAG = "linear-algebra-quiz";
 
 /** Ids of notes tagged `tag`, or one of its child tags */
 function notesTagged(tag: string): Set<number> {
-  const db = new Database(join(COLLECTION, "collection.sqlite"), {
-    readonly: true,
-  });
+  // Not read-only: macOS's SQLite, which Bun uses there, can't open a WAL database read-only once
+  // the host has stopped and removed its -shm file
+  const db = new Database(join(COLLECTION, "collection.sqlite"));
   const rows = db
     .query(
       "SELECT nt.note_id AS id FROM note_tag nt JOIN tag t ON t.id = nt.tag_id WHERE t.name = ?1 OR t.name LIKE ?1 || ':%'",
@@ -840,9 +840,9 @@ function notesTagged(tag: string): Set<number> {
 
 /** Ids of the cards of `noteId`, soonest due first */
 function cardsOf(noteId: number): number[] {
-  const db = new Database(join(COLLECTION, "collection.sqlite"), {
-    readonly: true,
-  });
+  // Not read-only: macOS's SQLite, which Bun uses there, can't open a WAL database read-only once
+  // the host has stopped and removed its -shm file
+  const db = new Database(join(COLLECTION, "collection.sqlite"));
   const rows = db
     .query('SELECT id FROM card WHERE note_id = ? ORDER BY due, "order"')
     .all(noteId) as { id: number }[];
