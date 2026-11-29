@@ -318,7 +318,10 @@ impl Merger<'_> {
                 let merged = crate::settings::merge3(&base, &text, &remote.text, prefer)
                     .ok()
                     .map(|(merged, _)| merged)
-                    .filter(|merged| crate::config::parse_external_config(merged).is_ok());
+                    .filter(|merged| {
+                        crate::config::parse_forward_compatible(merged, "the merged settings")
+                            .is_ok()
+                    });
                 let text = merged.unwrap_or_else(|| match prefer {
                     crate::settings::Prefer::Remote => remote.text.clone(),
                     crate::settings::Prefer::Local => text,

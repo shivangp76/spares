@@ -55,7 +55,6 @@ use crate::parsers::Parseable;
 
 /// Structured data parsed from a CLI block body.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct CliData {
     /// The shell command (`sh -c "<exec>"`) run at review time.
     pub exec: String,

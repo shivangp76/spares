@@ -2124,22 +2124,49 @@ pub fn read_external_config() -> Result<SparesExternalConfig, Error> {
         None
     };
     let Some(collection) = crate::settings::cached() else {
-        return parse_named(file.as_deref().unwrap_or_default(), "config.toml");
+        #[cfg(target_family = "wasm")]
+        {
+            return parse_device_config(file.as_deref().unwrap_or_default());
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            return parse_named(file.as_deref().unwrap_or_default(), "config.toml");
+        }
     };
     let name = "the settings (the collection's, with config.toml over them)";
     let effective = crate::settings::effective_text(file.as_deref())?;
     match parse_named(&effective, name) {
         Ok(config) => Ok(config),
         Err(first_err) => {
-            // Validate this machine's `config.toml` strictly on its own so typos there are never
-            // masked by forward-compatible handling of synced `collection_settings`.
-            if let Some(file) = file.as_deref() {
-                parse_named(file, "config.toml")?;
-            }
-            let Some(stripped) = strip_unknown_collection_keys(&collection) else {
-                return Err(first_err);
+            // On native, validate this machine's `config.toml` strictly on its own so typos there
+            // are never masked by forward-compatible handling of synced `collection_settings`.
+            // On WASM, `config.toml` is delivered by the host via `GET /api/sync/config`, so
+            // tolerate unknown future `LOCAL_KEYS` from a newer server.
+            let local_cleaned = match file.as_deref() {
+                Some(file) => {
+                    #[cfg(target_family = "wasm")]
+                    {
+                        Some(
+                            strip_unknown_collection_keys(file)
+                                .unwrap_or_else(|| file.to_string()),
+                        )
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        parse_named(file, "config.toml")?;
+                        Some(file.to_string())
+                    }
+                }
+                None => None,
             };
-            let effective = match file.as_deref() {
+            let collection_cleaned = strip_unknown_collection_keys(&collection);
+            if collection_cleaned.is_none()
+                && local_cleaned.as_deref() == file.as_deref()
+            {
+                return Err(first_err);
+            }
+            let stripped = collection_cleaned.unwrap_or_else(|| collection.to_string());
+            let effective = match local_cleaned.as_deref() {
                 Some(file) => {
                     let local = crate::settings::parse_document(file, "config.toml")?;
                     crate::settings::overlay(&stripped, &local)?
@@ -2151,27 +2178,159 @@ pub fn read_external_config() -> Result<SparesExternalConfig, Error> {
     }
 }
 
-/// Removes keys in synced `collection_settings` TOML that this version of `SparesExternalConfig`
-/// does not recognize, returning `Some(cleaned)` if at least one unknown key was removed.
-fn strip_unknown_collection_keys(collection_text: &str) -> Option<String> {
+#[cfg(target_family = "wasm")]
+fn parse_device_config(file: &str) -> Result<SparesExternalConfig, Error> {
+    parse_forward_compatible(file, "config.toml")
+}
+
+/// Path segment inside a TOML document, including array-of-tables and inline-table array indices.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum TomlPathStep {
+    Key(String),
+    Index(usize),
+}
+
+impl TomlPathStep {
+    fn display_path(path: &[Self]) -> String {
+        let mut out = String::new();
+        for step in path {
+            match step {
+                Self::Key(k) => {
+                    if !out.is_empty() {
+                        out.push('.');
+                    }
+                    out.push_str(k);
+                }
+                Self::Index(i) => {
+                    out.push('[');
+                    out.push_str(&i.to_string());
+                    out.push(']');
+                }
+            }
+        }
+        out
+    }
+}
+
+/// An entry removed while making TOML forward-compatible with a newer version of Spares.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StrippedEntry {
+    path: Vec<TomlPathStep>,
+    /// `true` when the key itself is unknown (`unknown field`), `false` when its value is an
+    /// unrecognized enum variant (`unknown variant`).
+    is_unknown_field: bool,
+}
+
+/// Removes keys and unknown enum variants in TOML that this version of `SparesExternalConfig` does
+/// not recognize, returning `Some((cleaned, stripped))` if at least one entry was removed.
+fn strip_unknown_toml_entries(collection_text: &str) -> Option<(String, Vec<StrippedEntry>)> {
     const MAX_STRIPPED_KEYS: usize = 64;
     let mut current = collection_text.to_string();
-    let mut stripped_any = false;
+    let mut stripped = Vec::new();
     for _ in 0..MAX_STRIPPED_KEYS {
         let Err(err) = toml_edit::de::from_str::<SparesExternalConfig>(&current) else {
-            return stripped_any.then_some(current);
+            return (!stripped.is_empty()).then_some((current, stripped));
         };
-        let unknown = extract_unknown_field(err.message())?;
         let mut doc = current.parse::<DocumentMut>().ok()?;
-        let removed_path = remove_unknown_key(&mut doc, unknown, err.span().as_ref())?;
-        log::warn!(
-            "Ignoring unknown collection setting `{removed_path}` (written by a newer version of \
-             spares)"
-        );
+        let entry = if let Some(unknown) = extract_unknown_field(err.message()) {
+            let path = remove_unknown_key(&mut doc, unknown, err.span().as_ref())?;
+            log::warn!(
+                "Ignoring unknown collection setting `{}` (written by a newer version of spares)",
+                TomlPathStep::display_path(&path)
+            );
+            StrippedEntry {
+                path,
+                is_unknown_field: true,
+            }
+        } else {
+            let variant = extract_unknown_variant(err.message())?;
+            let path = remove_entry_for_variant(&mut doc, variant, err.span().as_ref())?;
+            log::warn!(
+                "Ignoring unknown enum value for collection setting `{}` (written by a newer \
+                 version of spares)",
+                TomlPathStep::display_path(&path)
+            );
+            StrippedEntry {
+                path,
+                is_unknown_field: false,
+            }
+        };
         current = doc.to_string();
-        stripped_any = true;
+        stripped.push(entry);
     }
     None
+}
+
+/// Removes keys and unknown enum variants in synced `collection_settings` TOML that this version
+/// of `SparesExternalConfig` does not recognize, returning `Some(cleaned)` if at least one entry
+/// was removed.
+fn strip_unknown_collection_keys(collection_text: &str) -> Option<String> {
+    strip_unknown_toml_entries(collection_text).map(|(cleaned, _)| cleaned)
+}
+
+/// Parses TOML tolerating unknown future fields and unknown future enum variants (for sync merges
+/// and host-delivered WASM device config).
+pub(crate) fn parse_forward_compatible(
+    file_contents: &str,
+    name: &str,
+) -> Result<SparesExternalConfig, Error> {
+    match parse_named(file_contents, name) {
+        Ok(config) => Ok(config),
+        Err(first_err) => match strip_unknown_collection_keys(file_contents) {
+            Some(cleaned) => parse_named(&cleaned, name),
+            None => Err(first_err),
+        },
+    }
+}
+
+/// Strips only unknown fields/variants from `after` that already existed in `before`, then
+/// validates the result strictly.
+///
+/// This lets a `v1.0` replica edit settings (for example `[web]` toggles, `optimize --apply`, or
+/// `PUT /api/settings`) after a `v1.1+` replica has synced newer keys into `collection_settings`,
+/// while still rejecting any *new* typo introduced in `after`. Returns the cleaned text (with only
+/// pre-existing unknown entries removed) for optional overlay validation with `config.toml`.
+pub(crate) fn validate_preserving_existing_unknowns(
+    before: &str,
+    after: &str,
+    name: &str,
+) -> Result<String, Error> {
+    match parse_named(after, name) {
+        Ok(_) => Ok(after.to_string()),
+        Err(first_err) => {
+            let Some((_, before_entries)) = strip_unknown_toml_entries(before) else {
+                return Err(first_err);
+            };
+            let before_doc = before.parse::<DocumentMut>().ok();
+            let Some((cleaned_after, after_entries)) = strip_unknown_toml_entries(after) else {
+                return Err(first_err);
+            };
+            let after_doc = after.parse::<DocumentMut>().ok();
+            let all_preexisting = after_entries.iter().all(|entry| {
+                if !before_entries.contains(entry) {
+                    return false;
+                }
+                if entry.is_unknown_field {
+                    return true;
+                }
+                // For an unknown enum variant, allow it only if its value was preserved unchanged
+                // from `before` (so editing a known enum setting to a typo is still rejected).
+                match (&before_doc, &after_doc) {
+                    (Some(b), Some(a)) => {
+                        let b_val = value_str_at_toml_path(b, &entry.path);
+                        let a_val = value_str_at_toml_path(a, &entry.path);
+                        b_val.is_some() && b_val == a_val
+                    }
+                    _ => false,
+                }
+            });
+            if !all_preexisting {
+                return Err(first_err);
+            }
+            parse_named(&cleaned_after, name)?;
+            Ok(cleaned_after)
+        }
+    }
 }
 
 fn extract_unknown_field(message: &str) -> Option<&str> {
@@ -2180,47 +2339,281 @@ fn extract_unknown_field(message: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-/// Removes the key `target` in `doc` whose span matches `err_span` (falling back to the first
-/// matching key if spans are unavailable), returning its dotted path.
+fn extract_unknown_variant(message: &str) -> Option<&str> {
+    let rest = message.strip_prefix("unknown variant `")?;
+    let end = rest.find('`')?;
+    Some(&rest[..end])
+}
+
+fn span_distance(
+    err_span: Option<&std::ops::Range<usize>>,
+    key_span: Option<std::ops::Range<usize>>,
+    item_span: Option<std::ops::Range<usize>>,
+) -> (u8, usize) {
+    match err_span {
+        Some(es) => {
+            if let Some(ks) = key_span {
+                if ks.start <= es.start && es.end <= ks.end {
+                    return (0, es.start.abs_diff(ks.start));
+                }
+                return (1, es.start.abs_diff(ks.start));
+            }
+            if let Some(is) = item_span {
+                if is.start <= es.start && es.end <= is.end {
+                    return (2, es.start.abs_diff(is.start));
+                }
+                return (3, es.start.abs_diff(is.start));
+            }
+            (4, usize::MAX / 2)
+        }
+        None => (4, usize::MAX / 2),
+    }
+}
+
+/// Removes the key `target` in `doc` whose span matches `err_span`, searching through tables,
+/// inline tables, arrays of tables, and arrays of inline tables.
 fn remove_unknown_key(
     doc: &mut DocumentMut,
     target: &str,
     err_span: Option<&std::ops::Range<usize>>,
-) -> Option<String> {
-    fn find_path(
+) -> Option<Vec<TomlPathStep>> {
+    fn search_table(
         table: &dyn toml_edit::TableLike,
         target: &str,
         err_span: Option<&std::ops::Range<usize>>,
-        prefix: &mut Vec<String>,
-        best: &mut Option<(usize, Vec<String>)>,
+        prefix: &mut Vec<TomlPathStep>,
+        best: &mut Option<((u8, usize), Vec<TomlPathStep>)>,
     ) {
         for (key, item) in table.iter() {
             let name = key.to_string();
-            prefix.push(name.clone());
+            prefix.push(TomlPathStep::Key(name.clone()));
             if name == target {
-                let distance = match (err_span, table.key(&name).and_then(toml_edit::Key::span)) {
-                    (Some(es), Some(ks)) => es.start.abs_diff(ks.start),
-                    (Some(es), None) => item
-                        .span()
-                        .map_or(usize::MAX / 2, |is| es.start.abs_diff(is.start)),
-                    (None, _) => 0,
-                };
-                if best.as_ref().is_none_or(|(d, _)| distance < *d) {
-                    *best = Some((distance, prefix.clone()));
+                let score = span_distance(
+                    err_span,
+                    table.key(&name).and_then(toml_edit::Key::span),
+                    item.span(),
+                );
+                if best.as_ref().is_none_or(|(d, _)| score < *d) {
+                    *best = Some((score, prefix.clone()));
                 }
             }
+            search_item(item, target, err_span, prefix, best);
+            prefix.pop();
+        }
+    }
+
+    fn search_item(
+        item: &toml_edit::Item,
+        target: &str,
+        err_span: Option<&std::ops::Range<usize>>,
+        prefix: &mut Vec<TomlPathStep>,
+        best: &mut Option<((u8, usize), Vec<TomlPathStep>)>,
+    ) {
+        if let Some(child) = item.as_table_like() {
+            search_table(child, target, err_span, prefix, best);
+        } else if let Some(aot) = item.as_array_of_tables() {
+            for (idx, table) in aot.iter().enumerate() {
+                prefix.push(TomlPathStep::Index(idx));
+                search_table(table, target, err_span, prefix, best);
+                prefix.pop();
+            }
+        } else if let Some(arr) = item.as_array() {
+            for (idx, val) in arr.iter().enumerate() {
+                if let Some(inline) = val.as_inline_table() {
+                    prefix.push(TomlPathStep::Index(idx));
+                    search_table(inline, target, err_span, prefix, best);
+                    prefix.pop();
+                }
+            }
+        }
+    }
+
+    let mut best = None;
+    search_table(doc.as_table(), target, err_span, &mut Vec::new(), &mut best);
+    let (_, path) = best?;
+    remove_at_toml_path(doc, &path)?;
+    Some(path)
+}
+
+/// Removes the leaf key/value entry whose span or string value matches an unknown enum variant
+/// written by a newer Spares version.
+fn remove_entry_for_variant(
+    doc: &mut DocumentMut,
+    variant: &str,
+    err_span: Option<&std::ops::Range<usize>>,
+) -> Option<Vec<TomlPathStep>> {
+    fn score_leaf(
+        err_span: Option<&std::ops::Range<usize>>,
+        key_span: Option<std::ops::Range<usize>>,
+        item: &toml_edit::Item,
+        variant: &str,
+    ) -> Option<(u8, usize)> {
+        let val_matches = item.as_value().and_then(|v| v.as_str()) == Some(variant)
+            || item
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(variant)));
+        if let Some(es) = err_span {
+            if let Some(is) = item.span()
+                && is.start <= es.start
+                && es.end <= is.end
+            {
+                return Some((u8::from(!val_matches), is.end - is.start));
+            }
+            if let Some(ref ks) = key_span
+                && ks.start <= es.start
+                && es.end <= ks.end
+            {
+                return Some((u8::from(!val_matches), ks.end - ks.start));
+            }
+            if val_matches {
+                let dist = item
+                    .span()
+                    .or(key_span)
+                    .map_or(usize::MAX / 2, |s| es.start.abs_diff(s.start));
+                return Some((2, dist));
+            }
+            return None;
+        }
+        val_matches.then_some((3, 0))
+    }
+
+    fn search_table(
+        table: &dyn toml_edit::TableLike,
+        variant: &str,
+        err_span: Option<&std::ops::Range<usize>>,
+        prefix: &mut Vec<TomlPathStep>,
+        best: &mut Option<((u8, usize), Vec<TomlPathStep>)>,
+    ) {
+        for (key, item) in table.iter() {
+            let name = key.to_string();
+            let key_span = table.key(&name).and_then(toml_edit::Key::span);
+            prefix.push(TomlPathStep::Key(name));
             if let Some(child) = item.as_table_like() {
-                find_path(child, target, err_span, prefix, best);
+                search_table(child, variant, err_span, prefix, best);
+            } else if let Some(aot) = item.as_array_of_tables() {
+                for (idx, child) in aot.iter().enumerate() {
+                    prefix.push(TomlPathStep::Index(idx));
+                    search_table(child, variant, err_span, prefix, best);
+                    prefix.pop();
+                }
+            } else if let Some(arr) = item.as_array() {
+                let mut has_inline_table = false;
+                for (idx, val) in arr.iter().enumerate() {
+                    if let Some(inline) = val.as_inline_table() {
+                        has_inline_table = true;
+                        prefix.push(TomlPathStep::Index(idx));
+                        search_table(inline, variant, err_span, prefix, best);
+                        prefix.pop();
+                    }
+                }
+                if !has_inline_table
+                    && let Some(score) = score_leaf(err_span, key_span, item, variant)
+                    && best.as_ref().is_none_or(|(d, _)| score < *d)
+                {
+                    *best = Some((score, prefix.clone()));
+                }
+            } else if let Some(score) = score_leaf(err_span, key_span, item, variant)
+                && best.as_ref().is_none_or(|(d, _)| score < *d)
+            {
+                *best = Some((score, prefix.clone()));
             }
             prefix.pop();
         }
     }
 
     let mut best = None;
-    find_path(doc.as_table(), target, err_span, &mut Vec::new(), &mut best);
+    search_table(doc.as_table(), variant, err_span, &mut Vec::new(), &mut best);
     let (_, path) = best?;
-    crate::settings::set_item(doc, &path, None);
-    Some(path.join("."))
+    remove_at_toml_path(doc, &path)?;
+    Some(path)
+}
+
+fn value_str_at_toml_path(doc: &DocumentMut, path: &[TomlPathStep]) -> Option<String> {
+    fn walk_item(item: &toml_edit::Item, rest: &[TomlPathStep]) -> Option<String> {
+        let Some((first, tail)) = rest.split_first() else {
+            return item.as_value().map(|v| v.to_string().trim().to_string());
+        };
+        match first {
+            TomlPathStep::Key(k) => walk_item(item.as_table_like()?.get(k)?, tail),
+            TomlPathStep::Index(i) => {
+                if let Some(aot) = item.as_array_of_tables() {
+                    let table = aot.get(*i)?;
+                    let (TomlPathStep::Key(k), tail2) = tail.split_first()? else {
+                        return None;
+                    };
+                    walk_item(table.get(k)?, tail2)
+                } else if let Some(arr) = item.as_array() {
+                    let val = arr.get(*i)?;
+                    walk_value(val, tail)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    fn walk_value(val: &toml_edit::Value, rest: &[TomlPathStep]) -> Option<String> {
+        let Some((first, tail)) = rest.split_first() else {
+            return Some(val.to_string().trim().to_string());
+        };
+        match first {
+            TomlPathStep::Key(k) => walk_value(val.as_inline_table()?.get(k)?, tail),
+            TomlPathStep::Index(i) => walk_value(val.as_array()?.get(*i)?, tail),
+        }
+    }
+
+    let (TomlPathStep::Key(first), rest) = path.split_first()? else {
+        return None;
+    };
+    walk_item(doc.get(first)?, rest)
+}
+
+fn remove_at_toml_path(doc: &mut DocumentMut, path: &[TomlPathStep]) -> Option<()> {
+    fn remove_in_table(table: &mut dyn toml_edit::TableLike, path: &[TomlPathStep]) -> Option<()> {
+        let (first, rest) = path.split_first()?;
+        let TomlPathStep::Key(key) = first else {
+            return None;
+        };
+        if rest.is_empty() {
+            table.remove(key)?;
+            return Some(());
+        }
+        let item = table.get_mut(key)?;
+        remove_in_item(item, rest)
+    }
+
+    fn remove_in_item(item: &mut toml_edit::Item, path: &[TomlPathStep]) -> Option<()> {
+        if let Some(table) = item.as_table_like_mut() {
+            return remove_in_table(table, path);
+        }
+        let (TomlPathStep::Index(idx), rest) = path.split_first()? else {
+            return None;
+        };
+        if let Some(aot) = item.as_array_of_tables_mut() {
+            let table = aot.get_mut(*idx)?;
+            return remove_in_table(table, rest);
+        }
+        if let Some(arr) = item.as_array_mut() {
+            let inline = arr.get_mut(*idx)?.as_inline_table_mut()?;
+            return remove_in_table(inline, rest);
+        }
+        None
+    }
+
+    // Fast path for pure key paths (preserves empty-table pruning in `settings::set_item`).
+    if path.iter().all(|s| matches!(s, TomlPathStep::Key(_))) {
+        let keys: Vec<String> = path
+            .iter()
+            .filter_map(|s| match s {
+                TomlPathStep::Key(k) => Some(k.clone()),
+                TomlPathStep::Index(_) => None,
+            })
+            .collect();
+        crate::settings::set_item(doc, &keys, None);
+        return Some(());
+    }
+
+    remove_in_table(doc.as_table_mut(), path)
 }
 
 /// Parse and validate collection settings without opening or modifying the collection.
@@ -2709,5 +3102,62 @@ mod tests {
         assert_eq!(config.queue.review_order, ReviewOrder::Retrievability);
         // Real type/validation errors are not masked
         assert!(strip_unknown_collection_keys("new_cards_daily_limit = \"oops\"\n").is_none());
+    }
+
+    #[test]
+    fn strip_unknown_handles_nested_preset_keys_array_of_tables_and_enum_variants() {
+        let toml = indoc::indoc! {r#"
+            new_cards_daily_limit = 20
+
+            [queue]
+            review_order = "future_order_mode"
+
+            [queue.presets.math]
+            query = "tag=math"
+            fsrs_parameters = [0.4, 0.6]
+
+            [goals.exam]
+            query = "tag=math"
+            date = "2027-06-01"
+            milestones = [{ date = "2027-04-01", new_left = 50, future_milestone_flag = true }]
+        "#};
+        let cleaned = strip_unknown_collection_keys(toml).unwrap();
+        let config = parse_external_config(&cleaned).unwrap();
+        assert_eq!(config.new_cards_daily_limit, 20);
+        assert_eq!(config.queue.review_order, ReviewOrder::default());
+        assert!(config.queue.presets.contains_key("math"));
+        assert!(config.goals.contains_key("exam"));
+        assert_eq!(config.goals["exam"].milestones.len(), 1);
+    }
+
+    #[test]
+    fn validate_preserving_existing_unknowns_allows_edits_but_rejects_new_typos() {
+        let before = indoc::indoc! {r#"
+            new_cards_daily_limit = 15
+
+            [queue.presets.math]
+            query = "tag=math"
+            fsrs_parameters = [0.4, 0.6]
+        "#};
+        // Editing another setting while keeping the v1.1+ preset key succeeds.
+        let after_ok = indoc::indoc! {r#"
+            new_cards_daily_limit = 25
+
+            [queue.presets.math]
+            query = "tag=math"
+            fsrs_parameters = [0.4, 0.6]
+        "#};
+        assert!(validate_preserving_existing_unknowns(before, after_ok, "settings").is_ok());
+
+        // Introducing a brand-new unknown key is still rejected.
+        let after_typo = indoc::indoc! {r#"
+            new_cards_daily_limit = 25
+            new_typo_key = true
+
+            [queue.presets.math]
+            query = "tag=math"
+            fsrs_parameters = [0.4, 0.6]
+        "#};
+        assert!(validate_preserving_existing_unknowns(before, after_typo, "settings").is_err());
     }
 }
