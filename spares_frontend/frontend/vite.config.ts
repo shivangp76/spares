@@ -273,8 +273,17 @@ function serviceWorker(): Plugin {
         const hash = createHash("sha256").update(template);
         for (const path of files)
           hash.update(path).update(readFileSync(join(outDir, path)));
+        // Hashed assets (`assets/*`, non-.wasm) are immutable and live in shared `ASSETS_CACHE`.
+        // Unhashed root files (`index.html`, `manifest.webmanifest`, `build.json`, icons) live in
+        // the per-build `PAGE_CACHE` so `1.0.0 -> 1.0.1` upgrades refresh them cleanly.
         const precache = files.filter(
-          (path) => !path.startsWith("svgedit/") && !path.endsWith(".wasm"),
+          (path) => path.startsWith("assets/") && !path.endsWith(".wasm"),
+        );
+        const pageFiles = files.filter(
+          (path) =>
+            !path.startsWith("assets/") &&
+            !path.startsWith("svgedit/") &&
+            !path.endsWith(".wasm"),
         );
         const keep = files.filter(
           (path) =>
@@ -291,6 +300,7 @@ function serviceWorker(): Plugin {
         const source = template
           .replace("__BUILD__", JSON.stringify(hash.digest("hex").slice(0, 16)))
           .replace("__PRECACHE__", JSON.stringify(precache, null, 2))
+          .replace("__PAGE_FILES__", JSON.stringify(pageFiles, null, 2))
           .replace("__KEEP__", JSON.stringify(keep, null, 2))
           .replace("__EDITOR__", JSON.stringify(editor, null, 2));
         writeFileSync(join(outDir, "sw.js"), source);

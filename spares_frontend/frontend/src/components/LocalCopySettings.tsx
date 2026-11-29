@@ -67,8 +67,8 @@ const muted = {
 } as const;
 
 /**
- * The devices enrolled with the sync server. A number stays taken until it is removed, even when
- * a browser deleted its copy, and there are only three. A laptop's own server is a sync client,
+ * The devices enrolled with the sync server. A replica number stays taken until it is removed,
+ * even when a browser deleted its copy (up to 37 devices). A laptop's own server is a sync client,
  * which has no list, so nothing is shown there.
  */
 function DeviceList({ active, own }: { active: boolean; own: number | null }) {
@@ -376,6 +376,18 @@ export default function LocalCopySettings() {
             </>
           )}
         </p>
+        {local.error && (
+          <p
+            role="alert"
+            style={{
+              margin: "8px 0 0",
+              color: "var(--error)",
+              fontSize: 13,
+            }}
+          >
+            Local copy error: {local.error}
+          </p>
+        )}
         {storage && (
           <p style={muted}>
             Uses {formatBytes(storage.usage)} of this browser's storage.
@@ -389,9 +401,14 @@ export default function LocalCopySettings() {
             after 7 days without a visit.
           </p>
         )}
-        <button onClick={disable} style={{ marginTop: 8 }}>
-          Stop Keeping a Copy
-        </button>
+        <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+          <button onClick={disable}>Stop Keeping a Copy</button>
+          {local.error && (
+            <button onClick={setUpAgain} disabled={step !== null}>
+              Set Up Again
+            </button>
+          )}
+        </div>
       </>
     );
   } else if (!canKeep) {

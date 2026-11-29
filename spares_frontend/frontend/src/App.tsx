@@ -1,4 +1,11 @@
-import { lazy, Suspense, useEffect } from "react";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useEffect,
+  type ErrorInfo,
+  type ReactNode,
+} from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import { AskDialogHost } from "./components/AskDialog";
 import Navbar from "./components/Navbar";
@@ -49,11 +56,48 @@ function NavbarLayout() {
   return credentials ? <Navbar onLogout={logout}>{page}</Navbar> : page;
 }
 
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Unhandled UI error:", error, info);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="page" role="alert">
+        <h1>Something went wrong</h1>
+        <p style={{ color: "var(--error)" }}>{this.state.error.message}</p>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={() => window.location.reload()}>Reload</button>
+          <button
+            onClick={() => {
+              this.setState({ error: null });
+              window.location.assign("/");
+            }}
+          >
+            Go Home
+          </button>
+        </div>
+      </div>
+    );
+  }
+}
+
 export default function App() {
   return (
-    <Suspense fallback={<PageSkeleton />}>
-      <AskDialogHost />
-      <Routes>
+    <AppErrorBoundary>
+      <Suspense fallback={<PageSkeleton />}>
+        <AskDialogHost />
+        <Routes>
         {DEMO ? (
           // The demo's one account is always logged in
           ["/login", "/signup", "/reset-password"].map((path) => (
@@ -86,7 +130,8 @@ export default function App() {
           <Route path="/manual/:page?" element={<ManualPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/review" replace />} />
-      </Routes>
-    </Suspense>
+        </Routes>
+      </Suspense>
+    </AppErrorBoundary>
   );
 }
