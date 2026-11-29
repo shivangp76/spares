@@ -45,9 +45,12 @@ pub async fn sync_now(
     temp_dir: &Path,
 ) -> Result<SyncReport, Error> {
     let upstream = read_external_config()?.sync;
-    let url = upstream
-        .url
-        .ok_or_else(|| Error::Sync("`sync.url` is not set in config.toml".to_string()))?;
+    let url = upstream.url.ok_or_else(|| {
+        Error::Sync(
+            "this host has no upstream to sync with: `sync.url` is not set in its config.toml"
+                .to_string(),
+        )
+    })?;
     let remote = HttpRemote::new(&url, RemoteAuth::token(upstream.token))?;
     // Before the push, so the upstream has them when it renders the notes that name them, as a
     // browser sends its own (see `super::media`)
