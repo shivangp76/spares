@@ -1,8 +1,8 @@
 //! Requests and responses between the client and the server (`/api/sync/*`).
 //!
-//! There is no chunking: there are a few replicas (the laptop, the server and up to three browsers,
-//! see [More replicas](super#more-replicas)), and a normal sync sends only what changed. A normal
-//! sync:
+//! There is no chunking: there are a modest number of replicas (the laptop, the server, and up to
+//! 37 enrolled devices, see [More replicas](super#more-replicas)), and a normal sync sends only
+//! what changed. A normal sync:
 //!
 //! 1. **`meta`**. The client refuses to sync if the clocks differ by more than 5 minutes, both
 //!    sides have the same replica number, or the server speaks another

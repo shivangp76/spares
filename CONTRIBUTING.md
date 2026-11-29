@@ -35,8 +35,8 @@ What an older version of spares wrote keeps working in newer ones, so updating n
 
 - **Databases.** A change to the schema or to stored data is a new migration in `spares_core/migrations` (or `spares_server/accounts_migrations`) that converts existing rows. Never edit, squash or delete a migration that is on `main`: sqlx checksums applied migrations, and every database since the baseline has to migrate up from wherever it is.
 - **Note files and syntax.** A note that parsed keeps parsing to the same cards, with the same card ids. To change a syntax, accept the old spelling alongside the new one.
-- **Config files.** `config.toml` (this machine's settings), the collection's settings (kept in its database, see `spares_core::settings`) and `host.toml` reject unknown keys, so a renamed key keeps its old name as a `#[serde(alias)]`, and a removed key stays in the struct, accepted and ignored, with a doc comment saying so.
-- **Sync.** A host and its devices check each other's sync protocol and schema versions (`spares_core::sync::protocol`), and refuse a mismatch with an error that says which side to update, rather than misreading each other. Bump the protocol version only for a change that can't be made compatibly. The web app is served by its host, so the two always match.
+- **Config files.** `config.toml` (this machine's settings) and `host.toml` reject unknown keys, and synced collection settings (`spares_core::settings`) validate new edits strictly while tolerating unknown keys and enum variants already written by newer `1.x` versions across reads, merges, and edits. A renamed key keeps its old name as a `#[serde(alias)]`, and a removed key stays in the struct, accepted and ignored, with a doc comment saying so.
+- **Sync.** A host and its devices check each other's `SYNC_PROTOCOL_VERSION` (`spares_core::sync::protocol`), and full syncs also require matching SQLite `schema_version`s (normal syncs are decoupled from local-only migrations such as indexes). Bump the protocol version only for a change that can't be made compatibly. The web app is served by its host, so the two always match.
 - **Code for old data stays.** A fallback that reads what older versions wrote is kept, with a comment naming the version that wrote it. Don't remove it once your own data has been converted.
 
 `spares_core` and `spares_server`'s router also build for the browser, where the web app can keep a copy of the collection. Check that they still do:
@@ -95,7 +95,7 @@ bunx playwright-core install chromium-headless-shell webkit firefox  # once
 bun run build && bun run e2e
 ```
 
-Pull requests run the native tests, frontend unit tests, and WASM compile check. The browser suite runs weekly and on manual dispatch. To time a broad keyword search on 10,000 notes through the host and through an offline Chromium copy, run this after building the frontend:
+Pull requests run the native tests (Linux and macOS), frontend unit tests, and WASM compile check. The offline browser suite runs on pushes to `main`, weekly, and on manual dispatch. To time a broad keyword search on 10,000 notes through the host and through an offline Chromium copy, run this after building the frontend:
 
 ```sh
 cd spares_frontend/frontend
@@ -136,7 +136,7 @@ npx tsc -b && npx vite build --outDir "$SCRATCH/dist" --emptyOutDir
 # in the scratch host.toml: frontend_dir = "<scratch>/dist"
 ```
 
-The server has no environment variable for `frontend_dir`. For before/after screenshots, build both versions and point `frontend_dir` at a symlink that you switch between them. A lazily loaded page's loading fallback shows only when it is loaded directly: navigating inside the app keeps the old page until the new one is ready.
+`spares_server` also accepts `SPARES_FRONTEND_DIR` pointing at a built `dist/` directory (while `spares_frontend` uses `SPARES_FRONTEND_SRC_DIR` for the frontend source checkout). For before/after screenshots, build both versions and point `frontend_dir` at a symlink that you switch between them. A lazily loaded page's loading fallback shows only when it is loaded directly: navigating inside the app keeps the old page until the new one is ready.
 
 With Playwright (`playwright-core`, pointing `executablePath` at the headless shell from `bunx playwright-core install chromium-headless-shell`):
 

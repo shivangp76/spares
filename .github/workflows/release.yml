@@ -48,20 +48,37 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            zigbuild: true
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+            zigbuild: true
           - os: macos-latest
             target: aarch64-apple-darwin
+            zigbuild: false
           - os: macos-latest
             target: x86_64-apple-darwin
+            zigbuild: false
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - name: Install zig and cargo-zigbuild (Linux glibc 2.31 floor)
+        if: matrix.zigbuild
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - name: Install cargo-zigbuild
+        if: matrix.zigbuild
+        run: cargo install --locked cargo-zigbuild
       - name: Build release binaries
-        run: cargo build --locked --release --target ${{ matrix.target }} -p spares_cli -p spares_server
+        run: |
+          if [ "${{ matrix.zigbuild }}" = "true" ]; then
+            cargo zigbuild --locked --release --target ${{ matrix.target }}.2.31 -p spares_cli -p spares_server
+          else
+            cargo build --locked --release --target ${{ matrix.target }} -p spares_cli -p spares_server
+          fi
       - name: Package binaries
         run: |
           stage="$RUNNER_TEMP/spares-${{ matrix.target }}"
@@ -88,7 +105,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: oven-sh/setup-bun@v2
       - name: Install wasm build tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang llvm unzip
       - run: bun install --frozen-lockfile
       - run: bun run build
         env:
@@ -120,9 +137,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          extra_args=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            extra_args+=(--prerelease)
+          fi
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \
+            "${extra_args[@]}" \
             release-assets/*.tar.gz \
             release-assets/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4

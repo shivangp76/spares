@@ -20,9 +20,9 @@ Place `spares` and `spares_server` somewhere on your `PATH` (such as `~/.local/b
 
 ### Building from source
 
-spares needs Rust 1.94 or later. Install the CLI and server:
+spares needs Rust 1.94 or later. Install the CLI and server (setting `LIBSQLITE3_FLAGS` because `cargo install --git` does not load the repository's `.cargo/config.toml`, and FSRS retrievability queries need SQLite math functions):
 ```sh
-cargo install --locked --git https://github.com/shivangp76/spares spares_cli spares_server
+LIBSQLITE3_FLAGS="-DSQLITE_ENABLE_MATH_FUNCTIONS" cargo install --locked --git https://github.com/shivangp76/spares spares_cli spares_server
 ```
 They go in `~/.cargo/bin`, which rustup puts on your `PATH`. The web app (and the standalone `spares_frontend` launcher for the dev server and image occlusion editor) is built from a clone of the repository, with its submodules (see [Starting the server](./getting_started.md#starting-the-server)):
 ```sh
@@ -50,7 +50,7 @@ When this manual names an item such as `spares_core::parsers::NoteSettings`, sea
 
 ## Creating a parser (optional)
 
-Spares ships with 3 main parsers: "markdown", "typst", and "latex-note". To create your own, see `spares_core::parsers::impls`.
+Spares ships with 3 main parsers: "markdown", "typst", and "latex-note" (plus the opt-in "markdown-language-tools"). To create a custom variant with its own template directory and note folder without writing Rust, add a parser backed by a built-in base (`spares parser add --name latex-math --base latex-note`, or set a base parser on the Parsers page; then run `spares parser template latex-math` to scaffold its template). To implement a brand-new markup parser in Rust, see `spares_core::parsers::impls`.
 
 ## Starting the server
 
@@ -71,7 +71,7 @@ In the generated `host.toml`, set `frontend_dir` to the absolute path of the ext
 spares_server
 spares login            # in another terminal: the CLI's device token for this host
 ```
-Then open the web app at the host's address (`http://127.0.0.1:8080`, or `bind` in `host.toml`) and log in with the same name and password. On the Review page of an empty collection, **Getting started** offers a first note in Markdown, Typst or LaTeX, or sample notes (tagged `sample`): choose **Markdown**, edit its cloze, and choose **Create and review**. Settings in the web app lists the devices logged in with `spares login`, and logs out one you lost (as `spares logout` on it would). `spares host --help` lists the admin's commands, which work on the root directly: adding accounts, resetting passwords, making device tokens, limits and backups.
+Then open the web app at the host's address (`http://127.0.0.1:8080`, or `bind` in `host.toml`) and log in with the same name and password. On the Review page of an empty collection, **Getting started** offers a first note in Markdown, Typst or LaTeX, or sample notes (tagged `sample`): choose **Markdown**, edit its cloze, and choose **Create and review**. Settings in the web app lists the devices logged in with `spares login`, and logs out one you lost (as `spares logout` on it would). `spares host --help` lists the admin's commands, which work on the root directly: adding accounts, resetting passwords, making device tokens (`spares host token <user> --scope all|sync|read`, including read-only tokens for scripts and dashboards), limits and backups.
 
 ### Running on a remote server (optional)
 
@@ -105,7 +105,7 @@ To keep a remote server's compute low, render Typst notes on your own machine an
 - every file that rendering recorded your notes as reading, such as preambles, figures and pandoc defaults, to the same paths relative to the server's home directory, so the server can render notes edited there. A file is only known once a note reading it has been rendered locally;
 - the rendered cards of markdown and LaTeX notes, only if the server has no pandoc and LaTeX (`setup_vps.sh --no-latex`). Otherwise the server renders them itself after the sync, and again when your templates or the files they read change.
 
-It first asks the server where your collection is, and checks over SSH that `remote_host` reaches that collection (the server's machine, as the user it runs as), that it is in the same directory as yours (notes name images and the files they read by absolute path), and that your home directory leads to the server user's (`setup_vps.sh --local-home`, which `spares deploy` passes). `spares sync cloud --dry-run` runs these checks and lists what would be copied, without copying or syncing anything. On the server:
+It first asks the server where your collection is, and checks over SSH that `remote_host` reaches that collection (the server's machine, as the user it runs as), that it is in the same directory as yours (uploaded media uses portable `spares-media/` paths, while external preambles and figures referenced outside `media/` use absolute paths), and that your home directory leads to the server user's (`setup_vps.sh --local-home`, which `spares deploy` passes). `spares sync cloud --dry-run` runs these checks and lists what would be copied, without copying or syncing anything. On the server:
 
 - `render_browser_parsers` is `false` in its `config.toml` (one of the settings of each machine, which `spares sync cloud` never sends; your `[sync]` table, with its token, never leaves your machine). Parsers that render in the browser (such as "typst") are then not compiled on the server, and their cards' raw files are not written. Web clients compile these cards themselves. Keep this setting on where you render before syncing, since rendering is what records the files the notes read (figures, preambles, ...).
 - Set `RAYON_NUM_THREADS=1` when starting `spares_server`, so generating note files cannot use every core while reviews are being served.
@@ -246,7 +246,7 @@ What belongs to one machine stays in its collection's `config.toml` (`config/con
 
 ### Where files are written
 
-Everything of a collection is in its directory on the host, `<SPARES_ROOT>/users/<id>/`: rendered files in `files/`, the database (`collection.sqlite`, which holds the collection's settings too), `config.toml` (this machine's settings) and the templates in `config/`, images, audio and image occlusions in `media/`, and the notes repository in `notes.git/` (see `spares_core::collection`). A second host for testing only needs its own `SPARES_ROOT`: nothing is shared with your main one.
+Everything of a collection that can't be recreated is in its directory on the host, `<SPARES_ROOT>/users/<id>/`: the database (`collection.sqlite`, which holds the collection's settings too), `config.toml` (this machine's settings) and the templates in `config/`, images, audio and image occlusions in `media/`, and the notes repository in `notes.git/`. Rendered files (`files/`) and scratch render files live in the host's cache directory (`~/.cache/spares/users/<id>/files/` by default, or `<SPARES_ROOT>/cache/users/<id>/files/` when `SPARES_ROOT` is customized; see `spares_core::collection`). A second host for testing only needs its own `SPARES_ROOT`: nothing is shared with your main one.
 
 ## Editing notes
 
@@ -276,7 +276,7 @@ A link to an audio file (either a portable `spares-media/audio/...` path or an a
 ```md
 How is "bonjour" pronounced? {{ [listen](spares-media/audio/bonjour-0123456789ab.mp3) }}
 ```
-Which clips play on each side, and the other rules, are on `spares_core::parsers::audio`. To record a clip in the web app, click **Record audio** above a note's editor (see `spares_core::api::audio`). The web app, and `spares card review` with a host on another machine, download each clip from the host, so the host must have a copy: render the note on the machine that has the clip, then sync. The CLI keeps the clips it downloaded in the collection's cache (`audio-clips`), and downloads one again only when it changed on the host.
+Which clips play on each side, and the other rules, are on `spares_core::parsers::audio`. To record a clip in the web app, click **Record audio** above a note's editor (see `spares_core::api::audio`). Uploaded `spares-media/audio/` clips sync directly with the host; for external audio files named by absolute path outside `media/`, render the note on the machine that has the clip and then sync so the host gets a copy. The CLI keeps the clips it downloaded in the collection's cache (`audio-clips`), and downloads one again only when it changed on the host.
 
 ## Text to speech
 
