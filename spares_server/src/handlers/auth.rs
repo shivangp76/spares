@@ -91,10 +91,61 @@ fn sync_scope_allowed(path: &str) -> bool {
         || path.starts_with("/api/sync/optimize/")
 }
 
+/// Routes that a `Scope::Read` token is permitted to call: safe `GET`/`HEAD`/`OPTIONS` endpoints
+/// (excluding account/database dumps and device token listings) plus read-only `POST` query,
+/// statistics, simulation, and export endpoints.
+fn read_scope_allowed(method: &axum::http::Method, path: &str) -> bool {
+    use axum::http::Method;
+    match *method {
+        Method::GET | Method::HEAD | Method::OPTIONS => {
+            !(matches!(
+                path,
+                "/api/account/export"
+                    | "/api/sync/full"
+                    | "/api/sync/meta"
+                    | "/api/sync/devices"
+                    | "/api/sync/config"
+                    | "/api/sync/push-target"
+                    | "/api/sync/files"
+                    | "/api/auth/devices"
+                    | "/api/metrics"
+            ) || path.starts_with("/api/sync/media/")
+                || path.starts_with("/api/sync/optimize/"))
+        }
+        Method::POST => {
+            matches!(
+                path,
+                "/api/notes/search"
+                    | "/api/notes/search/page"
+                    | "/api/search/explain"
+                    | "/api/notes/search/keyword"
+                    | "/api/notes/search/note-links"
+                    | "/api/notes/graph"
+                    | "/api/notes/export"
+                    | "/api/notes/export/cards"
+                    | "/api/notes/share/summary"
+                    | "/api/notes/share/bundle"
+                    | "/api/notes/live"
+                    | "/api/notes/live/list"
+                    | "/api/cards/leeches"
+                    | "/api/review/next-available"
+                    | "/api/review/queue/position"
+                    | "/api/review/statistics"
+                    | "/api/statistics/graphs"
+                    | "/api/statistics/steps"
+            ) || path.starts_with("/api/review/card/")
+                || (path.starts_with("/api/scheduler/")
+                    && (path.ends_with("/preview") || path.ends_with("/simulate")))
+        }
+        _ => false,
+    }
+}
+
 /// Lets in a request with a valid device token or session, and runs it in its user's collection:
 /// the collection always comes from the token or session, never from the request.
 ///
 /// - A `sync` token only reaches sync protocol, media, and relayed optimize endpoints.
+/// - A `read` token only reaches read-only routes (see [`read_scope_allowed`]).
 /// - With a session, a request that changes something must send its CSRF token.
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn authenticate(
@@ -111,10 +162,7 @@ pub(crate) async fn authenticate(
                     return forbidden("this device's token can only sync");
                 }
                 if device.scope == Scope::Read
-                    && !matches!(
-                        *request.method(),
-                        Method::GET | Method::HEAD | Method::OPTIONS
-                    )
+                    && !read_scope_allowed(request.method(), request.uri().path())
                 {
                     return forbidden("this device's token is read-only");
                 }
@@ -778,11 +826,16 @@ pub(crate) async fn reset_handler(
     Json(request): Json<ResetPasswordRequest>,
 ) -> Result<Json<serde_json::Value>, HandlerError> {
     use crate::host::signup;
-    let db = &state.host.accounts;
-    // Checked before the token is used up
-    accounts::hash_password_async(request.password.clone())
-        .await
-        .map_err(error_to_response)?;
+    let host = &state.host;
+    if !host.counters.allow_auth_action("reset-submit:global", 60) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "message": "too many reset attempts; try again later" })),
+        ));
+    }
+    // Validate password length cheaply before consuming the token or spending Argon2 CPU.
+    accounts::validate_password(&request.password).map_err(error_to_response)?;
+    let db = &host.accounts;
     let Some(user) = signup::use_email_token(db, &request.token, signup::Purpose::Reset)
         .await
         .map_err(error_to_response)?
@@ -908,4 +961,65 @@ pub(crate) async fn metrics_handler(
          # TYPE spares_storage_bytes gauge\nspares_storage_bytes {storage}\n"
     );
     Ok(([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], body).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::Method;
+    use axum::http::StatusCode;
+
+    use super::read_scope_allowed;
+    use crate::handlers::error_to_response;
+    use crate::host::limits::Limits;
+
+    #[test]
+    fn read_scope_allows_read_queries_and_blocks_dumps_and_writes() {
+        // Safe GET endpoints
+        assert!(read_scope_allowed(&Method::GET, "/api/notes"));
+        assert!(read_scope_allowed(&Method::GET, "/api/cards/1"));
+        assert!(read_scope_allowed(&Method::GET, "/api/goals/status"));
+        assert!(read_scope_allowed(&Method::GET, "/files/aak.pdf"));
+
+        // Read-only POST query/stats/simulation/export endpoints
+        assert!(read_scope_allowed(&Method::POST, "/api/notes/search"));
+        assert!(read_scope_allowed(&Method::POST, "/api/notes/search/page"));
+        assert!(read_scope_allowed(&Method::POST, "/api/review/statistics"));
+        assert!(read_scope_allowed(
+            &Method::POST,
+            "/api/review/queue/position"
+        ));
+        assert!(read_scope_allowed(&Method::POST, "/api/cards/leeches"));
+        assert!(read_scope_allowed(
+            &Method::POST,
+            "/api/scheduler/fsrs/simulate"
+        ));
+        assert!(read_scope_allowed(&Method::POST, "/api/notes/export"));
+
+        // Sensitive GET dumps & device lists blocked
+        assert!(!read_scope_allowed(&Method::GET, "/api/account/export"));
+        assert!(!read_scope_allowed(&Method::GET, "/api/sync/full"));
+        assert!(!read_scope_allowed(&Method::GET, "/api/auth/devices"));
+        assert!(!read_scope_allowed(&Method::GET, "/api/sync/push-target"));
+        assert!(!read_scope_allowed(&Method::GET, "/api/metrics"));
+
+        // Mutating endpoints blocked
+        assert!(!read_scope_allowed(&Method::POST, "/api/notes"));
+        assert!(!read_scope_allowed(&Method::POST, "/api/review"));
+        assert!(!read_scope_allowed(&Method::POST, "/api/review/submit"));
+        assert!(!read_scope_allowed(&Method::POST, "/api/notes/import/apkg"));
+        assert!(!read_scope_allowed(&Method::PATCH, "/api/cards"));
+        assert!(!read_scope_allowed(&Method::DELETE, "/api/notes"));
+    }
+
+    #[test]
+    fn apkg_import_is_subject_to_limits_and_row_not_found_maps_to_404() {
+        let limits = Limits::default();
+        assert!(limits.body_limit("/api/notes/import/apkg").is_some());
+        assert!(Limits::stores("/api/notes/import/apkg", &Method::POST));
+
+        let (status, _) = error_to_response(spares_core::Error::Sqlx {
+            source: sqlx::Error::RowNotFound,
+        });
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
 }

@@ -1840,8 +1840,8 @@ export interface DeviceToken {
   id: number;
   user_id: string;
   name: string;
-  /** `sync` only syncs: another host's copy of the collection */
-  scope: "all" | "sync";
+  /** `all` (full access), `sync` (sync only), `read` (read-only), or a future scope */
+  scope: "all" | "sync" | "read" | (string & {});
   /** The replica it enrolled as, if it keeps a copy */
   replica: number | null;
   created_at: number;

@@ -85,7 +85,13 @@ export default function DeviceTokens() {
                 <tr key={device.id}>
                   <td style={td}>{device.name}</td>
                   <td style={td}>
-                    {device.scope === "sync" ? "Sync only" : "Everything"}
+                    {device.scope === "sync"
+                      ? "Sync only"
+                      : device.scope === "read"
+                        ? "Read only"
+                        : device.scope === "all"
+                          ? "Everything"
+                          : device.scope}
                     {device.replica === null ? "" : `, keeps a copy (replica ${device.replica})`}
                   </td>
                   <td style={td}>{formatTime(device.created_at)}</td>

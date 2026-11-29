@@ -124,7 +124,7 @@ pub const MIN_PASSWORD_LENGTH: usize = 8;
 /// The longest password accepted (in bytes), bounding Argon2 hashing work.
 pub const MAX_PASSWORD_LENGTH: usize = 1024;
 
-pub fn hash_password(password: &str) -> Result<String, Error> {
+pub fn validate_password(password: &str) -> Result<(), Error> {
     if password.chars().count() < MIN_PASSWORD_LENGTH {
         return Err(invalid(format!(
             "a password needs at least {MIN_PASSWORD_LENGTH} characters"
@@ -135,6 +135,11 @@ pub fn hash_password(password: &str) -> Result<String, Error> {
             "a password can be at most {MAX_PASSWORD_LENGTH} bytes"
         )));
     }
+    Ok(())
+}
+
+pub fn hash_password(password: &str) -> Result<String, Error> {
+    validate_password(password)?;
     Argon2::default()
         .hash_password(password.as_bytes())
         .map(|hash| hash.to_string())
