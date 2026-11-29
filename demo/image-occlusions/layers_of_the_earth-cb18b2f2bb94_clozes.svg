@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="460">
+  <g class="layer" id="markup-group">
+    <title>Markup</title>
+    <line x1="220" y1="52" x2="220" y2="138" stroke="#0f172a" stroke-width="2" stroke-dasharray="6 4" />
+    <text x="228" y="100" font-size="15" fill="#0f172a">about 2,900 km</text>
+    <text x="20" y="448" font-size="15" fill="#475569">Not to scale</text>
+  </g>
+  <g class="layer" id="clozes-group">
+    <title>Clozes</title>
+    <rect id="svg_1" x="446" y="62" width="160" height="36" fill="#FFEBA2" data-cloze-settings="h:thinnest;o:1" />
+    <rect id="svg_2" x="446" y="152" width="160" height="36" fill="#FFEBA2" data-cloze-settings="g:mantle;o:2" />
+    <rect id="svg_3" x="446" y="242" width="160" height="36" fill="#FFEBA2" data-cloze-settings="h:liquid;g:outer;o:3" />
+    <rect id="svg_4" x="446" y="332" width="160" height="36" fill="#FFEBA2" data-cloze-settings="h:solid;o:4" />
+  </g>
+</svg>

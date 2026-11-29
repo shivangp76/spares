@@ -1,0 +1,27 @@
+{
+  "name": "Spares",
+  "short_name": "Spares",
+  "description": "Spaced repetition",
+  "start_url": "/spares/review",
+  "scope": "/spares/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#175cd3",
+  "icons": [
+    {
+      "src": "/spares/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/spares/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/spares/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

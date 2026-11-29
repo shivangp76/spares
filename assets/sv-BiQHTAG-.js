@@ -1,0 +1,1 @@
+var e={name:`Panorering av tillägg`,buttons:[{title:`Panorering`,key:`[Blanksteg / mushjul + dra]`}]};export{e as default};

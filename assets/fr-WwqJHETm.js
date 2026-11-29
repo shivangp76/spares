@@ -1,0 +1,1 @@
+var e={name:`Grille`,buttons:[{title:`Afficher/Cacher Grille`}]};export{e as default};

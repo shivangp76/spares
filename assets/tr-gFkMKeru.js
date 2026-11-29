@@ -1,0 +1,1 @@
+var e={name:`Kaydırma Aracı `,buttons:[{title:`Kaydırma`,key:`[Boşluk / fare tekerleği + sürükle]`}]};export{e as default};

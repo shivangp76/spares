@@ -1,0 +1,1 @@
+export{t as createShortcutsDialog}from"./shortcuts-C4lEhP9K.js";

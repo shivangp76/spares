@@ -1,0 +1,1 @@
+var e={name:`pipett`,buttons:[{title:`pipettverktyg`,key:`I`}]};export{e as default};

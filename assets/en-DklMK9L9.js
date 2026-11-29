@@ -1,0 +1,1 @@
+var e={name:`View Grid`,buttons:[{title:`Show/Hide Grid`}]};export{e as default};

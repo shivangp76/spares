@@ -1,0 +1,1 @@
+export{t as STANDALONE_CONFIG_PATH,n as loadSparesConfig}from"./config-hp-hil0N.js";

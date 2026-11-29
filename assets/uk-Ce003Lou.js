@@ -1,0 +1,1 @@
+var e={name:`Сітка`,buttons:[{title:`Показати/Заковати Сітку`}]};export{e as default};

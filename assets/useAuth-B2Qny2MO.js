@@ -1,0 +1,1 @@
+import{r as e,t}from"./react-DvXU6kJ2.js";import{Sr as n,W as r,qt as i}from"./client-CoU6XK-7.js";var a=e(t(),1);function o(){let e=(0,a.useMemo)(()=>{try{return r()}catch{return null}},[]);function t(){i().then(()=>window.location.replace(n(`/login`)))}return{credentials:e,logout:t}}export{o as t};

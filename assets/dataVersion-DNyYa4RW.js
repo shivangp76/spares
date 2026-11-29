@@ -1,0 +1,1 @@
+import{r as e,t}from"./react-DvXU6kJ2.js";import{m as n}from"./client-CoU6XK-7.js";var r=e(t(),1),i=0,a=new Set;function o(){n(),i+=1;for(let e of a)e()}function s(e){return a.add(e),()=>a.delete(e)}function c(){return(0,r.useSyncExternalStore)(s,()=>i)}export{s as n,c as r,o as t};

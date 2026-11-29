@@ -1,0 +1,1 @@
+var e={name:`滴管`,buttons:[{title:`滴管工具`,key:`I`}]};export{e as default};

@@ -1,0 +1,1 @@
+var e={name:`layerview`,buttons:[{title:`Enable/Disable Layer View`,key:`Ctrl+Shift+L`}]};export{e as default};

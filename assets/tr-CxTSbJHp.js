@@ -1,0 +1,1 @@
+var e={name:`Izgarayı Görüntüle`,buttons:[{title:`Izgara Göster/Gizle`}]};export{e as default};

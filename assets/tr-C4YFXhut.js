@@ -1,0 +1,1 @@
+var e={name:`renkseçici`,buttons:[{title:`Renk Seçim Aracı`,key:`I`}]};export{e as default};

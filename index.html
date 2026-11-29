@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <style id="styleoverrides" media="screen"></style>
+    <title>Spares Demo</title>
+    <meta
+      name="description"
+      content="Spaced repetition flashcard system with Markdown, Typst, and LaTeX notes."
+    />
+    <link rel="manifest" href="/spares/manifest.webmanifest" />
+    <link rel="icon" href="/spares/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/spares/apple-touch-icon.png" />
+    <meta
+      name="theme-color"
+      content="#175cd3"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#111827"
+      media="(prefers-color-scheme: dark)"
+    />
+    <!-- Applies the theme setting (see src/theme.ts) before the first paint so the page doesn't flash -->
+    <script>
+      try {
+        const theme = localStorage.getItem("spares_theme");
+        if (theme === "light" || theme === "dark")
+          document.documentElement.dataset.theme = theme;
+        // The page width setting (see src/preferences.ts)
+        const pageWidth = localStorage.getItem("spares_page_width");
+        if (pageWidth === "wide" || pageWidth === "full")
+          document.documentElement.dataset.pageWidth = pageWidth;
+      } catch {}
+    </script>
+    <script type="module" crossorigin src="/spares/assets/main-c7aMlwK0.js"></script>
+    <link rel="modulepreload" crossorigin href="/spares/assets/react-DvXU6kJ2.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/modulepreload-polyfill-P2Xu9kJm.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/chunk-OB3PAWPO-CRnEHpO5.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/ask--4ToOaRB.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/jsx-runtime-BOy446NO.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/client-CoU6XK-7.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/pages-Bb6lDIcj.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/utils-BCYcKfVu.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/quickCapture-BbNaoOYw.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/useSavedSearches-6FWppgeB.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/dataVersion-DNyYa4RW.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/dist-CqD82A4B.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/dist-C_ODgOvy.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/dist-yfw1gg7h.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/theme-ShpqJGG0.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/preload-helper-DRUhR131.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/searchCompletion-D_XI0vK6.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/useMediaQuery-DXo4CQyi.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/vimCommands-BMRrk-30.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/ImageOcclusionEditor-BWXU7rUW.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/HelpDialog-DeVtiWxb.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/NoteSyntaxHelp-JVR7bwjJ.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/NewNoteForm-CjonoV9E.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/Icons-LWNe8wFN.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/copy-BkWMZPVd.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/demo-BsA6aDSv.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/Navbar-89s50n-F.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/Skeleton-B8Xh4cFH.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/useAuth-B2Qny2MO.js">
+    <link rel="modulepreload" crossorigin href="/spares/assets/collectionSettings-9VOnXG3S.js">
+    <link rel="stylesheet" crossorigin href="/spares/assets/main-DoGRIgRp.css">
+    <meta name="spares-build" content="d15265136dee" />
+  </head>
+  <body style="margin: 0">
+    <div id="root"></div>
+  </body>
+</html>

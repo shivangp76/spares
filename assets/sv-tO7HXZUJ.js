@@ -1,0 +1,1 @@
+var e={name:`Visa rutnät`,buttons:[{title:`Visa/dölj rutnät`}]};export{e as default};

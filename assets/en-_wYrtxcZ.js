@@ -1,0 +1,1 @@
+var e={name:`eyedropper`,buttons:[{title:`Eye Dropper Tool`,key:`I`}]};export{e as default};

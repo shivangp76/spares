@@ -1,0 +1,1 @@
+var e={name:`spares`,title:`Spares`,buttons:[],contextTools:[{title:`Cloze Settings [Shift+C]`,label:`Cloze Settings`},{label:`Change Background Image`},{label:`Keyboard Shortcuts`}]};export{e as default};
