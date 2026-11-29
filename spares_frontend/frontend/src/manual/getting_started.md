@@ -122,7 +122,7 @@ A browser can keep the whole collection, so the web app works without a connecti
 Each account keeps its own offline database and downloaded files in this browser. Logging out keeps unsynced edits for the next time that account logs in. Stopping a copy removes only the current account’s copy.
 
 1. On an iPhone or iPad, add the web app to the Home Screen and open it from there: Safari deletes a website's storage after 7 days without a visit, but not a Home Screen app's.
-2. In **Settings → This Device**, choose **Keep a Copy on This Device**. The device registers with the server under the name shown (up to three devices), downloads the collection, and then the rendered cards, the files Typst cards read, and pandoc for Markdown cards (about 11 MB to download and 62 MB of storage, shared across accounts on this host).
+2. In **Settings → This Device**, choose **Keep a Copy on This Device**. The device registers with the server under the name shown (up to 37 devices), downloads the collection, and then the rendered cards, the files Typst cards read, and pandoc for Markdown cards (about 11 MB to download and 62 MB of storage, shared across accounts on this host).
 3. From then on, every page uses the copy, online or not. The navbar shows **Offline** when the server can't be reached, and how many changes haven't been synced.
 
 The copy syncs when the app opens, when it is hidden or closed, when the connection comes back, 30 seconds after the last change (and every 15 minutes while the app stays open), and with the **Sync** button.
@@ -138,7 +138,7 @@ The copy syncs when the app opens, when it is hidden or closed, when the connect
 - **Stop Keeping a Copy**, in the same place, sends the device's changes, removes it from the server's devices, and deletes the copy. Offline, it can delete the copy without sending them; the device then stays on the server's list of devices, to remove there once online.
 - A device that lost its copy without that, for example because the browser deleted its storage, stays on the server's list of devices, below. **Remove** it there (or with `spares sync devices remove`) to free its place for another device.
 
-Notes created on the device get ids that follow your machine's newest note, with a letter of the device's own: after `hbp`, the first device's next note is `hbph`. How it works is documented on `spares_core::sync` (More replicas) and `spares_wasm`.
+Notes created on the device get ids that follow your machine's newest note, with a letter of the device's own: after `hbp`, the first device's next note is `hbpg`. How it works is documented on `spares_core::sync` (More replicas) and `spares_wasm`.
 
 ### Migration (optional)
 

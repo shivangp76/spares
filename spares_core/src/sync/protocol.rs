@@ -43,7 +43,9 @@ use super::records::Changes;
 /// - `3`: every record carries every field: a tag its `reschedule`, a card its `stability_fast`.
 /// - `4`: unresolved `sync_conflict` rows and their graves sync across replicas so conflicts can be
 ///   resolved on any replica (including the server's web app).
-pub const SYNC_PROTOCOL_VERSION: u32 = 4;
+/// - `5`: `ID_STEP = 64` (up to 37 enrolled devices in `2..=38`, top-heavy note-id lanes and
+///   2-letter tail tier), normal sync decoupled from local-only `schema_version` migrations.
+pub const SYNC_PROTOCOL_VERSION: u32 = 5;
 /// The header that carries [`SYNC_PROTOCOL_VERSION`].
 pub const SYNC_PROTOCOL_HEADER: &str = "x-spares-sync-protocol";
 /// The header listing the hosts a sync request has come through, as their [`host_id`]s separated
