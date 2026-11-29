@@ -326,6 +326,12 @@ pub(crate) async fn handle(
                     result.links_left_out
                 );
             }
+            if result.cards_left_out > 0 {
+                println!(
+                    "{} card(s) left out: their clozes are all image occlusions, which the file can't hold.",
+                    result.cards_left_out
+                );
+            }
         }
         NoteCommands::Export(export_args) => {
             let request = ExportNotesRequest {

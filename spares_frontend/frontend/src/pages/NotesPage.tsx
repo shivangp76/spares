@@ -719,8 +719,12 @@ export default function NotesPage() {
             result.links_left_out > 0
               ? ` ${result.links_left_out} link(s) left out: links between notes only work in spares, so they stay as text.`
               : "";
+          const leftOut =
+            result.cards_left_out > 0
+              ? ` ${result.cards_left_out} card(s) left out: their clozes are all image occlusions, which the file can't hold.`
+              : "";
           return {
-            message: `Exported ${result.card_count} card(s) of ${result.note_count} note(s) to ${result.file_name}.${links}`,
+            message: `Exported ${result.card_count} card(s) of ${result.note_count} note(s) to ${result.file_name}.${links}${leftOut}`,
             eventIds: [],
           };
         }

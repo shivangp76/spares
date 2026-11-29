@@ -17,7 +17,9 @@
 //!
 //! Links between notes and keyword links only mean something in spares, so they stay as text, and
 //! the export says how many there were ("12 links left out"). So does anything spares-only in a
-//! note's markup, such as image occlusions, which become their text.
+//! note's markup, such as image occlusions, which become their text. A card of image occlusions
+//! only, which would have no cloze, is left out, and the export says how many were
+//! (`cards_left_out`).
 //!
 //! ## Review history
 //!
@@ -81,6 +83,10 @@ pub struct ExportCardsResponse {
     pub card_count: usize,
     /// Links to other notes and keyword links in the notes, which only spares follows
     pub links_left_out: usize,
+    /// Cards whose clozes are all image occlusions, which a package (Anki has its own image
+    /// occlusions) and a CSV don't have
+    #[serde(default)]
+    pub cards_left_out: usize,
 }
 
 impl ExportCardsResponse {
@@ -169,6 +175,7 @@ pub async fn export_cards(
 
     let mut cards = Vec::new();
     let mut links_left_out = 0;
+    let mut cards_left_out = 0;
     for note in &notes {
         let parser = crate::parsers::find_parser_in_db(db, &note.parser_name, &all_parsers).await?;
         links_left_out += parser.get_linked_notes(&note.data)?.len();
@@ -188,20 +195,18 @@ pub async fn export_cards(
                     tags.push(tag.clone());
                 }
             }
+            let pieces = card_pieces(parser.as_ref(), &note.data, &card.data);
+            // A card of image occlusions only would be one of no clozes in Anki, and an empty
+            // back in the CSV
+            if !pieces.iter().any(|(_, cloze)| *cloze) {
+                cards_left_out += 1;
+                continue;
+            }
             cards.push(ExportCard {
                 note_id: note.note_id,
                 order,
                 parser: note.parser_name.clone(),
-                pieces: pieces(&card.data)
-                    .into_iter()
-                    .map(|(text, cloze)| {
-                        if cloze {
-                            (text, cloze)
-                        } else {
-                            (without_clozes(parser.as_ref(), &text), cloze)
-                        }
-                    })
-                    .collect(),
+                pieces,
                 tags,
                 schedule: schedule_of.remove(&(note.note_id.packed(), order)),
             });
@@ -238,6 +243,7 @@ pub async fn export_cards(
         note_count: notes.len(),
         card_count: cards.len(),
         links_left_out,
+        cards_left_out,
     })
 }
 
@@ -283,6 +289,112 @@ fn without_clozes(parser: &dyn crate::parsers::Parseable, text: &str) -> String 
         at = cloze.end_match.end;
     }
     out.push_str(&text[at..]);
+    out
+}
+
+/// A card of the note `note`, from its `parts`, as (text, `is_cloze`) pieces: its own clozes
+/// marked, and the other cards' clozes shown as their text.
+///
+/// The other clozes are found in the whole note, as the parser reads it, since a piece alone may
+/// start inside another card's cloze (a nested one) or inside math, where it reads no clozes, or
+/// the wrong ones. If the card's parts aren't the note's text in order, the clozes are found in
+/// each piece instead.
+fn card_pieces(
+    parser: &dyn crate::parsers::Parseable,
+    note: &str,
+    parts: &[NotePart],
+) -> Vec<(String, bool)> {
+    // Where the card's own delimiters are in the note: (range, opens)
+    let mut own: Vec<(std::ops::Range<usize>, bool)> = Vec::new();
+    let mut joined = String::with_capacity(note.len());
+    for part in parts {
+        match part {
+            NotePart::SurroundingData(text) | NotePart::ClozeData(text, _) => {
+                joined.push_str(text);
+            }
+            NotePart::ClozeStart(text) | NotePart::ClozeEnd(text) => {
+                let opens = matches!(part, NotePart::ClozeStart(_));
+                own.push((joined.len()..joined.len() + text.len(), opens));
+                joined.push_str(text);
+            }
+            NotePart::ImageOcclusion { .. } | NotePart::Cli { .. } => {}
+        }
+    }
+    let all = parser.get_clozes(note);
+    let (true, Ok(all)) = (joined == note, all) else {
+        return pieces(parts)
+            .into_iter()
+            .map(|(text, cloze)| {
+                if cloze {
+                    (text, cloze)
+                } else {
+                    (without_clozes(parser, &text), cloze)
+                }
+            })
+            .collect();
+    };
+    // The other cards' delimiters, left out
+    let mut skip: Vec<std::ops::Range<usize>> = all
+        .iter()
+        .filter(|cloze| {
+            !own.iter()
+                .any(|(range, _)| range.start == cloze.start_match.start)
+        })
+        .flat_map(|cloze| {
+            // With the space written inside the delimiters, `{{[o:2] text }}`
+            let mut start = cloze.start_match.clone();
+            if note[start.end..].starts_with(' ') && start.end < cloze.end_match.start {
+                start.end += 1;
+            }
+            let mut end = cloze.end_match.clone();
+            if note[..end.start].ends_with(' ') && end.start > start.end {
+                end.start -= 1;
+            }
+            [start, end]
+        })
+        .collect();
+    skip.sort_by_key(|range| range.start);
+
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut depth = 0usize;
+    let push = |text: &str, depth: usize, out: &mut Vec<(String, bool)>| {
+        if text.is_empty() {
+            return;
+        }
+        let cloze = depth > 0;
+        match out.last_mut() {
+            Some((last, last_cloze)) if *last_cloze == cloze => last.push_str(text),
+            _ => out.push((text.to_string(), cloze)),
+        }
+    };
+    let mut at = 0usize;
+    let mut own_iter = own.iter().peekable();
+    let mut skip_iter = skip.iter().peekable();
+    while at < note.len() {
+        let next_own = own_iter.peek().map_or(note.len(), |(range, _)| range.start);
+        let next_skip = skip_iter.peek().map_or(note.len(), |range| range.start);
+        let next = next_own.min(next_skip).max(at);
+        push(&note[at..next], depth, &mut out);
+        at = next;
+        if at >= note.len() {
+            break;
+        }
+        if next_own <= next_skip {
+            let (range, opens) = own_iter.next().unwrap();
+            if *opens {
+                depth += 1;
+                // A cloze of its own, even right after another
+                out.push((String::new(), true));
+            } else {
+                depth = depth.saturating_sub(1);
+            }
+            at = at.max(range.end);
+        } else {
+            let range = skip_iter.next().unwrap();
+            at = at.max(range.end);
+        }
+    }
+    out.retain(|(text, cloze)| !*cloze || !text.is_empty());
     out
 }
 
@@ -414,20 +526,80 @@ fn html_escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Markdown as simple HTML: paragraphs, line breaks, and `$...$` or `$$...$$` math as `MathJax`'s
-/// `\(...\)` and `\[...\]`, which Anki renders. Other markup is left as written.
+/// Markdown's text without its backslash escapes (`\*`, `\$`, `\{`), which Anki would show
+fn unescape_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(&next) = chars.peek()
+            && next.is_ascii_punctuation()
+        {
+            out.push(next);
+            chars.next();
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Markdown as simple HTML: paragraphs, line breaks, images as `<img>`, `$...$` or `$$...$$` math
+/// as `MathJax`'s `\(...\)` and `\[...\]`, which Anki renders, and an audio clip's link as its
+/// path, which the package names as Anki's `[sound:...]`. Other markup is left as written.
 fn markdown_html(text: &str) -> String {
     let escaped = html_escape(text);
+    // `![alt](path)` or `![alt](<path with spaces>)`, which are `&lt;`/`&gt;` by now
+    let image =
+        crate::helpers::get_or_compile_regex(r"!\[([^\]\n]*)\]\((?:&lt;(.+?)&gt;|([^)\s]+))\)")
+            .expect("valid image regex");
+    let escaped = image
+        .replace_all(&escaped, |caps: &fancy_regex::Captures<'_, str>| {
+            let src = caps
+                .get(2)
+                .or_else(|| caps.get(3))
+                .map_or("", |m| m.as_str());
+            let alt = &caps[1];
+            if alt.is_empty() {
+                format!("<img src=\"{}\">", src.replace('"', "&quot;"))
+            } else {
+                format!(
+                    "<img src=\"{}\" alt=\"{}\">",
+                    src.replace('"', "&quot;"),
+                    alt.replace('"', "&quot;")
+                )
+            }
+        })
+        .into_owned();
+    // `[clip.mp3](spares-media/audio/...)`, a link Anki would show as text
+    let audio = crate::helpers::get_or_compile_regex(
+        r"\[[^\]\n]*\]\((?:&lt;)?(spares-media/audio/[^)\s&]+)(?:&gt;)?\)",
+    )
+    .expect("valid audio regex");
+    let escaped = audio.replace_all(&escaped, "$1").into_owned();
+    // An unescaped `$`, which starts or ends math
+    let next_dollar = |s: &str| {
+        let mut escaped = false;
+        for (i, c) in s.char_indices() {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '$' => return Some(i),
+                _ => {}
+            }
+        }
+        None
+    };
     let mut out = String::new();
     let mut rest = escaped.as_str();
-    while let Some(start) = rest.find('$') {
+    while let Some(start) = next_dollar(rest) {
         let display = rest[start..].starts_with("$$");
         let delimiter = if display { "$$" } else { "$" };
         let after = &rest[start + delimiter.len()..];
         let Some(end) = after.find(delimiter) else {
             break;
         };
-        out.push_str(&rest[..start]);
+        out.push_str(&unescape_markdown(&rest[..start]));
         let (open, close) = if display {
             ("\\[", "\\]")
         } else {
@@ -436,7 +608,7 @@ fn markdown_html(text: &str) -> String {
         let _ = write!(out, "{open}{}{close}", &after[..end]);
         rest = &after[end + delimiter.len()..];
     }
-    out.push_str(rest);
+    out.push_str(&unescape_markdown(rest));
     out.split("\n\n")
         .map(|paragraph| paragraph.trim().replace('\n', "<br>"))
         .filter(|paragraph| !paragraph.is_empty())
@@ -693,7 +865,8 @@ mod apkg {
         let mut revlog_ids = std::collections::HashSet::new();
         for (i, card) in cards.iter().enumerate() {
             let id = now_s * 1000 + i64::try_from(i).unwrap_or(0);
-            let text = collect_and_rewrite_media(&anki_html(&card.parser, &card.pieces), media_files);
+            let text =
+                collect_and_rewrite_media(&anki_html(&card.parser, &card.pieces), media_files);
             sqlx::query("INSERT INTO notes VALUES (?, ?, ?, ?, -1, ?, ?, ?, ?, 0, '')")
                 .bind(id)
                 .bind(format!("spares-{}-{}", card.note_id.letters(), card.order))
@@ -733,8 +906,12 @@ mod apkg {
                 }
                 _ => (0, 0, i64::try_from(i + 1).unwrap_or(0), 0, String::new()),
             };
-            if schedule.is_some_and(|s| s.special_state == Some(1)) {
-                queue = -1;
+            // Suspended, buried by hand, or buried with its siblings
+            match schedule.and_then(|s| s.special_state) {
+                Some(1) => queue = -1,
+                Some(2 | 4) => queue = -3,
+                Some(3) => queue = -2,
+                _ => {}
             }
             let lapses = reviews
                 .iter()
@@ -951,6 +1128,25 @@ mod tests {
         assert_eq!(
             anki_tags(&["math:calculus".to_string(), "a b".to_string()]),
             " math::calculus a_b "
+        );
+    }
+
+    #[test]
+    fn markdown_html_shows_media_and_text_as_anki_does() {
+        assert_eq!(
+            markdown_html(
+                "A ![](spares-media/images/cell-0123456789ab.png) and ![a cell](<spares-media/images/my cell.png>)"
+            ),
+            "A <img src=\"spares-media/images/cell-0123456789ab.png\"> and <img src=\"spares-media/images/my cell.png\" alt=\"a cell\">"
+        );
+        assert_eq!(
+            markdown_html("hello [hello.mp3](spares-media/audio/hello-0123456789ab.mp3)"),
+            "hello spares-media/audio/hello-0123456789ab.mp3"
+        );
+        // Escaped text is text, not math or markup
+        assert_eq!(
+            markdown_html(r"Prices: \$5 and \$10, a \*star\*, \{{braces\}}, \<tag> and $x^2$"),
+            r"Prices: $5 and $10, a *star*, {{braces}}, &lt;tag&gt; and \(x^2\)"
         );
     }
 

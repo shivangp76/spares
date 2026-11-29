@@ -1017,3 +1017,154 @@ async fn an_import_failing_partway_leaves_nothing(_pool: SqlitePool) {
     .unwrap();
     assert_eq!((imported.note_count, imported.review_count), (11, 6));
 }
+
+#[sqlx::test]
+async fn cards_go_back_to_anki_and_come_back(_pool: SqlitePool) {
+    use crate::api::note::export_cards::CardExportFormat;
+    use crate::api::note::export_cards::ExportCardsRequest;
+    use crate::api::note::export_cards::export_cards;
+
+    let (pool, imported) = import(EVERYTHING_LEGACY, &ImportApkgOptions::default()).await;
+    let exported = export_cards(
+        &pool,
+        ExportCardsRequest {
+            query: String::new(),
+            format: CardExportFormat::Apkg,
+            with_history: true,
+        },
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+    // But the image occlusion's two cards, which a package can't hold
+    assert_eq!(
+        (exported.card_count, exported.cards_left_out),
+        (imported.card_count - 2, 2)
+    );
+    let package = exported.bytes().unwrap();
+
+    // What Anki gets: media named as Anki names them, in the package
+    let mut zip = zip::ZipArchive::new(Cursor::new(package.clone())).unwrap();
+    let mut media = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("media").unwrap(), &mut media).unwrap();
+    let media: serde_json::Map<String, Value> = serde_json::from_str(&media).unwrap();
+    let names: Vec<&str> = media.values().filter_map(Value::as_str).collect();
+    assert!(
+        names.iter().any(|n| n.starts_with("cell-")
+            && std::path::Path::new(n).extension() == Some("png".as_ref())),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n.starts_with("hello-")
+            && std::path::Path::new(n).extension() == Some("mp3".as_ref())),
+        "{names:?}"
+    );
+    let mut collection = Vec::new();
+    std::io::Read::read_to_end(
+        &mut zip.by_name("collection.anki2").unwrap(),
+        &mut collection,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("c.anki2");
+    std::fs::write(&path, collection).unwrap();
+    let anki = SqlitePool::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    let fields: Vec<String> = sqlx::query_scalar("SELECT flds FROM notes")
+        .fetch_all(&anki)
+        .await
+        .unwrap();
+    let all = fields.join("\n");
+    assert!(all.contains("<img src=\"cell-"), "{all}");
+    assert!(all.contains("[sound:hello-"), "{all}");
+    assert!(all.contains("Prices: $5 and $10"), "{all}");
+    assert!(!all.contains("![]("), "{all}");
+    // No card shows spares' clozes of the other cards, nested or beside math
+    assert!(!all.contains("{{["), "{all}");
+    let pythagoras: Vec<&String> = fields.iter().filter(|f| f.contains("Pythagoras")).collect();
+    assert_eq!(pythagoras.len(), 4, "{pythagoras:?}");
+    assert!(
+        pythagoras
+            .iter()
+            .any(|f| f.contains("{{c1:: outer inner text }}")),
+        "{pythagoras:?}"
+    );
+    assert!(
+        pythagoras
+            .iter()
+            .any(|f| f.contains("outer {{c1:: inner }} text")),
+        "{pythagoras:?}"
+    );
+    // Flags, the suspended and the buried card
+    let states: Vec<(i64, i64)> = sqlx::query_as("SELECT queue, flags FROM cards")
+        .fetch_all(&anki)
+        .await
+        .unwrap();
+    for (queue, flags) in [(-1, 0), (-3, 0)] {
+        assert!(states.contains(&(queue, flags)), "{states:?}");
+    }
+    for flag in [1, 4, 7] {
+        assert!(states.iter().any(|(_, f)| *f == flag), "{states:?}");
+    }
+    anki.close().await;
+
+    // And back into spares: a note per card, with the same reviews, flags and states
+    let (again, response) = import(&package, &ImportApkgOptions::default()).await;
+    assert_eq!(response.note_count, exported.card_count, "{response:?}");
+    assert_eq!(response.skipped_notes, 0, "{response:?}");
+    assert_eq!(response.review_count, imported.review_count, "{response:?}");
+    let notes = notes(&again).await;
+    let flags: Vec<i64> = notes
+        .iter()
+        .flat_map(|n| &n.cards)
+        .map(|c| c.flag)
+        .collect();
+    for flag in [1, 4, 7] {
+        assert!(flags.contains(&flag), "{flags:?}");
+    }
+    let states: Vec<Option<i64>> = notes
+        .iter()
+        .flat_map(|n| &n.cards)
+        .map(|c| c.special_state)
+        .collect();
+    assert!(states.contains(&Some(1)), "{states:?}");
+    assert!(states.contains(&Some(2)), "{states:?}");
+    let prices = find(&notes, "Prices");
+    assert!(prices.data.contains(r"\$5 and \$10"), "{}", prices.data);
+    assert!(
+        find(&notes, "Mitochondria")
+            .data
+            .contains("![](spares-media/images/cell-"),
+        "{notes:#?}"
+    );
+}
+
+/// Writes the package spares exports of [`EVERYTHING_LEGACY`]'s cards to `$SPARES_APKG_OUT`, for
+/// `tests/fixtures/anki/check_export.py` to import into Anki:
+///
+/// ```sh
+/// SPARES_APKG_OUT=/tmp/spares.apkg cargo test -p spares_core --lib writes_a_package -- --ignored
+/// ```
+#[sqlx::test]
+#[ignore = "writes a file for Anki to check, by hand"]
+async fn writes_a_package_for_anki_to_check(_pool: SqlitePool) {
+    use crate::api::note::export_cards::CardExportFormat;
+    use crate::api::note::export_cards::ExportCardsRequest;
+    use crate::api::note::export_cards::export_cards;
+
+    let out = std::env::var("SPARES_APKG_OUT").expect("SPARES_APKG_OUT");
+    let (pool, _) = import(EVERYTHING_LEGACY, &ImportApkgOptions::default()).await;
+    let exported = export_cards(
+        &pool,
+        ExportCardsRequest {
+            query: String::new(),
+            format: CardExportFormat::Apkg,
+            with_history: true,
+        },
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+    std::fs::write(out, exported.bytes().unwrap()).unwrap();
+}
