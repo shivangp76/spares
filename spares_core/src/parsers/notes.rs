@@ -624,24 +624,24 @@ mod tests {
                 let expected_note_data = indoc! {r#"
                 a
                 % spares: image occlusion start
-                % original_image_filepath = "/tmp/spares/data/image_occlusions/test-convert-parser-1.svg"
-                % clozes_filepath = "/tmp/spares/data/image_occlusions/test-convert-parser-1_clozes.svg"
+                % original_image_filepath = "spares-media/image_occlusions/test-convert-parser-1.svg"
+                % clozes_filepath = "spares-media/image_occlusions/test-convert-parser-1_clozes.svg"
                 % front_conceal = "all_groupings"
                 % back_reveal = "only_answered"
                 % back_emphasis = false
                 \begin{figure}
-                  \includesvg[width=0.5\textwidth,height=0.8\textheight,keepaspectratio]{/tmp/spares/data/image_occlusions/test-convert-parser-1.svg}
+                  \includesvg[width=0.5\textwidth,height=0.8\textheight,keepaspectratio]{spares-media/image_occlusions/test-convert-parser-1.svg}
                 \end{figure}
                 % spares: image occlusion end
                 b
                 % spares: image occlusion start
-                % original_image_filepath = "/tmp/spares/data/image_occlusions/test-convert-parser-2.svg"
-                % clozes_filepath = "/tmp/spares/data/image_occlusions/test-convert-parser-2_clozes.svg"
+                % original_image_filepath = "spares-media/image_occlusions/test-convert-parser-2.svg"
+                % clozes_filepath = "spares-media/image_occlusions/test-convert-parser-2_clozes.svg"
                 % front_conceal = "all_groupings"
                 % back_reveal = "only_answered"
                 % back_emphasis = false
                 \begin{figure}
-                  \includesvg[width=0.5\textwidth,height=0.8\textheight,keepaspectratio]{/tmp/spares/data/image_occlusions/test-convert-parser-2.svg}
+                  \includesvg[width=0.5\textwidth,height=0.8\textheight,keepaspectratio]{spares-media/image_occlusions/test-convert-parser-2.svg}
                 \end{figure}
                 % spares: image occlusion end
                 c"#};

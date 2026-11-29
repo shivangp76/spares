@@ -333,7 +333,9 @@ pub(crate) fn store_bundled(
             if !store {
                 continue;
             }
-            let path = store_media(reference.kind, &reference.name, media)?
+            let stored_path = store_media(reference.kind, &reference.name, media)?;
+            let path = crate::parsers::media_paths::to_portable_media_path(&stored_path)
+                .unwrap_or(stored_path)
                 .display()
                 .to_string();
             stored.insert(in_bundle, path.clone());

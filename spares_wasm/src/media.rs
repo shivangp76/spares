@@ -177,13 +177,27 @@ pub(crate) async fn save_written(device: &SqlitePool) -> Result<(), JsValue> {
     Ok(())
 }
 
-/// Whether a note in the copy names `path`.
+/// Whether a note in the copy names `path` (either directly or as a portable `spares-media/...`
+/// reference).
 async fn named_by_a_note(db: &SqlitePool, path: &str) -> Result<bool, JsValue> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM note WHERE instr(data, ?) > 0)")
+    let portable = spares_core::parsers::media_paths::to_portable_media_path(Path::new(path))
+        .and_then(|p| p.to_str().map(str::to_owned));
+    if let Some(portable) = portable {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM note WHERE instr(data, ?1) > 0 OR instr(data, ?2) > 0)",
+        )
         .bind(path)
+        .bind(portable)
         .fetch_one(db)
         .await
         .map_err(sqlx_error)
+    } else {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM note WHERE instr(data, ?) > 0)")
+            .bind(path)
+            .fetch_one(db)
+            .await
+            .map_err(sqlx_error)
+    }
 }
 
 /// Uploads the files added here that aren't on the server yet, before a sync's push. An image

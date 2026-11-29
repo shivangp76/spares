@@ -37,6 +37,7 @@ use crate::api::image_occlusion::other_error;
 use crate::api::image_occlusion::sanitized_stem;
 use crate::config::get_media_dir;
 use crate::parsers::Parseable;
+use crate::parsers::media_paths::to_portable_media_path;
 use crate::platform::create_dir_all;
 use crate::platform::is_file;
 use crate::platform::rename;
@@ -95,7 +96,8 @@ pub async fn create_image(
 ) -> Result<CreateImageResponse, Error> {
     let parser = crate::parsers::find_parser_by_id(db, parser_id, all_parsers).await?;
     let path = store_image(image, image_filename)?;
-    let snippet = parser.construct_image(&path);
+    let snippet_path = to_portable_media_path(&path).unwrap_or_else(|| path.clone());
+    let snippet = parser.construct_image(&snippet_path);
     Ok(CreateImageResponse { path, snippet })
 }
 
@@ -441,8 +443,9 @@ mod tests {
             let created = create_image(&pool, parser.id, IMAGE, "a.svg", &get_all_parsers())
                 .await
                 .unwrap();
+            let portable = to_portable_media_path(&created.path).unwrap();
             assert!(
-                created.snippet.contains(created.path.to_str().unwrap()),
+                created.snippet.contains(portable.to_str().unwrap()),
                 "{parser_name}: {}",
                 created.snippet
             );

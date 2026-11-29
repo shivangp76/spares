@@ -26,6 +26,7 @@ use crate::config::get_media_dir;
 use crate::parsers::Parseable;
 use crate::parsers::audio::AUDIO_EXTENSIONS;
 use crate::parsers::audio::is_audio_path;
+use crate::parsers::media_paths::to_portable_media_path;
 use crate::platform::create_dir_all;
 use crate::platform::is_file;
 use crate::platform::rename;
@@ -105,7 +106,8 @@ pub async fn create_audio(
         )));
     }
     let path = store_audio(audio, audio_filename)?;
-    let snippet = parser.construct_audio(&path).unwrap();
+    let snippet_path = to_portable_media_path(&path).unwrap_or_else(|| path.clone());
+    let snippet = parser.construct_audio(&snippet_path).unwrap();
     Ok(CreateAudioResponse { path, snippet })
 }
 
@@ -158,8 +160,10 @@ mod tests {
             let refs = parseable.audio_refs(&created.snippet);
             assert_eq!(refs.len(), 1, "{parser_name}: {}", created.snippet);
             assert_eq!(refs[0].range, 0..created.snippet.len(), "{parser_name}");
+            let portable = to_portable_media_path(&created.path).unwrap();
+            assert_eq!(refs[0].path, portable.to_str().unwrap(), "{parser_name}");
             assert_eq!(
-                refs[0].path,
+                refs[0].resolved_path(),
                 created.path.to_str().unwrap(),
                 "{parser_name}"
             );

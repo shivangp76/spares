@@ -249,6 +249,9 @@ where
     D: Deserializer<'de>,
 {
     let s: String = Deserialize::deserialize(deserializer)?;
+    if let Some(resolved) = crate::parsers::media_paths::resolve_portable_media_path(&s) {
+        return Ok(resolved);
+    }
     // Only expand a leading `~`; never expand `$ENV_VAR` from note content.
     let expanded = shellexpand::tilde(&s);
     Ok(PathBuf::from(expanded.as_ref()))

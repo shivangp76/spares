@@ -556,15 +556,21 @@ mod tests {
         .await
         .unwrap();
         let inside = &created.image_occlusion;
+        let inside_image =
+            crate::parsers::media_paths::to_portable_media_path(&inside.original_image_filepath)
+                .unwrap_or_else(|| inside.original_image_filepath.clone());
+        let inside_clozes =
+            crate::parsers::media_paths::to_portable_media_path(&inside.clozes_filepath)
+                .unwrap_or_else(|| inside.clozes_filepath.clone());
         let naming = |image: &Path, clozes: &Path| {
             created
                 .snippet
                 .replace(
-                    &inside.original_image_filepath.display().to_string(),
+                    &inside_image.display().to_string(),
                     &image.display().to_string(),
                 )
                 .replace(
-                    &inside.clozes_filepath.display().to_string(),
+                    &inside_clozes.display().to_string(),
                     &clozes.display().to_string(),
                 )
         };

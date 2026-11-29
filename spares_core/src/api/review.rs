@@ -3150,7 +3150,11 @@ mod tests {
         let data = &list_note_image_occlusions(&pool, note_id, &get_all_parsers())
             .await
             .unwrap()[0];
-        let original = data.original_image_filepath.display().to_string();
+        let original =
+            crate::parsers::media_paths::to_portable_media_path(&data.original_image_filepath)
+                .unwrap_or_else(|| data.original_image_filepath.clone())
+                .display()
+                .to_string();
         let note: (String,) = sqlx::query_as("SELECT data FROM note WHERE id = ?")
             .bind(note_id)
             .fetch_one(&pool)

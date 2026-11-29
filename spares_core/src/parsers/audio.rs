@@ -87,15 +87,26 @@ pub struct AudioRef {
 }
 
 impl AudioRef {
-    /// Whether the path is absolute, which a clip's must be. A device (wasm) has notes from the
-    /// laptop or the server, whose paths are Unix ones, which `Path::is_absolute` doesn't know of
-    /// there.
+    /// Whether the path is absolute or a collection-relative portable media path
+    /// (`spares-media/...`), which a clip's must be. A device (wasm) has notes from the laptop or
+    /// the server, whose paths are Unix ones, which `Path::is_absolute` doesn't know of there.
     pub fn is_absolute(&self) -> bool {
+        if crate::parsers::media_paths::is_portable_media_path(&self.path) {
+            return true;
+        }
         if cfg!(target_family = "wasm") {
             self.path.starts_with('/')
         } else {
             Path::new(&self.path).is_absolute()
         }
+    }
+
+    /// The path resolved for the current collection (expanding `spares-media/...` to an absolute
+    /// path, and leaving other paths unchanged).
+    pub fn resolved_path(&self) -> String {
+        crate::parsers::media_paths::resolve_portable_media_path(&self.path)
+            .and_then(|p| p.to_str().map(str::to_owned))
+            .unwrap_or_else(|| self.path.clone())
     }
 }
 
@@ -232,7 +243,7 @@ pub fn card_audio(
         let Some(is_back) = side_at(audio_ref.range.start) else {
             continue;
         };
-        let clip = AudioItem::Clip(audio_ref.path.clone());
+        let clip = AudioItem::Clip(audio_ref.resolved_path());
         let items = if is_back { &mut back } else { &mut front };
         if !items.iter().any(|(_, item)| *item == clip) {
             items.push((audio_ref.range.start, clip));

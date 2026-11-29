@@ -59,6 +59,9 @@ use crate::parsers::generate_files::construct_card_file_contents;
 use crate::parsers::generate_files::construct_note_file_contents;
 use crate::parsers::get_all_parsers;
 use crate::parsers::get_cards;
+use crate::parsers::media_paths::resolve_media_paths_in_text;
+use crate::parsers::media_paths::resolve_portable_media_path;
+use crate::parsers::media_paths::to_portable_media_path;
 use crate::schema::note::NoteRenderResponse;
 use crate::schema::review::BrowserRenderSources;
 use crate::schema::review::CardBackRenderedPath;
@@ -193,12 +196,12 @@ fn card_sources(
         CardBackRenderedPath::CardBack(_) => card_side(CardSide::Back),
         CardBackRenderedPath::Note(_) => {
             let (note_template, body_placeholder) = template(TemplateType::Note)?;
-            parser.note_render_source(construct_note_file_contents(
+            parser.note_render_source(resolve_media_paths_in_text(&construct_note_file_contents(
                 parser,
                 &note_template,
                 &body_placeholder,
                 request,
-            ))
+            )))
         }
     };
     Ok(BrowserRenderSources {
@@ -230,12 +233,12 @@ pub async fn get_note_render(
     let browser_source = if parser.renders_in_browser() {
         let request = get_generate_files_request(db, note_id).await?;
         let (note_template, body_placeholder) = get_template(parser.as_ref(), TemplateType::Note)?;
-        Some(construct_note_file_contents(
+        Some(resolve_media_paths_in_text(&construct_note_file_contents(
             parser.as_ref(),
             &note_template,
             &body_placeholder,
             &request,
-        ))
+        )))
     } else {
         None
     };
@@ -430,7 +433,7 @@ async fn audio_clips<S: BuildHasher>(
     Ok(data
         .iter()
         .flat_map(|data| parser.audio_refs(data))
-        .map(|audio_ref| PathBuf::from(audio_ref.path))
+        .map(|audio_ref| PathBuf::from(audio_ref.resolved_path()))
         .filter(|path| path.is_absolute())
         .collect())
 }
@@ -647,18 +650,39 @@ pub async fn get_render_asset(
         .fetch_optional(db)
         .await
         .map_err(|e| Error::Sqlx { source: e })?;
-    let Some(hash) = hash else {
-        return Ok(None);
-    };
-    if !is_valid_asset_hash(&hash) {
-        return Ok(None);
-    }
     let store_dir = get_render_assets_dir();
-    let stored = store_dir.join(&hash);
-    if !stored.exists() {
-        store_from_media(Path::new(path), &hash, &store_dir);
+    if let Some(hash) = hash {
+        if !is_valid_asset_hash(&hash) {
+            return Ok(None);
+        }
+        let stored = store_dir.join(&hash);
+        if !stored.exists() {
+            store_from_media(Path::new(path), &hash, &store_dir);
+        }
+        return Ok(Some((stored, hash)));
     }
-    Ok(Some((stored, hash)))
+    // Portable media synced from another host (whose `render_asset` path used that host's prefix)
+    // can be served directly from this collection's own media directory.
+    let local_media = resolve_portable_media_path(path).or_else(|| {
+        to_portable_media_path(Path::new(path))
+            .and_then(|portable| resolve_portable_media_path(portable.to_str()?))
+    });
+    if let Some(local_path) = local_media
+        && let (Ok(real), Ok(media_dir)) = (
+            local_path.canonicalize(),
+            crate::config::get_media_dir().canonicalize(),
+        )
+        && real.starts_with(media_dir)
+        && real.is_file()
+    {
+        create_dir_all(&store_dir).map_err(|e| Error::Io {
+            description: format!("Failed to create {}", store_dir.display()),
+            source: e,
+        })?;
+        let hash = store_render_asset(&real, &store_dir)?;
+        return Ok(Some((store_dir.join(&hash), hash)));
+    }
+    Ok(None)
 }
 
 /// Stores the file at `path` as the render asset `hash`, if it is in the media directory and

@@ -34,6 +34,7 @@ pub mod generate_files;
 mod helpers;
 pub(crate) mod image_occlusion;
 pub(crate) mod impls;
+pub mod media_paths;
 mod notes;
 mod render_reuse;
 mod settings;
