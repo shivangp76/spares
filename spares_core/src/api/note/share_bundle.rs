@@ -53,6 +53,13 @@ use crate::sync::media::store_media;
 
 /// The most a bundle may hold once unzipped, so a small zip can't fill the disk.
 const MAX_BUNDLE_SIZE: u64 = 512 * 1024 * 1024;
+const BUNDLE_MANIFEST_FILE_NAME: &str = "manifest.json";
+const BUNDLE_FORMAT_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct BundleManifest {
+    format_version: u32,
+}
 
 fn invalid(description: String) -> Error {
     Error::Library(LibraryError::Note(NoteErrorKind::Other { description }))
@@ -73,6 +80,11 @@ pub fn write_bundle(export: &ExportNotesResponse) -> Result<Vec<u8>, Error> {
             source: e,
         })
     };
+    let manifest = serde_json::to_vec_pretty(&BundleManifest {
+        format_version: BUNDLE_FORMAT_VERSION,
+    })
+    .expect("serializing bundle manifest");
+    add(BUNDLE_MANIFEST_FILE_NAME, &manifest)?;
     for (extension, contents) in export.files.iter().collect::<BTreeMap<_, _>>() {
         let name = if extension.contains('.') {
             extension.clone()
@@ -174,6 +186,22 @@ pub fn read_bundle(bytes: &[u8]) -> Result<Bundle, Error> {
             name.remove(0);
         }
         let name = name.join("/");
+        if name == BUNDLE_MANIFEST_FILE_NAME {
+            let manifest: BundleManifest = serde_json::from_slice(&contents).map_err(|e| {
+                invalid(format!(
+                    "Invalid {BUNDLE_MANIFEST_FILE_NAME} in the zip: {e}"
+                ))
+            })?;
+            if manifest.format_version == 0 || manifest.format_version > BUNDLE_FORMAT_VERSION {
+                return Err(invalid(format!(
+                    "This share bundle uses format version {}, which this version of spares \
+                     doesn't support (supported: 1..={BUNDLE_FORMAT_VERSION}). Update spares and \
+                     try again.",
+                    manifest.format_version
+                )));
+            }
+            continue;
+        }
         if name.starts_with(&format!("{SHARED_MEDIA_DIR}/")) {
             bundle.media.insert(name, contents);
         } else {
@@ -691,5 +719,18 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn test_read_bundle_rejects_unsupported_manifest_version() {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default();
+        zip.start_file("manifest.json", options).unwrap();
+        zip.write_all(br#"{"format_version": 99}"#).unwrap();
+        zip.start_file("export.md", options).unwrap();
+        zip.write_all(b"hello").unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let err = read_bundle(&bytes).unwrap_err();
+        assert!(err.to_string().contains("format version 99"), "{err}");
     }
 }

@@ -598,10 +598,59 @@ mod apkg {
             std::process::id(),
             now.timestamp_nanos_opt().unwrap_or_default()
         ));
-        let collection = write_collection(&path, cards, with_history, history, now).await;
+        let mut media_files = std::collections::BTreeMap::new();
+        let collection =
+            write_collection(&path, cards, with_history, history, now, &mut media_files).await;
         let _ = std::fs::remove_file(&path);
         let collection = collection?;
-        zip_package(&collection)
+        zip_package(&collection, &media_files)
+    }
+
+    /// Rewrites portable `spares-media/<subdir>/<name>` references inside exported card HTML to
+    /// Anki's flat media names (`<img src="...">` / `[sound:...]`) and collects existing files to
+    /// bundle into the `.apkg`.
+    fn collect_and_rewrite_media(
+        html: &str,
+        media_files: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> String {
+        use crate::parsers::media_paths::PORTABLE_MEDIA_PREFIX;
+        use crate::parsers::media_paths::resolve_portable_media_path;
+
+        if !html.contains(PORTABLE_MEDIA_PREFIX) {
+            return html.to_string();
+        }
+        let regex = crate::helpers::get_or_compile_regex(
+            r"spares-media/(images|audio|image-occlusion)/([A-Za-z0-9._-]+)",
+        )
+        .expect("valid portable media regex");
+        let mut out = String::with_capacity(html.len());
+        let mut last = 0;
+        for caps in regex.captures_iter(html).filter_map(Result::ok) {
+            let Some(full) = caps.get(0) else { continue };
+            let Some(subdir) = caps.get(1).map(|m| m.as_str()) else {
+                continue;
+            };
+            let Some(filename) = caps.get(2).map(|m| m.as_str()) else {
+                continue;
+            };
+            if let Some(resolved) = resolve_portable_media_path(full.as_str())
+                && !media_files.contains_key(filename)
+                && let Ok(bytes) = std::fs::read(&resolved)
+            {
+                media_files.insert(filename.to_string(), bytes);
+            }
+            out.push_str(&html[last..full.start()]);
+            if subdir == "audio" {
+                out.push_str("[sound:");
+                out.push_str(filename);
+                out.push(']');
+            } else {
+                out.push_str(filename);
+            }
+            last = full.end();
+        }
+        out.push_str(&html[last..]);
+        out
     }
 
     /// Writes the collection of the package to `path`, and returns it.
@@ -615,6 +664,7 @@ mod apkg {
         with_history: bool,
         history: &HashMap<i64, Vec<Review>>,
         now: DateTime<Utc>,
+        media_files: &mut std::collections::BTreeMap<String, Vec<u8>>,
     ) -> Result<Vec<u8>, Error> {
         let mut db = SqliteConnection::connect(&format!("sqlite://{}?mode=rwc", path.display()))
             .await
@@ -643,7 +693,8 @@ mod apkg {
         let mut revlog_ids = std::collections::HashSet::new();
         for (i, card) in cards.iter().enumerate() {
             let id = now_s * 1000 + i64::try_from(i).unwrap_or(0);
-            let text = anki_html(&card.parser, &card.pieces);
+            let text =
+                collect_and_rewrite_media(&anki_html(&card.parser, &card.pieces), media_files);
             sqlx::query("INSERT INTO notes VALUES (?, ?, ?, ?, -1, ?, ?, ?, ?, 0, '')")
                 .bind(id)
                 .bind(format!("spares-{}-{}", card.note_id.letters(), card.order))
@@ -701,7 +752,7 @@ mod apkg {
                 .bind(ivl)
                 .bind(i64::try_from(reviews.len()).unwrap_or(0))
                 .bind(i64::try_from(lapses).unwrap_or(0))
-                .bind(schedule.map_or(0, |s| s.flag))
+                .bind(card.schedule.as_ref().map_or(0, |s| s.flag))
                 .bind(data)
                 .execute(&mut db)
                 .await
@@ -744,8 +795,11 @@ mod apkg {
         })
     }
 
-    /// The package: the collection and an empty `media`, zipped.
-    fn zip_package(collection: &[u8]) -> Result<Vec<u8>, Error> {
+    /// The package: the collection, numbered media entries, and the `media` index JSON, zipped.
+    fn zip_package(
+        collection: &[u8],
+        media_files: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Vec<u8>, Error> {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
@@ -760,8 +814,20 @@ mod apkg {
             description: "Failed to write the package".to_string(),
             source: e,
         })?;
+        let mut media_index = serde_json::Map::new();
+        for (idx, (filename, bytes)) in media_files.iter().enumerate() {
+            let key = idx.to_string();
+            zip.start_file(&key, options).map_err(zip_error)?;
+            zip.write_all(bytes).map_err(|e| Error::Io {
+                description: format!("Failed to write media {filename} into the package"),
+                source: e,
+            })?;
+            media_index.insert(key, serde_json::Value::String(filename.clone()));
+        }
         zip.start_file("media", options).map_err(zip_error)?;
-        zip.write_all(b"{}").map_err(|e| Error::Io {
+        let media_json = serde_json::to_vec(&serde_json::Value::Object(media_index))
+            .expect("serializing media index");
+        zip.write_all(&media_json).map_err(|e| Error::Io {
             description: "Failed to write the package".to_string(),
             source: e,
         })?;

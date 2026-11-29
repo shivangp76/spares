@@ -326,7 +326,10 @@ function PendingRender({
  */
 async function showDeviceImages(html: string, urls: string[]): Promise<string> {
   const doc = new DOMParser().parseFromString(html, "text/html");
-  const images = [...doc.images].filter((image) => image.getAttribute("src")?.startsWith("/"));
+  const images = [...doc.images].filter((image) => {
+    const src = image.getAttribute("src");
+    return Boolean(src && (src.startsWith("/") || src.startsWith("spares-media/")));
+  });
   if (images.length === 0) return html;
   // pandoc's, with its styles in the head
   const whole = /^\s*<!DOCTYPE/i.test(html);
