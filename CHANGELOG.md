@@ -4,9 +4,9 @@ All notable changes to Spares are documented in this file.
 
 Spares follows [Semantic Versioning](https://semver.org/) starting with `1.0.0`. Collection databases, account databases, note files, and config files remain forward-compatible across `1.x` releases via automatic SQLite migrations and forward-safe synced settings.
 
-## [1.0.0] - 2026-11-28
+## [Unreleased]
 
-Initial stable release of Spares — a file-based spaced repetition system built for programmers.
+What will be 1.0.0, the initial stable release of Spares — a file-based spaced repetition system built for programmers.
 
 ### Core & Parsers
 - File-based plain-text notes with built-in parsers for **Markdown**, **Typst**, **LaTeX**, and **Markdown Language Tools** (Japanese/Chinese furigana/ruby readings and offline dictionary lookups), plus config-driven **custom parser variants** (`parser.config` with `{"base": "..."}`, own template directory, and sync across replicas).
