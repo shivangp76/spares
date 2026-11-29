@@ -24,14 +24,12 @@ use crate::Error;
 use crate::LibraryError;
 use crate::NoteErrorKind;
 use crate::api::note::update_notes;
-use crate::api::parser::get_parser_name;
 use crate::config::read_external_config;
 use crate::model::Note;
 use crate::model::NoteId;
 use crate::parsers::BackReveal;
 use crate::parsers::FrontConceal;
 use crate::parsers::Parseable;
-use crate::parsers::find_parser;
 use crate::parsers::image_occlusion::ConstructImageOcclusionType;
 use crate::parsers::image_occlusion::ImageOcclusionData;
 use crate::parsers::image_occlusion::ImageOcclusionEditorConfig;
@@ -235,8 +233,7 @@ async fn get_parser_for_id(
     parser_id: i64,
     all_parsers: &[fn() -> Box<dyn Parseable>],
 ) -> Result<Box<dyn Parseable>, Error> {
-    let parser_name = get_parser_name(db, parser_id).await?;
-    find_parser(&parser_name, all_parsers)
+    crate::parsers::find_parser_by_id(db, parser_id, all_parsers).await
 }
 
 /// Stores a new image occlusion and returns the block to insert into a note with the given parser.

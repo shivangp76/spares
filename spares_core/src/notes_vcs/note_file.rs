@@ -36,7 +36,7 @@ use crate::schema::note::LinkedNote;
 pub struct NoteFileContext {
     config: OnceLock<Option<SparesExternalConfig>>,
     /// `(template, body placeholder)` by parser name
-    templates: Mutex<HashMap<&'static str, Arc<(String, String)>>>,
+    templates: Mutex<HashMap<String, Arc<(String, String)>>>,
 }
 
 impl NoteFileContext {
@@ -58,7 +58,7 @@ impl NoteFileContext {
             return Ok(Arc::clone(template));
         }
         let template = Arc::new(parser.get_template_data(TemplateType::Note)?);
-        templates.insert(name, Arc::clone(&template));
+        templates.insert(name.to_string(), Arc::clone(&template));
         Ok(template)
     }
 }
@@ -563,6 +563,7 @@ mod tests {
                 &pool,
                 CreateParserRequest {
                     name: parser_name.to_string(),
+                    config: None,
                 },
                 false,
             )

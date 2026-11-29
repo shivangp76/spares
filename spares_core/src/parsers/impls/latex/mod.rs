@@ -109,7 +109,8 @@ impl Parseable for LatexParserNote {
             .replace(['{', '}'], "")
     }
 
-    fn get_parser_name(&self) -> &'static str {
+    #[expect(clippy::unnecessary_literal_bound)]
+    fn get_parser_name(&self) -> &str {
         "latex-note"
     }
 

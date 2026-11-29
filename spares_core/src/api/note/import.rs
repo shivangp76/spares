@@ -1031,6 +1031,7 @@ mod tests {
     async fn markdown(pool: &SqlitePool) {
         let request = CreateParserRequest {
             name: "markdown".to_string(),
+            config: None,
         };
         create_parser(pool, request, true).await.unwrap();
     }

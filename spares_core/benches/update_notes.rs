@@ -43,6 +43,7 @@ fn pool_and_notes(n: usize) -> (SqlitePool, Vec<NoteId>) {
             &pool,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             false,
         )

@@ -126,6 +126,7 @@ async fn a_laptop_syncs_with_its_upstream_as_a_device() {
             &collection.db,
             CreateParserRequest {
                 name: "markdown".to_string(),
+                config: None,
             },
             false,
         ))

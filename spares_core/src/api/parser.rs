@@ -16,7 +16,6 @@ use crate::model::EventType;
 use crate::model::NoteId;
 use crate::model::Parser;
 use crate::notes_vcs;
-use crate::parsers::find_parser;
 use crate::parsers::get_all_parsers;
 use crate::parsers::syntax::SyntaxExample;
 use crate::parsers::syntax::syntax_examples;
@@ -32,9 +31,12 @@ pub async fn create_parser(
     body: CreateParserRequest,
     log: bool,
 ) -> Result<ParserResponse, Error> {
+    let config = body.config.unwrap_or_else(crate::model::empty_json_object);
+    crate::parsers::validate_parser_config(&body.name, &config, &get_all_parsers())?;
     let payload = CreateParserPayload {
         id: None,
         name: body.name,
+        config,
     };
     create_parser_event(db, payload, log).await
 }
@@ -45,21 +47,25 @@ pub async fn create_parser_event(
     log: bool,
 ) -> Result<ParserResponse, Error> {
     let id: i64 = if let Some(id) = payload.id {
-        sqlx::query(r"INSERT INTO parser (id, name, usn) VALUES (?, ?, -1)")
+        sqlx::query(r"INSERT INTO parser (id, name, config, usn) VALUES (?, ?, ?, -1)")
             .bind(id)
             .bind(&payload.name)
+            .bind(&payload.config)
             .execute(db)
             .await
             .map_err(|e| Error::Sqlx { source: e })?;
         id
     } else {
         let id = next_id_in(db, IdTable::Parser).await?;
-        sqlx::query_scalar(r"INSERT INTO parser (id, name, usn) VALUES (?, ?, -1) RETURNING id")
-            .bind(id)
-            .bind(payload.name)
-            .fetch_one(db)
-            .await
-            .map_err(|e| Error::Sqlx { source: e })?
+        sqlx::query_scalar(
+            r"INSERT INTO parser (id, name, config, usn) VALUES (?, ?, ?, -1) RETURNING id",
+        )
+        .bind(id)
+        .bind(&payload.name)
+        .bind(&payload.config)
+        .fetch_one(db)
+        .await
+        .map_err(|e| Error::Sqlx { source: e })?
     };
     let parser: Parser = sqlx::query_as(r"SELECT * FROM parser WHERE id = ?")
         .bind(id)
@@ -74,6 +80,7 @@ pub async fn create_parser_event(
         let payload = CreateParserPayload {
             id: Some(parser.id),
             name: parser.name,
+            config: parser.config,
         };
         let _event_id = insert_events(
             db,
@@ -113,6 +120,7 @@ pub async fn update_parser_event(
 ) -> Result<ParserResponse, Error> {
     let body = UpdateParserRequest {
         name: payload.name.map(|t| t.after),
+        config: payload.config.map(|t| t.after),
     };
     update_parser(db, body, id, log).await
 }
@@ -154,8 +162,14 @@ async fn update_parser_inner(
         .name
         .clone()
         .unwrap_or_else(|| existing_parser.name.clone());
-    let _update_result = sqlx::query(r"UPDATE parser SET name = ? WHERE id = ?")
+    let new_config = body
+        .config
+        .clone()
+        .unwrap_or_else(|| existing_parser.config.clone());
+    crate::parsers::validate_parser_config(&new_name, &new_config, &get_all_parsers())?;
+    let _update_result = sqlx::query(r"UPDATE parser SET name = ?, config = ? WHERE id = ?")
         .bind(&new_name)
+        .bind(&new_config)
         .bind(id)
         .execute(db)
         .await
@@ -175,6 +189,10 @@ async fn update_parser_inner(
             name: body.name.map(|_| Transition {
                 before: existing_parser.name,
                 after: updated_parser.name,
+            }),
+            config: body.config.map(|_| Transition {
+                before: existing_parser.config,
+                after: updated_parser.config,
             }),
         };
         let _event_id = insert_events(
@@ -204,6 +222,7 @@ pub async fn delete_parser(db: &SqlitePool, id: i64, log: bool) -> Result<Option
     let payload = DeleteParserPayload {
         id: Some(parser.id),
         name: parser.name,
+        config: parser.config,
         note_ids,
     };
     delete_parser_event(db, payload, log).await
@@ -262,8 +281,7 @@ pub async fn list_parsers(
 /// How notes are written for the parser `id`, with the cards each example makes (see
 /// [`crate::parsers::syntax`]).
 pub async fn get_parser_syntax(db: &SqlitePool, id: i64) -> Result<Vec<SyntaxExample>, Error> {
-    let name = get_parser_name(db, id).await?;
-    let parser = find_parser(&name, &get_all_parsers())?;
+    let parser = crate::parsers::find_parser_by_id(db, id, &get_all_parsers()).await?;
     let external_config = read_external_config().ok();
     syntax_examples(
         parser.as_ref(),
@@ -278,6 +296,7 @@ pub(crate) mod tests {
     pub async fn create_parser_helper(pool: &SqlitePool, parser_name: &str) -> ParserResponse {
         let request = CreateParserRequest {
             name: parser_name.to_string(),
+            config: None,
         };
         let parser_res = create_parser(pool, request, true).await;
         assert!(parser_res.is_ok());
@@ -306,6 +325,7 @@ pub(crate) mod tests {
         // Create parser
         let request = CreateParserRequest {
             name: "Parser to get".to_string(),
+            config: None,
         };
         let parser_res = create_parser(&pool, request, true).await;
         assert!(parser_res.is_ok());
@@ -325,6 +345,7 @@ pub(crate) mod tests {
         // Create parser so it can be updated
         let request = CreateParserRequest {
             name: "To be updated".to_string(),
+            config: None,
         };
         let parser_res = create_parser(&pool, request, true).await;
         assert!(parser_res.is_ok());
@@ -334,6 +355,7 @@ pub(crate) mod tests {
         // Update parser
         let request = UpdateParserRequest {
             name: Some("Updated name".to_string()),
+            config: None,
         };
         let id = parser.id;
         let parser_res = update_parser(&pool, request, id, true).await;
@@ -352,7 +374,10 @@ pub(crate) mod tests {
 
         // Verify original value persists if field is not changed
         // Update parser
-        let request = UpdateParserRequest { name: None };
+        let request = UpdateParserRequest {
+            name: None,
+            config: None,
+        };
         let id = parser.id;
         let parser_res = update_parser(&pool, request, id, true).await;
         assert!(parser_res.is_ok());
@@ -365,6 +390,7 @@ pub(crate) mod tests {
         // Create parser so it can be deleted
         let request = CreateParserRequest {
             name: "To be deleted".to_string(),
+            config: None,
         };
         let parser_res = create_parser(&pool, request, true).await;
         assert!(parser_res.is_ok());
@@ -394,6 +420,7 @@ pub(crate) mod tests {
         // Create parsers
         let request = CreateParserRequest {
             name: "First parser to list".to_string(),
+            config: None,
         };
         let parser_res = create_parser(&pool, request, true).await;
         assert!(parser_res.is_ok());
@@ -402,6 +429,7 @@ pub(crate) mod tests {
 
         let request = CreateParserRequest {
             name: "Second parser to list".to_string(),
+            config: None,
         };
         let parser_res = create_parser(&pool, request, true).await;
         assert!(parser_res.is_ok());
@@ -439,6 +467,7 @@ pub(crate) mod tests {
             &pool,
             CreateParserRequest {
                 name: "logged".to_string(),
+                config: None,
             },
             true,
         )
@@ -454,6 +483,7 @@ pub(crate) mod tests {
             &pool,
             CreateParserRequest {
                 name: "not_logged".to_string(),
+                config: None,
             },
             false,
         )
@@ -470,6 +500,7 @@ pub(crate) mod tests {
             &pool,
             UpdateParserRequest {
                 name: Some("updated".to_string()),
+                config: None,
             },
             p.id,
             true,
@@ -483,9 +514,17 @@ pub(crate) mod tests {
     async fn parser_update_does_not_log_when_log_false(pool: SqlitePool) {
         let p = create_parser_helper(&pool, "to_update").await;
         let n_before = event_count(&pool).await;
-        let _ = update_parser(&pool, UpdateParserRequest { name: None }, p.id, false)
-            .await
-            .unwrap();
+        let _ = update_parser(
+            &pool,
+            UpdateParserRequest {
+                name: None,
+                config: None,
+            },
+            p.id,
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(event_count(&pool).await, n_before);
     }
 
@@ -512,6 +551,7 @@ pub(crate) mod tests {
         let payload = DeleteParserPayload {
             id: Some(p.id),
             name: p.name.clone(),
+            config: p.config.clone(),
             note_ids: vec![],
         };
         delete_parser_event(&pool, payload, false).await.unwrap();
@@ -519,6 +559,48 @@ pub(crate) mod tests {
             event_count(&pool).await,
             n_before,
             "apply_event path must not log"
+        );
+    }
+
+    #[sqlx::test]
+    async fn custom_variant_parser_resolves_and_creates_notes(pool: SqlitePool) {
+        let custom = create_parser(
+            &pool,
+            CreateParserRequest {
+                name: "markdown-chem".to_string(),
+                config: Some(serde_json::json!({ "base": "markdown" })),
+            },
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(custom.config, serde_json::json!({ "base": "markdown" }));
+
+        let resolved =
+            crate::parsers::find_parser_in_db(&pool, "markdown-chem", &get_all_parsers())
+                .await
+                .unwrap();
+        assert_eq!(resolved.get_parser_name(), "markdown-chem");
+        assert_eq!(resolved.file_extension(), "md");
+        assert!(
+            resolved
+                .template_filepath(crate::parsers::TemplateType::Note)
+                .to_string_lossy()
+                .contains("markdown-chem/templates/note_template.md")
+        );
+
+        // Invalid base parser is rejected.
+        assert!(
+            create_parser(
+                &pool,
+                CreateParserRequest {
+                    name: "bad-variant".to_string(),
+                    config: Some(serde_json::json!({ "base": "nonexistent" })),
+                },
+                false,
+            )
+            .await
+            .is_err()
         );
     }
 }

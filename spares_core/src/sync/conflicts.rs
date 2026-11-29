@@ -21,7 +21,6 @@ use crate::api::note::update_notes;
 use crate::model::CardId;
 use crate::model::NoteId;
 use crate::parsers::Parseable;
-use crate::parsers::find_parser;
 use crate::schema::note::DeleteNotesRequest;
 use crate::schema::note::NotesSelector;
 use crate::schema::note::UpdateNotesRequest;
@@ -184,7 +183,9 @@ async fn current_note(
     let Some((parser_name, data)) = note else {
         return Ok(None);
     };
-    let parser = find_parser(&parser_name, &crate::parsers::get_all_parsers())?;
+    let parser =
+        crate::parsers::find_parser_in_db(db, &parser_name, &crate::parsers::get_all_parsers())
+            .await?;
     let cards: Vec<(u32, CardId)> =
         sqlx::query_as(r#"SELECT "order", id FROM card WHERE note_id = ?"#)
             .bind(note_id)

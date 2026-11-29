@@ -35,10 +35,8 @@ use crate::api::image_occlusion::HASH_LENGTH;
 use crate::api::image_occlusion::image_extension;
 use crate::api::image_occlusion::other_error;
 use crate::api::image_occlusion::sanitized_stem;
-use crate::api::parser::get_parser_name;
 use crate::config::get_media_dir;
 use crate::parsers::Parseable;
-use crate::parsers::find_parser;
 use crate::platform::create_dir_all;
 use crate::platform::is_file;
 use crate::platform::rename;
@@ -95,7 +93,7 @@ pub async fn create_image(
     image_filename: &str,
     all_parsers: &[fn() -> Box<dyn Parseable>],
 ) -> Result<CreateImageResponse, Error> {
-    let parser = find_parser(&get_parser_name(db, parser_id).await?, all_parsers)?;
+    let parser = crate::parsers::find_parser_by_id(db, parser_id, all_parsers).await?;
     let path = store_image(image, image_filename)?;
     let snippet = parser.construct_image(&path);
     Ok(CreateImageResponse { path, snippet })
@@ -448,9 +446,10 @@ mod tests {
                 "{parser_name}: {}",
                 created.snippet
             );
-            let (cloze_start, cloze_end) = find_parser(parser_name, &get_all_parsers())
-                .unwrap()
-                .construct_cloze("");
+            let (cloze_start, cloze_end) =
+                crate::parsers::find_parser(parser_name, &get_all_parsers())
+                    .unwrap()
+                    .construct_cloze("");
             create_notes(
                 &pool,
                 CreateNotesRequest {

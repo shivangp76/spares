@@ -34,7 +34,6 @@ use crate::model::TagId;
 use crate::notes_vcs;
 use crate::parsers::Parseable;
 use crate::parsers::RenderOutputDirectoryType;
-use crate::parsers::find_parser;
 use crate::parsers::generate_files::CardSide;
 use crate::parsers::generate_files::RenderOutputType;
 use crate::parsers::get_output_raw_dir;
@@ -161,6 +160,7 @@ pub fn delete_output_files(
     Ok(())
 }
 
+#[expect(clippy::too_many_lines)]
 pub async fn delete_notes(
     db: &SqlitePool,
     body: DeleteNotesRequest,
@@ -256,7 +256,9 @@ pub async fn delete_notes(
     let deleted: Result<(), Error> = async {
         for (parser_id, notes) in grouped_note_data {
             let parser_response = get_parser(db, parser_id).await?;
-            let parser = find_parser(parser_response.name.as_str(), all_parsers)?;
+            let parser =
+                crate::parsers::find_parser_in_db(db, parser_response.name.as_str(), all_parsers)
+                    .await?;
             for (note_id, card_snapshots) in notes {
                 commit_paths.push(notes_vcs::note_rel_path(parser.as_ref(), note_id));
                 let card_orders: Vec<usize> =

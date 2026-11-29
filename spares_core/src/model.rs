@@ -470,10 +470,18 @@ pub struct CardTag {
     pub tag_id: TagId,
 }
 
+pub(crate) fn empty_json_object() -> Value {
+    Value::Object(Map::new())
+}
+
 #[derive(Clone, Debug, Deserialize, FromRow, Serialize)]
 pub struct Parser {
     pub id: i64,
-    pub name: String, // NOTE: name matches that in `src/parsers/mod.rs::get_parser()`
+    pub name: String, // NOTE: name matches that in `src/parsers/mod.rs::get_parser()` or a custom variant configured in `config`
+    /// Extensible JSON configuration for config-driven custom parser variants (e.g.
+    /// `{"base": "latex-note"}`). `{}` for built-in parsers.
+    #[serde(default = "empty_json_object")]
+    pub config: Value,
 }
 
 /// This contains a row for every review ever done, plus a marker row for each action that changes

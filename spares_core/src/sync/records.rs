@@ -24,6 +24,8 @@ use crate::model::TagId;
 pub struct ParserRecord {
     pub id: i64,
     pub name: String,
+    #[serde(default = "crate::model::empty_json_object")]
+    pub config: Value,
 }
 
 fn default_reschedule() -> i64 {
@@ -217,7 +219,7 @@ pub(crate) async fn read_parsers(
     selection: Selection,
 ) -> Result<Vec<ParserRecord>, Error> {
     sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT id, name FROM parser WHERE {} ORDER BY id",
+        "SELECT id, name, config FROM parser WHERE {} ORDER BY id",
         selection.condition()
     )))
     .fetch_all(&mut *conn)
@@ -464,7 +466,7 @@ pub(crate) async fn read_parser(
     conn: &mut SqliteConnection,
     id: i64,
 ) -> Result<Option<ParserRecord>, Error> {
-    sqlx::query_as("SELECT id, name FROM parser WHERE id = ?")
+    sqlx::query_as("SELECT id, name, config FROM parser WHERE id = ?")
         .bind(id)
         .fetch_optional(&mut *conn)
         .await

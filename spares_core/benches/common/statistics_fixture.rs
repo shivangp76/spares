@@ -49,6 +49,7 @@ pub async fn fill(path: &Path) {
         &pool,
         CreateParserRequest {
             name: "markdown".to_string(),
+            config: None,
         },
         false,
     )

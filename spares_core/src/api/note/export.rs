@@ -32,7 +32,6 @@ use crate::parsers::ConstructFileDataType;
 use crate::parsers::NoteImportAction;
 use crate::parsers::Parseable;
 use crate::parsers::TemplateType;
-use crate::parsers::find_parser;
 use crate::parsers::generate_files::GenerateNoteFilesRequest;
 use crate::parsers::remove_cloze_uid_from_note_data;
 use crate::schema::note::ExportNotesRequest;
@@ -106,7 +105,9 @@ pub async fn export_notes(
                 private_notes_left_out += 1;
                 continue;
             }
-            let parser = find_parser(&render_note_data.parser_name, all_parsers)?;
+            let parser =
+                crate::parsers::find_parser_in_db(db, &render_note_data.parser_name, all_parsers)
+                    .await?;
             to_share(parser.as_ref(), request, config, &mut media)?
         } else {
             request
@@ -119,7 +120,7 @@ pub async fn export_notes(
 
     let mut ext_counts: HashMap<&str, usize> = HashMap::new();
     for parser_name in grouped_requests.keys() {
-        let parser = find_parser(parser_name, all_parsers)?;
+        let parser = crate::parsers::find_parser_in_db(db, parser_name, all_parsers).await?;
         *ext_counts.entry(parser.file_extension()).or_default() += 1;
     }
 
@@ -129,7 +130,7 @@ pub async fn export_notes(
             .iter()
             .map(|r| (ConstructFileDataType::Note, r))
             .collect();
-        let parser = find_parser(parser_name, all_parsers)?;
+        let parser = crate::parsers::find_parser_in_db(db, parser_name, all_parsers).await?;
         // Only whether the action is an update matters here, not its note id.
         let action = if share {
             NoteImportAction::Add

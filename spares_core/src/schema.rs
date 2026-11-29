@@ -26,18 +26,24 @@ pub mod parser {
     #[derive(Debug, Deserialize, Serialize)]
     pub struct CreateParserRequest {
         pub name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub config: Option<serde_json::Value>,
     }
 
     #[derive(Debug, Deserialize, Serialize)]
     pub struct UpdateParserRequest {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub config: Option<serde_json::Value>,
     }
 
     #[derive(Debug, Deserialize, Serialize)]
     pub struct ParserResponse {
         pub id: i64,
         pub name: String,
+        #[serde(default = "crate::model::empty_json_object")]
+        pub config: serde_json::Value,
     }
 
     impl ParserResponse {
@@ -45,6 +51,7 @@ pub mod parser {
             Self {
                 id: parser.id,
                 name: parser.name.clone(),
+                config: parser.config.clone(),
             }
         }
     }

@@ -152,12 +152,9 @@ impl HostConfig {
                 "`public_url` must start with http:// or https://, not {url}"
             ));
         }
-        let parsers: Vec<&str> = spares_core::parsers::get_all_parsers()
-            .iter()
-            .map(|parser| parser().get_parser_name())
-            .collect();
+        let parsers = spares_core::parsers::parser_names();
         for (parser, dir) in &config.render.copy_notes_to {
-            if !parsers.contains(&parser.as_str()) {
+            if !parsers.contains(parser) {
                 return Err(format!(
                     "`render.copy_notes_to` names {parser}, which is not one of {}",
                     parsers.join(", ")

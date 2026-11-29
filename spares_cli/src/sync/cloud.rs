@@ -521,7 +521,7 @@ fn parser_rendered_dirs(parser: &dyn Parseable) -> [PathBuf; 2] {
 /// The notes of each parser the server renders, by parser name.
 async fn server_rendered_note_ids(
     database: &Path,
-) -> Result<HashMap<&'static str, HashSet<NoteId>>, String> {
+) -> Result<HashMap<String, HashSet<NoteId>>, String> {
     let mut connection = SqliteConnectOptions::new()
         .filename(database)
         .read_only(true)
@@ -534,8 +534,8 @@ async fn server_rendered_note_ids(
     .fetch_all(&mut connection)
     .await
     .map_err(|e| format!("Failed to read notes from {}: {e}", database.display()))?;
-    let mut note_ids: HashMap<&'static str, HashSet<NoteId>> = server_rendered_parsers()
-        .map(|parser| (parser.get_parser_name(), HashSet::new()))
+    let mut note_ids: HashMap<String, HashSet<NoteId>> = server_rendered_parsers()
+        .map(|parser| (parser.get_parser_name().to_string(), HashSet::new()))
         .collect();
     for (note_id, parser_name) in rows {
         if let Some(ids) = note_ids.get_mut(parser_name.as_str()) {
@@ -569,7 +569,7 @@ fn dir_source(dir: &Path) -> Result<String, String> {
 fn sync_rendered_files(
     remote_host: &str,
     files_dir: &Path,
-    note_ids: &HashMap<&'static str, HashSet<NoteId>>,
+    note_ids: &HashMap<String, HashSet<NoteId>>,
     parsers: &[String],
 ) -> Result<(), String> {
     // Rendered files can share a directory with other files (`aux/`, files rendered outside

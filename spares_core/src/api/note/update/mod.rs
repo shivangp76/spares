@@ -61,16 +61,35 @@ mod tags;
 
 pub use event::update_notes_event;
 
+enum ParserEntry {
+    Builtin(fn() -> Box<dyn Parseable>),
+    Variant {
+        name: String,
+        base: fn() -> Box<dyn Parseable>,
+    },
+}
+
+impl ParserEntry {
+    fn build(&self) -> Box<dyn Parseable> {
+        match self {
+            Self::Builtin(f) => f(),
+            Self::Variant { name, base } => {
+                Box::new(crate::parsers::VariantParser::new(name.clone(), base()))
+            }
+        }
+    }
+}
+
 fn get_parser_only(
     parser_name: &str,
-    parser_factories: &HashMap<&'static str, fn() -> Box<dyn Parseable>>,
+    parser_factories: &HashMap<String, ParserEntry>,
 ) -> Result<Box<dyn Parseable>, Error> {
     parser_factories
         .get(parser_name)
         .ok_or(Error::Library(LibraryError::Parser(
             ParserErrorKind::NotFound(parser_name.to_string()),
         )))
-        .map(|f| f())
+        .map(ParserEntry::build)
 }
 
 /// Per-note parsed state computed in Phase 2a (before the transaction begins, so the `SQLite`
@@ -141,7 +160,7 @@ fn build_update_note_payload(
 fn get_parser_and_cards(
     parser_name: &str,
     note_data: &str,
-    parser_factories: &HashMap<&'static str, fn() -> Box<dyn Parseable>>,
+    parser_factories: &HashMap<String, ParserEntry>,
 ) -> Result<(Box<dyn Parseable>, Vec<CardData>), Error> {
     let parser = get_parser_only(parser_name, parser_factories)?;
     // As it is: the files the old text names stay where they are, for its cards and its undo
@@ -301,21 +320,41 @@ async fn update_notes_uncommitted(
 
     // ---- Phase 1: Batch pre-fetches ----
 
-    let all_parser_rows: Vec<(i64, String)> = sqlx::query_as(r"SELECT id, name FROM parser")
-        .fetch_all(db)
-        .await
-        .map_err(|e| Error::Sqlx { source: e })?;
+    let all_parser_rows: Vec<crate::model::Parser> =
+        sqlx::query_as(r"SELECT id, name, config FROM parser")
+            .fetch_all(db)
+            .await
+            .map_err(|e| Error::Sqlx { source: e })?;
     let parser_name_map: HashMap<i64, &str> = all_parser_rows
         .iter()
-        .map(|(id, name)| (*id, name.as_str()))
+        .map(|p| (p.id, p.name.as_str()))
         .collect();
-    // Build a name→factory map so we construct each parser at most once per call. Each factory
-    // is invoked once here only to extract its static name, so parser constructors must be cheap
-    // (no I/O or expensive setup).
-    let parser_factories: HashMap<&'static str, fn() -> Box<dyn Parseable>> = all_parsers
+    // Build a name→factory map for built-ins plus any config-driven custom variants in `parser`.
+    let mut parser_factories: HashMap<String, ParserEntry> = all_parsers
         .iter()
-        .map(|f| ((*f)().get_parser_name(), *f))
+        .map(|f| {
+            (
+                (*f)().get_parser_name().to_string(),
+                ParserEntry::Builtin(*f),
+            )
+        })
         .collect();
+    for row in &all_parser_rows {
+        if parser_factories.contains_key(&row.name) {
+            continue;
+        }
+        if let Some(base_name) = row.config.get("base").and_then(Value::as_str)
+            && let Some(ParserEntry::Builtin(base)) = parser_factories.get(base_name)
+        {
+            parser_factories.insert(
+                row.name.clone(),
+                ParserEntry::Variant {
+                    name: row.name.clone(),
+                    base: *base,
+                },
+            );
+        }
+    }
 
     let existing_filtered_tag_names: Vec<String> =
         sqlx::query_scalar(r"SELECT name FROM tag WHERE query IS NOT NULL")
@@ -1044,7 +1083,7 @@ async fn generate_updated_note_files(
     db: &SqlitePool,
     parse_note_requests: Vec<(i64, GenerateNoteFilesRequest)>,
     parser_name_map: &HashMap<i64, &str>,
-    parser_factories: &HashMap<&'static str, fn() -> Box<dyn Parseable>>,
+    parser_factories: &HashMap<String, ParserEntry>,
     precomputed_cards: &HashMap<NoteId, Vec<CardData>>,
     external_config: Option<&SparesExternalConfig>,
     commit_paths: &mut Vec<PathBuf>,
