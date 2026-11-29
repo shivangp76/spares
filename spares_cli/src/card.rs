@@ -115,15 +115,18 @@ pub(crate) async fn handle(
             let response = ensure_ok(response).await?;
             let update_response: UpdateCardsResponse =
                 response.json().await.map_err(|e| miette!("{}", e))?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&update_response.cards).unwrap()
-            );
+            let items: Vec<crate::json_output::CardJson> = update_response
+                .cards
+                .into_iter()
+                .map(|c| crate::json_output::CardJson::from_response(c, None, base_url))
+                .collect();
+            crate::json_output::print_json(&items);
         }
         CardCommands::Get {
             id,
             note_id,
             output_format: _,
+            json: _,
         } => {
             let url = if let Some(id) = id {
                 format!("{}/api/cards/{}", base_url, id)
@@ -142,6 +145,14 @@ pub(crate) async fn handle(
                 let card_response: CardResponse =
                     response.json().await.map_err(|e| miette!("{}", e))?;
                 let note = fetch_note_opt(card_response.note_id, base_url, client).await;
+                if let Some(n) = note.as_ref() {
+                    crate::utils::ensure_cli_parser_variants_for(
+                        client,
+                        base_url,
+                        [n.parser_name.as_str()],
+                    )
+                    .await;
+                }
                 crate::json_output::print_json(&crate::json_output::CardJson::from_response(
                     card_response,
                     note.as_ref(),
@@ -154,6 +165,14 @@ pub(crate) async fn handle(
                     Some(nid) => fetch_note_opt(nid, base_url, client).await,
                     None => None,
                 };
+                if let Some(n) = note.as_ref() {
+                    crate::utils::ensure_cli_parser_variants_for(
+                        client,
+                        base_url,
+                        [n.parser_name.as_str()],
+                    )
+                    .await;
+                }
                 let items: Vec<crate::json_output::CardJson> = card_responses
                     .into_iter()
                     .map(|c| {
@@ -167,6 +186,7 @@ pub(crate) async fn handle(
             page,
             limit,
             output_format: _,
+            json: _,
         } => {
             let url = format!("{}/api/cards", base_url);
             let response = client
@@ -184,20 +204,30 @@ pub(crate) async fn handle(
                 .collect();
             crate::json_output::print_json(&items);
         }
-        CardCommands::Reviews { id, json } => {
-            if json {
+        CardCommands::Reviews {
+            id,
+            json,
+            output_format,
+        } => {
+            if json || output_format.is_some() {
                 let entries = fetch_card_reviews(id, base_url, client)
                     .await
                     .map_err(|e| miette!("{}", e))?;
-                println!("{}", serde_json::to_string_pretty(&entries).unwrap());
+                let items: Vec<crate::json_output::CardReviewEntryJson> =
+                    entries.into_iter().map(Into::into).collect();
+                crate::json_output::print_json(&items);
             } else {
                 print_card_info(id, base_url, client)
                     .await
                     .map_err(|e| miette!("{}", e))?;
             }
         }
-        CardCommands::History { weeks, json } => {
-            print_history(weeks, json, base_url, client).await?;
+        CardCommands::History {
+            weeks,
+            json,
+            output_format,
+        } => {
+            print_history(weeks, json || output_format.is_some(), base_url, client).await?;
         }
         CardCommands::View(view_args) => {
             view_cards(view_args, base_url, client)
@@ -381,7 +411,12 @@ pub(crate) async fn handle(
                 let forget_response = forget_card(card_id, base_url, client)
                     .await
                     .map_err(|e| miette!("{}", e))?;
-                println!("Forgot card: {:#?}", forget_response.card);
+                println!(
+                    "Forgot card {} (note {}, order {}).",
+                    forget_response.card.id,
+                    forget_response.card.note_id.letters(),
+                    forget_response.card.order
+                );
             }
         }
         CardCommands::Unbury { query } => {
@@ -396,7 +431,11 @@ pub(crate) async fn handle(
             let _ = ensure_ok(response).await?;
             println!("Done");
         }
-        CardCommands::Leeches { scheduler_name } => {
+        CardCommands::Leeches {
+            scheduler_name,
+            output_format: _,
+            json: _,
+        } => {
             let url = format!("{}/api/cards/leeches", base_url);
             let req = GetLeechesRequest { scheduler_name };
             let response = client
@@ -408,7 +447,11 @@ pub(crate) async fn handle(
             let response = ensure_ok(response).await?;
             let card_responses: Vec<CardResponse> =
                 response.json().await.map_err(|e| miette!("{}", e))?;
-            println!("{}", serde_json::to_string_pretty(&card_responses).unwrap());
+            let items: Vec<crate::json_output::CardJson> = card_responses
+                .into_iter()
+                .map(|c| crate::json_output::CardJson::from_response(c, None, base_url))
+                .collect();
+            crate::json_output::print_json(&items);
         }
         CardCommands::Statistics(args) => {
             print_statistics(args, base_url, client).await?;
@@ -591,7 +634,9 @@ async fn schedule_break(args: BreakArgs, base_url: &str, client: &Client) -> Res
     // Placement draws at random, so the moves can differ a little from the preview.
     println!("{}", describe_break(&done, false));
     if let Some(id) = done.event_id {
-        println!("`spares event undo {id}` puts the cards back, but leaves the easy days.");
+        println!(
+            "`spares event undo --event-id {id}` puts the cards back, but leaves the easy days."
+        );
     }
     Ok(())
 }
@@ -652,7 +697,7 @@ fn print_rescheduled(event_id: Option<i64>) {
     match event_id {
         // An automatic event: a plain `spares event undo` skips it
         Some(id) => println!(
-            "Rescheduled all cards. `spares event undo {id}` restores their previous schedule."
+            "Rescheduled all cards. `spares event undo --event-id {id}` restores their previous schedule."
         ),
         None => println!("Rescheduled all cards. None of them changed."),
     }
@@ -687,7 +732,7 @@ fn print_optimize_response(response: &OptimizeResponse, apply: bool) {
         println!("Saved the optimized parameters to the config, and rescheduled all cards.");
         if let Some(id) = response.event_id {
             println!(
-                "`spares event undo {id}` puts back the previous parameters and the cards' schedule."
+                "`spares event undo --event-id {id}` puts back the previous parameters and the cards' schedule."
             );
         }
     } else if !better {

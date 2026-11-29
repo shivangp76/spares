@@ -67,15 +67,31 @@ enum Commands {
 }
 
 fn find_frontend_dir() -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("SPARES_FRONTEND_DIR") {
+    if let Some(dir) = std::env::var_os("SPARES_FRONTEND_SRC_DIR") {
         let path = PathBuf::from(dir);
         if path.join("package.json").is_file() {
             return Ok(path);
         }
         return Err(format!(
-            "SPARES_FRONTEND_DIR ({}) does not contain package.json",
+            "SPARES_FRONTEND_SRC_DIR ({}) does not contain package.json",
             path.display()
         ));
+    }
+    if let Some(dir) = std::env::var_os("SPARES_FRONTEND_DIR") {
+        let path = PathBuf::from(dir);
+        if path.join("package.json").is_file() {
+            return Ok(path);
+        }
+        // `SPARES_FRONTEND_DIR` is also used by `spares_server` to point to the built `dist/`
+        // directory (which has `index.html`, not `package.json`). Fall through to source checkout
+        // lookup in that case instead of failing.
+        if !path.join("index.html").is_file() {
+            return Err(format!(
+                "SPARES_FRONTEND_DIR ({}) does not contain package.json (for the frontend source \
+                 checkout, set SPARES_FRONTEND_SRC_DIR)",
+                path.display()
+            ));
+        }
     }
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("frontend");
     if manifest_dir.join("package.json").is_file() {
@@ -89,7 +105,7 @@ fn find_frontend_dir() -> Result<PathBuf, String> {
     }
     Err(
         "Could not locate the spares frontend directory. Run from a spares source checkout or \
-         set SPARES_FRONTEND_DIR to the path of `spares_frontend/frontend`."
+         set SPARES_FRONTEND_SRC_DIR to the path of `spares_frontend/frontend`."
             .to_string(),
     )
 }

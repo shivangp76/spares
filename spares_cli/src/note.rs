@@ -76,7 +76,21 @@ pub(crate) async fn handle(
                 .map_err(|e| miette!("{}", e))?;
             let response = ensure_ok(response).await?;
             let response: NotesResponse = response.json().await.map_err(|e| miette!("{}", e))?;
-            println!("{}", serde_json::to_string_pretty(&response).unwrap());
+            crate::utils::ensure_cli_parser_variants_for(
+                client,
+                base_url,
+                response.notes.iter().map(|n| n.parser_name.as_str()),
+            )
+            .await;
+            let notes: Vec<crate::json_output::NoteJson> = response
+                .notes
+                .into_iter()
+                .map(|n| crate::json_output::NoteJson::from_response(n, base_url))
+                .collect();
+            crate::json_output::print_json(&crate::json_output::NotesCreatedJson {
+                notes,
+                event_id: response.event_id,
+            });
         }
         NoteCommands::Edit {
             selector,
@@ -137,10 +151,18 @@ pub(crate) async fn handle(
             let response = ensure_ok(response).await?;
             let update_response: UpdateNotesResponse =
                 response.json().await.map_err(|e| miette!("{}", e))?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&update_response.notes).unwrap()
-            );
+            crate::utils::ensure_cli_parser_variants_for(
+                client,
+                base_url,
+                update_response.notes.iter().map(|n| n.parser_name.as_str()),
+            )
+            .await;
+            let items: Vec<crate::json_output::NoteJson> = update_response
+                .notes
+                .into_iter()
+                .map(|n| crate::json_output::NoteJson::from_response(n, base_url))
+                .collect();
+            crate::json_output::print_json(&items);
         }
         NoteCommands::Delete { selector } => {
             let selector = selector
@@ -160,6 +182,7 @@ pub(crate) async fn handle(
         NoteCommands::Get {
             id,
             output_format: _,
+            json: _,
         } => {
             let url = format!("{}/api/notes/{}", base_url, id.packed());
             let response = client
@@ -170,6 +193,12 @@ pub(crate) async fn handle(
             let response = ensure_ok(response).await?;
             let note_response: NoteResponse =
                 response.json().await.map_err(|e| miette!("{}", e))?;
+            crate::utils::ensure_cli_parser_variants_for(
+                client,
+                base_url,
+                [note_response.parser_name.as_str()],
+            )
+            .await;
             crate::json_output::print_json(&crate::json_output::NoteJson::from_response(
                 note_response,
                 base_url,
@@ -180,6 +209,7 @@ pub(crate) async fn handle(
             limit,
             graph,
             output_format: _,
+            json: _,
         } => {
             let url = format!("{}/api/notes", base_url);
             let response = client
@@ -194,6 +224,12 @@ pub(crate) async fn handle(
             if graph {
                 chart(note_responses);
             } else {
+                crate::utils::ensure_cli_parser_variants_for(
+                    client,
+                    base_url,
+                    note_responses.iter().map(|n| n.parser_name.as_str()),
+                )
+                .await;
                 let items: Vec<crate::json_output::NoteJson> = note_responses
                     .into_iter()
                     .map(|n| crate::json_output::NoteJson::from_response(n, base_url))
