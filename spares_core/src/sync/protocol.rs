@@ -92,6 +92,10 @@ pub struct MetaResponse {
     pub empty: bool,
     /// The usn the asking replica last synced at, as the server recorded it.
     pub client_last_usn: Option<i64>,
+    /// Optional additive capabilities advertised by the server (e.g. for `1.x` feature detection
+    /// without bumping [`SYNC_PROTOCOL_VERSION`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
 }
 
 /// `POST /api/sync/pull`

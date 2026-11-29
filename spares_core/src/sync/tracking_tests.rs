@@ -416,3 +416,86 @@ async fn applying_turns_tracking_off(pool: SqlitePool) {
         .unwrap();
     assert_eq!(usn(&pool, "note", note_id.packed()).await, -1);
 }
+
+#[sqlx::test]
+async fn sync_received_tracks_card_flag_and_parser_config_updates(pool: SqlitePool) {
+    let note_id = create_note(&pool, "Hello {{ world }}", &[]).await;
+    let parser_id: i64 = sqlx::query_scalar("SELECT parser_id FROM note WHERE id = ?")
+        .bind(note_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let card_id: i64 = sqlx::query_scalar("SELECT id FROM card WHERE note_id = ?")
+        .bind(note_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    stamp_all(&pool, 5).await;
+    sqlx::query("DELETE FROM sync_received")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Synced flag-only card update and config-only parser update must record sync_received.
+    let mut tx = pool.begin().await.unwrap();
+    set_applying(&mut tx, true).await.unwrap();
+    sqlx::query("UPDATE card SET flag = 3 WHERE id = ?")
+        .bind(card_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(r#"UPDATE parser SET config = '{"extra":true}' WHERE id = ?"#)
+        .bind(parser_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    set_applying(&mut tx, false).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let received: Vec<(String, i64)> =
+        sqlx::query_as("SELECT kind, oid FROM sync_received ORDER BY kind, oid")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert!(
+        received.contains(&("card".to_string(), card_id)),
+        "{received:?}"
+    );
+    assert!(
+        received.contains(&("parser".to_string(), parser_id)),
+        "{received:?}"
+    );
+}
+
+#[sqlx::test]
+async fn relaxed_constraints_accept_future_kinds_and_relations(pool: SqlitePool) {
+    let note_id = create_note(&pool, "Hello {{ world }}", &[]).await;
+    // Future grave & sync_base entity kinds
+    sqlx::query("INSERT INTO grave (oid, kind, usn) VALUES (1, 'future_entity', -1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO sync_base (kind, oid, snapshot) VALUES ('future_entity', 1, '{}')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Future link relation (e.g. DerivedFrom = 3)
+    sqlx::query(
+        "INSERT INTO note_link (id, parent_note_id, linked_note_id, \"order\", searched_keyword, \
+         matched_keyword, score, relation) VALUES (999, ?, NULL, 0, 'src', NULL, NULL, 3)",
+    )
+    .bind(note_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Future review_log kind in reserved range with rating
+    sqlx::query(
+        "INSERT INTO review_log (id, card_id, reviewed_at, kind, rating, scheduler_name, \
+         scheduled_time, recall_duration, rate_duration, previous_state, tag_id, custom_data, \
+         usn, previous_interval) VALUES (999, NULL, 1700000000, 2, 3, 'fsrs', NULL, NULL, NULL, \
+         0, NULL, '{}', -1, NULL)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+}

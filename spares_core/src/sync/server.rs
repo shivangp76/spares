@@ -102,6 +102,7 @@ pub async fn meta(db: &SqlitePool, client_replica: Option<u8>) -> Result<MetaRes
         protocol_version: super::protocol::SYNC_PROTOCOL_VERSION,
         empty,
         client_last_usn,
+        capabilities: Vec::new(),
     })
 }
 
