@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -106,6 +107,52 @@ const TYPST_COMPILER_CDN_URL = DEMO
     }/pkg/typst_ts_web_compiler_bg.wasm`
   : null;
 
+/** The output of `command`, or null if it fails (no git, or not in a checkout). */
+function tryRun(command: string, args: string[]): string | null {
+  const result = spawnSync(command, args, { encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() || null : null;
+}
+
+/** What the demo's Settings shows of the sources it was built from (src/components/DemoVersion.tsx):
+    the commit (`GITHUB_SHA` in CI, else git's `HEAD`, else jj's last non-empty commit, as in a jj
+    workspace with no git), its date, the crates' version and when it was built. */
+function demoBuildInfo() {
+  const commit =
+    process.env.GITHUB_SHA
+    ?? tryRun("git", ["rev-parse", "HEAD"])
+    ?? tryRun("jj", [
+      "log",
+      "--ignore-working-copy",
+      "--no-graph",
+      "-r",
+      "latest(::@ & ~empty())",
+      "-T",
+      "commit_id",
+    ]);
+  const committed = commit
+    ? (tryRun("git", ["show", "-s", "--format=%cI", commit])
+      ?? tryRun("jj", [
+        "log",
+        "--ignore-working-copy",
+        "--no-graph",
+        "-r",
+        commit,
+        "-T",
+        'committer.timestamp().format("%+")',
+      ]))
+    : null;
+  const cargo = readFileSync(
+    fileURLToPath(new URL("../../spares_server/Cargo.toml", import.meta.url)),
+    "utf8",
+  );
+  return {
+    commit,
+    committed,
+    version: /^version\s*=\s*"([^"]+)"/m.exec(cargo)?.[1] ?? null,
+    built: new Date().toISOString(),
+  };
+}
+
 const DEMO_TYPES: Record<string, string> = {
   ...IMAGE_TYPES,
   ".html": "text/html",
@@ -113,6 +160,15 @@ const DEMO_TYPES: Record<string, string> = {
   ".sqlite": "application/vnd.sqlite3",
   ".pdf": "application/pdf",
 };
+
+/** Names the demo's tab "Spares Demo" before the app sets it (see src/components/PageTitle.tsx). */
+function demoTitle(): Plugin {
+  return {
+    name: "demo-title",
+    transformIndexHtml: (html) =>
+      DEMO ? html.replace("<title>Spares</title>", "<title>Spares Demo</title>") : html,
+  };
+}
 
 /** In the demo's dev server (`bun demo/run.ts --dev`), serves a collection that demo/build.ts
     made at `<base>demo/`, where src/local/demo.ts fetches it, as the demo build has it.
@@ -375,6 +431,7 @@ export default defineConfig({
   cacheDir: DEMO ? "node_modules/.vite-demo" : undefined,
   define: {
     __TYPST_COMPILER_CDN_URL__: JSON.stringify(TYPST_COMPILER_CDN_URL),
+    __DEMO_BUILD__: JSON.stringify(DEMO ? demoBuildInfo() : null),
   },
   optimizeDeps: {
     exclude: ["@myriaddreamin/typst.ts", "@myriaddreamin/typst-ts-renderer"],
@@ -427,6 +484,7 @@ export default defineConfig({
     precompress(),
     imageOcclusionEditorConfig(),
     demoCollection(),
+    demoTitle(),
     {
       name: "html-import-transformer",
       transform(code, id) {

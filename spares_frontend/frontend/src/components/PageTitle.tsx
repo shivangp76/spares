@@ -1,10 +1,12 @@
 import { useEffect } from "react";
 
-const APP_NAME = "Spares";
+import { DEMO } from "../demo";
+
+const APP_NAME = DEMO ? "Spares Demo" : "Spares";
 
 /**
  * A page's title, with what the page is for under it when there is a `description`. Also names the
- * browser tab and history entry after the page, as "Notes · Spares".
+ * browser tab and history entry after the page, as "Notes · Spares" ("Notes · Spares Demo" in the demo).
  */
 export default function PageTitle({
   children,
@@ -24,7 +26,10 @@ export default function PageTitle({
 
   return (
     <>
-      <h2 className="page-title" style={style}>
+      <h2
+        className="page-title"
+        style={style}
+      >
         {children}
       </h2>
       {description && <p className="page-description">{description}</p>}
