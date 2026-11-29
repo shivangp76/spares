@@ -102,7 +102,6 @@ use crate::parsers::RenderOutputDirectoryType;
 use crate::parsers::audio::card_audio;
 use crate::parsers::cli::compute_surrounding_text;
 use crate::parsers::cli::parse_cli_data;
-use crate::parsers::find_parser;
 use crate::parsers::generate_files::CardSide;
 use crate::parsers::generate_files::RenderOutputType;
 use crate::parsers::get_all_parsers;
@@ -219,7 +218,7 @@ async fn get_linked_notes_for_review(
 
     let mut linked_notes = Vec::new();
     for row in rows {
-        let parser = find_parser(&row.parser_name, all_parsers)?;
+        let parser = crate::parsers::find_parser_in_db(db, &row.parser_name, all_parsers).await?;
         let mut note_raw_path =
             get_output_raw_dir(parser.get_parser_name(), RenderOutputType::Note, None);
         note_raw_path.push(parser.get_output_filename(RenderOutputType::Note, row.linked_note_id));
@@ -253,13 +252,11 @@ fn build_review_card_response(
     note_updated_at: DateTime<Utc>,
     cards_left_by_state: HashMap<StateId, u32>,
     time_estimate: Duration,
-    all_parsers: &[fn() -> Box<dyn Parseable>],
+    parser: &dyn Parseable,
     linked_notes: Vec<ReviewLinkedNote>,
     keywords: Vec<String>,
     tags: Vec<String>,
 ) -> Result<GetReviewCardResponse, Error> {
-    let parser = find_parser(parser_name.as_str(), all_parsers)?;
-
     let mut card_front_rendered_path =
         parser.get_output_rendered_dir(RenderOutputDirectoryType::Card);
     card_front_rendered_path.push(parser.get_output_filename(
@@ -341,7 +338,7 @@ fn build_review_card_response(
                 ),
             )))
         })?;
-        let cli_blocks = parse_cli_data(parser.as_ref(), &note_data)?;
+        let cli_blocks = parse_cli_data(parser, &note_data)?;
         let cli_block = cli_blocks
             .get(
                 card_order
@@ -1242,13 +1239,16 @@ pub(crate) async fn review_card_response(
             .fetch_one(db)
             .await
             .map_err(|e| Error::Sqlx { source: e })?;
+    let parser =
+        crate::parsers::find_parser_in_db(db, review_card.parser_name.as_str(), all_parsers)
+            .await?;
     let mut response = build_review_card_response(
         review_card,
         note_data,
         note_updated_at,
         cards_left_by_state,
         time_estimate,
-        all_parsers,
+        parser.as_ref(),
         linked_notes,
         keywords,
         tags,

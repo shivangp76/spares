@@ -1,10 +1,12 @@
 import { Decoration, type DecorationSet, EditorView, type Extension, type Range, ViewPlugin, type ViewUpdate } from '@uiw/react-codemirror';
+import { getBaseParserName } from './api/client';
 
 /** The syntaxes the note editor highlights, chosen by the note's parser. */
 export type NoteSyntax = 'markdown' | 'typst' | 'latex';
 
 export function noteSyntax(parserName: string | null | undefined): NoteSyntax | null {
-  const name = parserName?.toLowerCase() ?? '';
+  const resolved = getBaseParserName(parserName) ?? parserName;
+  const name = resolved?.toLowerCase() ?? '';
   if (name.includes('typst')) return 'typst';
   if (name.includes('latex')) return 'latex';
   if (name.includes('markdown')) return 'markdown';

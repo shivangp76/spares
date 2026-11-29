@@ -11,7 +11,6 @@ use super::paths::note_rel_path;
 use super::paths::server_repo_dir;
 use crate::Error;
 use crate::model::NoteId;
-use crate::parsers::find_parser;
 use crate::parsers::get_all_parsers;
 
 /// Serializes git commands that change the index. Requests holding the shared notes lock run
@@ -92,7 +91,7 @@ pub fn commit_message(verb: &str, ids: &[NoteId]) -> String {
 
 /// Relative paths of the raw files of `ids`, which belong to `parser_name`.
 pub fn note_rel_paths(parser_name: &str, ids: &[NoteId]) -> Vec<PathBuf> {
-    match find_parser(parser_name, &get_all_parsers()) {
+    match crate::parsers::find_parser_cached(parser_name, &get_all_parsers()) {
         Ok(parser) => ids
             .iter()
             .map(|id| note_rel_path(parser.as_ref(), *id))

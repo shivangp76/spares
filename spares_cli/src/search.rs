@@ -4,10 +4,8 @@ use miette::Error;
 use miette::miette;
 use reqwest::Client;
 use spares_core::parsers::RenderOutputDirectoryType;
-use spares_core::parsers::find_parser;
 use spares_core::parsers::generate_files::CardSide;
 use spares_core::parsers::generate_files::RenderOutputType;
-use spares_core::parsers::get_all_parsers;
 use spares_core::parsers::get_output_raw_dir;
 use spares_core::schema::card::CardResponse;
 use spares_core::schema::note::NoteResponse;
@@ -205,9 +203,14 @@ pub(crate) async fn search(
             }
         }
         SearchNotesResponse::Cards(card_responses) => {
-            let all_parsers = get_all_parsers();
+            crate::utils::ensure_cli_parser_variants_for(
+                client,
+                base_url,
+                card_responses.iter().map(|(_, p)| p.as_str()),
+            )
+            .await;
             for (card_response, parser_name) in card_responses {
-                let parser = find_parser(parser_name.as_str(), &all_parsers)?;
+                let parser = crate::utils::find_cli_parser(parser_name.as_str())?;
                 match output_format {
                     OutputFormat::RawFilepath => {
                         let mut card_raw_path = get_output_raw_dir(

@@ -34,6 +34,7 @@ use crate::LibraryError;
 use crate::api::note::create_notes;
 use crate::api::note::share_bundle::parser_id;
 use crate::parsers::Parseable;
+#[cfg(test)]
 use crate::parsers::find_parser;
 use crate::parsers::get_all_parsers;
 use crate::schema::note::CreateNoteRequest;
@@ -463,7 +464,7 @@ pub async fn import_table(
     at: DateTime<Utc>,
 ) -> Result<ImportTableResponse, Error> {
     let all_parsers = get_all_parsers();
-    let parser = find_parser(&request.parser, &all_parsers)?;
+    let parser = crate::parsers::find_parser_in_db(db, &request.parser, &all_parsers).await?;
     let table = parse(&request.text, request.delimiter, request.has_header);
     let columns = request.columns.unwrap_or_else(|| Columns::guess(&table));
     let (notes, skipped_records) = notes(

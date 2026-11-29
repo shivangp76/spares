@@ -22,8 +22,6 @@ use spares_core::model::CardId;
 use spares_core::model::NoteId;
 use spares_core::model::RatingId;
 use spares_core::model::TagId;
-use spares_core::parsers::find_parser;
-use spares_core::parsers::get_all_parsers;
 use spares_core::schedulers::get_default_scheduler_name;
 use spares_core::schema::note::NotesSelector;
 use spares_core::schema::note::RenderNotesRequest;
@@ -488,7 +486,8 @@ pub(crate) async fn sync_note(
     client: &Client,
 ) -> Result<(), String> {
     let mut adapter = SparesAdapter::new(SparesRequestProcessor::Server);
-    let parser = find_parser(parser_name, &get_all_parsers())
+    let parser = crate::utils::resolve_cli_parser(client, base_url, parser_name)
+        .await
         .map_err(|e| format!("Failed to find parser: {e}"))?;
 
     import_from_files(
@@ -1320,8 +1319,13 @@ pub(crate) async fn review_cards(
                 // Phase 1: Import (DB update) — await inline so that get_review_card_by_id
                 // sees the latest state before we re-prompt.
                 let mut adapter = SparesAdapter::new(SparesRequestProcessor::Server);
-                let parser = find_parser(&review_card_response.parser_name, &get_all_parsers())
-                    .map_err(|e| format!("Failed to find parser: {e}"))?;
+                let parser = crate::utils::resolve_cli_parser(
+                    client,
+                    base_url,
+                    &review_card_response.parser_name,
+                )
+                .await
+                .map_err(|e| format!("Failed to find parser: {e}"))?;
 
                 import_from_files(
                     &mut adapter,

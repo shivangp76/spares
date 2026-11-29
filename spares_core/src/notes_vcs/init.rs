@@ -29,7 +29,6 @@ use crate::api::note::get_render_note_data;
 use crate::api::note::render_notes;
 use crate::config::get_data_dir;
 use crate::model::NoteId;
-use crate::parsers::find_parser;
 use crate::parsers::get_all_parsers;
 use crate::schema::note::NotesSelector;
 use crate::schema::note::RenderNotesRequest;
@@ -88,8 +87,10 @@ pub async fn init_server_repo(db: &SqlitePool) -> Result<InitResponse, Error> {
         get_note_links_map(db, &ids).await?
     };
     let parsers = get_all_parsers();
+    let variants = crate::parsers::load_parser_variants(db).await?;
     for row in &rows {
-        let parser = find_parser(&row.parser_name, &parsers)?;
+        let parser =
+            crate::parsers::resolve_parser_with_variants(&row.parser_name, &variants, &parsers)?;
         let rel = note_rel_path(parser.as_ref(), row.note_id);
         let contents = construct_db_note_file(&context, parser.as_ref(), row, &links)?;
         let path = staging_repo.join(&rel);

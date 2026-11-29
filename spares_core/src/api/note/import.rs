@@ -225,7 +225,6 @@ use crate::parsers::NoteImportAction;
 use crate::parsers::NoteSettings;
 use crate::parsers::Parseable;
 use crate::parsers::add_cloze_uid_to_file;
-use crate::parsers::find_parser;
 use crate::parsers::get_all_parsers;
 use crate::parsers::get_file_notes;
 use crate::parsers::remove_cloze_uid_from_file;
@@ -949,16 +948,14 @@ pub async fn import_uploaded(
     at: DateTime<Utc>,
 ) -> Result<ImportResponse, Error> {
     let all_parsers = get_all_parsers();
-    let parser = options
-        .parser
-        .as_deref()
-        .map(|name| find_parser(name, &all_parsers))
-        .transpose()?;
-    let to_parser = options
-        .to_parser
-        .as_deref()
-        .map(|name| find_parser(name, &all_parsers))
-        .transpose()?;
+    let parser = match options.parser.as_deref() {
+        Some(name) => Some(crate::parsers::find_parser_in_db(db, name, &all_parsers).await?),
+        None => None,
+    };
+    let to_parser = match options.to_parser.as_deref() {
+        Some(name) => Some(crate::parsers::find_parser_in_db(db, name, &all_parsers).await?),
+        None => None,
+    };
     let mut response = ImportResponse::default();
     let mut files = Vec::new();
     let mut stored: HashMap<String, String> = HashMap::new();

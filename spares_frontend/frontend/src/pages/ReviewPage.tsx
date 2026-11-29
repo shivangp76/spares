@@ -23,6 +23,7 @@ import {
   createReviewSnapshot,
   describeReverted,
   forgetCard,
+  getBaseParserName,
   getCardsForNote,
   getNote,
   getReviewCardById,
@@ -922,7 +923,8 @@ export default function ReviewPage() {
     [playAudio],
   );
   // The documents of the card's sides shown as HTML, which dictionary lookup listens on
-  const isLanguageCard = card?.parser_name === LANGUAGE_TOOLS_PARSER;
+  const isLanguageCard =
+    getBaseParserName(card?.parser_name) === LANGUAGE_TOOLS_PARSER;
   const [frontDocument, setFrontDocument] = useState<Document | null>(null);
   const [backDocument, setBackDocument] = useState<Document | null>(null);
   const lookupDocs = useMemo(

@@ -42,9 +42,13 @@ export default function ParsersPage() {
     outcome: ActionOutcome;
   } | null>(null);
   const [newName, setNewName] = useState("");
-  const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(
-    null,
-  );
+  const [newBase, setNewBase] = useState("");
+  const [renaming, setRenaming] = useState<{
+    id: number;
+    name: string;
+    base: string;
+    extraConfig: Record<string, unknown>;
+  } | null>(null);
   // The parsers spares has code for. Null until fetched, or if that failed, so no parser is flagged.
   const [known, setKnown] = useState<string[] | null>(null);
   const widths = useTableWidths("parsers");
@@ -83,28 +87,47 @@ export default function ParsersPage() {
     }
   }
 
+  function parserBase(parser: ParserResponse): string {
+    return typeof parser.config?.base === "string" ? parser.config.base : "";
+  }
+
+  function startEditing(parser: ParserResponse) {
+    const { base, ...rest } = parser.config ?? {};
+    setRenaming({
+      id: parser.id,
+      name: parser.name,
+      base: typeof base === "string" ? base : "",
+      extraConfig: rest,
+    });
+  }
+
   function add() {
     const name = newName.trim();
     if (!name) return;
+    const base = newBase.trim();
     run(async () => {
-      const parser = await createParser(name);
+      const parser = await createParser(name, base ? { base } : undefined);
       setParsers((prev) => (prev ? [...prev, parser] : prev));
       setNewName("");
+      setNewBase("");
       return `Parser \`${parser.name}\` added.`;
     });
   }
 
   function rename() {
     if (!renaming) return;
-    const { id, name } = renaming;
+    const { id, name, base, extraConfig } = renaming;
     if (!name.trim()) return;
+    const config = base
+      ? { ...extraConfig, base }
+      : { ...extraConfig };
     run(async () => {
-      const parser = await updateParser(id, name.trim());
+      const parser = await updateParser(id, name.trim(), config);
       setParsers(
         (prev) => prev?.map((p) => (p.id === id ? parser : p)) ?? prev,
       );
       setRenaming(null);
-      return `Parser ${id} renamed to \`${parser.name}\`.`;
+      return `Parser ${id} updated to \`${parser.name}\`.`;
     });
   }
 
@@ -124,8 +147,8 @@ export default function ParsersPage() {
     count: parsers?.length ?? 0,
     body: tableBody,
     edit: {
-      description: "Rename the highlighted parser",
-      run: (i) => setRenaming({ id: parsers![i].id, name: parsers![i].name }),
+      description: "Edit the highlighted parser",
+      run: (i) => startEditing(parsers![i]),
     },
     remove: {
       description: "Delete the highlighted parser, with Undo after",
@@ -161,6 +184,22 @@ export default function ParsersPage() {
             <option key={name} value={name} />
           ))}
         </datalist>
+        {known && known.length > 0 && (
+          <select
+            aria-label="Base parser"
+            value={newBase}
+            onChange={(e) => setNewBase(e.target.value)}
+            style={input}
+            title="Optional built-in parser to base a custom variant on"
+          >
+            <option value="">Built-in (no base)</option>
+            {known.map((name) => (
+              <option key={name} value={name}>
+                Base: {name}
+              </option>
+            ))}
+          </select>
+        )}
         <button
           onClick={add}
           disabled={!newName.trim()}
@@ -207,31 +246,71 @@ export default function ParsersPage() {
                   <td style={widths.style("id", td)}>{parser.id}</td>
                   <td style={widths.style("name", td)}>
                     {renaming?.id === parser.id ? (
-                      <input
-                        autoFocus
-                        value={renaming.name}
-                        onChange={(e) =>
-                          setRenaming({ id: parser.id, name: e.target.value })
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") rename();
-                          if (e.key === "Escape") setRenaming(null);
-                        }}
-                        aria-label="Parser name"
-                        style={input}
-                      />
-                    ) : (
-                      <>
-                        {parser.name}
-                        {known && !known.includes(parser.name) && (
-                          <div
-                            style={{ fontSize: 12, color: "var(--warning)" }}
+                      <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+                        <input
+                          autoFocus
+                          value={renaming.name}
+                          onChange={(e) =>
+                            setRenaming({ ...renaming, name: e.target.value })
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") rename();
+                            if (e.key === "Escape") setRenaming(null);
+                          }}
+                          aria-label="Parser name"
+                          style={input}
+                        />
+                        {known && known.length > 0 && (
+                          <select
+                            aria-label="Base parser"
+                            value={renaming.base}
+                            onChange={(e) =>
+                              setRenaming({ ...renaming, base: e.target.value })
+                            }
+                            style={input}
                           >
-                            spares has no parser by this name, so notes can't be
-                            written for it. Its parsers are {known.join(", ")}.
-                          </div>
+                            <option value="">Built-in (no base)</option>
+                            {known.map((name) => (
+                              <option key={name} value={name}>
+                                Base: {name}
+                              </option>
+                            ))}
+                          </select>
                         )}
-                      </>
+                      </span>
+                    ) : (
+                      (() => {
+                        const base = parserBase(parser);
+                        const isKnown =
+                          !known ||
+                          known.includes(parser.name) ||
+                          (base.length > 0 && known.includes(base));
+                        return (
+                          <>
+                            {parser.name}
+                            {base && (
+                              <span
+                                style={{
+                                  marginLeft: 8,
+                                  fontSize: 12,
+                                  color: "var(--muted)",
+                                }}
+                              >
+                                (base: {base})
+                              </span>
+                            )}
+                            {!isKnown && (
+                              <div
+                                style={{ fontSize: 12, color: "var(--warning)" }}
+                              >
+                                spares has no parser by this name, so notes can't be
+                                written for it. Its parsers are {known!.join(", ")} (or
+                                set a base parser for a custom variant).
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()
                     )}
                   </td>
                   <td
@@ -257,13 +336,11 @@ export default function ParsersPage() {
                         </>
                       ) : (
                         <button
-                          onClick={() =>
-                            setRenaming({ id: parser.id, name: parser.name })
-                          }
+                          onClick={() => startEditing(parser)}
                           className="touch-target-small"
                           style={smallButton}
                         >
-                          Rename
+                          Edit
                         </button>
                       )}
                       <button

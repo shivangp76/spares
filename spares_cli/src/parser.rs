@@ -4,8 +4,6 @@ use miette::Error;
 use miette::miette;
 use reqwest::Client;
 use spares_core::parsers::TemplateType;
-use spares_core::parsers::find_parser;
-use spares_core::parsers::get_all_parsers;
 use spares_core::schema::parser::CreateParserRequest;
 use spares_core::schema::parser::ParserResponse;
 use spares_core::schema::parser::UpdateParserRequest;
@@ -121,7 +119,7 @@ pub(crate) async fn handle(
             );
         }
         ParserCommands::Template { name, kind } => {
-            let path = write_default_template(&name, kind)?;
+            let path = write_default_template(&name, kind, base_url, client).await?;
             println!("{}", path.display());
         }
     }
@@ -130,8 +128,13 @@ pub(crate) async fn handle(
 
 /// Writes the default template of `kind` for the parser `name`, unless it has a file already, and
 /// returns the file's path.
-fn write_default_template(name: &str, kind: TemplateKind) -> Result<PathBuf, Error> {
-    let parser = find_parser(name, &get_all_parsers()).map_err(|e| miette!("{e}"))?;
+async fn write_default_template(
+    name: &str,
+    kind: TemplateKind,
+    base_url: &str,
+    client: &Client,
+) -> Result<PathBuf, Error> {
+    let parser = crate::utils::resolve_cli_parser(client, base_url, name).await?;
     let template_type = match kind {
         TemplateKind::Note => TemplateType::Note,
         TemplateKind::Card => TemplateType::Card,

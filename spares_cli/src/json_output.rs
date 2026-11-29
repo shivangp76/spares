@@ -22,10 +22,8 @@ use spares_core::model::SpecialState;
 use spares_core::model::StateId;
 use spares_core::model::TagId;
 use spares_core::parsers::RenderOutputDirectoryType;
-use spares_core::parsers::find_parser;
 use spares_core::parsers::generate_files::CardSide;
 use spares_core::parsers::generate_files::RenderOutputType;
-use spares_core::parsers::get_all_parsers;
 use spares_core::parsers::get_output_raw_dir;
 use spares_core::schema::card::CardResponse;
 use spares_core::schema::note::CardMatch;
@@ -99,8 +97,7 @@ fn card_paths(
 ) {
     let is_local = local::is_local_host(base_url);
     let (note_raw, _) = note_paths(base_url, parser_name, note_id);
-    let all_parsers = get_all_parsers();
-    let Ok(parser) = find_parser(parser_name, &all_parsers) else {
+    let Ok(parser) = crate::utils::find_cli_parser(parser_name) else {
         return (note_raw, None, None, None);
     };
     let order = order as usize;

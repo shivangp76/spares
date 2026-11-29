@@ -31,7 +31,6 @@ use crate::api::note::RenderNoteData;
 use crate::api::note::get_note_links_map;
 use crate::api::note::get_render_note_data;
 use crate::model::NoteId;
-use crate::parsers::find_parser;
 use crate::parsers::get_all_parsers;
 
 /// Which notes [`reconcile`] regenerates from the database.
@@ -169,10 +168,11 @@ async fn reconcile_inner(
             .collect();
         let links = get_note_links_map(db, &ids).await?;
         let parsers = get_all_parsers();
+        let variants = crate::parsers::load_parser_variants(db).await?;
         for id in ids {
             let row = rows.get(&id);
             let expected = row.and_then(|row| {
-                find_parser(&row.parser_name, &parsers)
+                crate::parsers::resolve_parser_with_variants(&row.parser_name, &variants, &parsers)
                     .ok()
                     .map(|parser| (note_rel_path(parser.as_ref(), id), parser, row))
             });
@@ -297,9 +297,11 @@ pub(crate) async fn write_db_note_files(
     let rows = get_render_note_data(db, Some(ids.to_vec())).await?;
     let links = get_note_links_map(db, ids).await?;
     let parsers = get_all_parsers();
+    let variants = crate::parsers::load_parser_variants(db).await?;
     let mut written = Vec::new();
     for row in &rows {
-        let parser = find_parser(&row.parser_name, &parsers)?;
+        let parser =
+            crate::parsers::resolve_parser_with_variants(&row.parser_name, &variants, &parsers)?;
         let rel = note_rel_path(parser.as_ref(), row.note_id);
         let contents = construct_db_note_file(&context, parser.as_ref(), row, &links)?;
         write_file(&repo.join(&rel), contents.as_bytes())?;

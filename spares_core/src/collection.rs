@@ -40,6 +40,7 @@
 //! and a browser's copy) can set it with [`set_default`].
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::path::PathBuf;
@@ -267,6 +268,9 @@ pub struct CollectionState {
     replica: RwLock<Option<Replica>>,
     /// The collection's settings text, once loaded (see [`crate::settings`])
     settings: RwLock<Option<Arc<str>>>,
+    /// Custom parser variant `name -> base` cache (populated from the `parser` table so sync
+    /// helpers like `linked_note_raw_path` and `notes_vcs::note_rel_paths` resolve custom variants).
+    parser_variants: RwLock<HashMap<String, String>>,
     #[cfg(not(target_family = "wasm"))]
     pub(crate) manifest: Mutex<Option<crate::sync::media::Manifest>>,
     pub(crate) keywords: crate::api::note::KeywordCache,
@@ -317,6 +321,35 @@ impl CollectionState {
             .settings
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = text;
+    }
+
+    pub(crate) fn parser_variants(&self) -> HashMap<String, String> {
+        self.parser_variants
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn set_parser_variants(&self, variants: HashMap<String, String>) {
+        *self
+            .parser_variants
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = variants;
+    }
+
+    pub(crate) fn register_parser_variant(&self, name: &str, base: Option<&str>) {
+        let mut map = self
+            .parser_variants
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match base {
+            Some(base) => {
+                map.insert(name.to_string(), base.to_string());
+            }
+            None => {
+                map.remove(name);
+            }
+        }
     }
 }
 

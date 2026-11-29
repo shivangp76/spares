@@ -380,7 +380,7 @@ async fn snapshot_tree(
             return Some((*path).to_string());
         }
         let row = db_notes.rows.get(&id)?;
-        let parser = find_parser(&row.parser_name, &parsers).ok()?;
+        let parser = crate::parsers::find_parser_cached(&row.parser_name, &parsers).ok()?;
         Some(
             note_rel_path(parser.as_ref(), id)
                 .to_string_lossy()
@@ -412,8 +412,8 @@ async fn snapshot_tree(
         let path = if let Some(path) = path {
             path
         } else {
-            let parser = find_parser(&anki_note.parser_name, &parsers)
-                .or_else(|_| find_parser(&db_notes.default_parser, &parsers))
+            let parser = crate::parsers::find_parser_cached(&anki_note.parser_name, &parsers)
+                .or_else(|_| crate::parsers::find_parser_cached(&db_notes.default_parser, &parsers))
                 .or_else(|_| find_parser(FALLBACK_PARSER, &parsers))?;
             format!(
                 "{}/new-anki-{}.{}",
@@ -1246,7 +1246,7 @@ async fn receive_locked(
     // 6. Write Anki. It has no transactions, so a failure leaves some changes made.
     let mut added_ids: Vec<(usize, i64)> = Vec::new();
     for (parser_name, (notes, positions)) in by_parser {
-        let parser = find_parser(&parser_name, &get_all_parsers())?;
+        let parser = crate::parsers::find_parser_in_db(db, &parser_name, &get_all_parsers()).await?;
         match backend.apply(parser.as_ref(), notes).await {
             Ok(added) => added_ids.extend(
                 added

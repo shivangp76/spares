@@ -352,14 +352,18 @@ local function resolve_path(note_id)
   end
 
   local pname = note.parser_name
-  if not pname and note.parser_id then
+  local base_name = nil
+  if (not pname and note.parser_id) or (pname and not parsers[pname]) then
     local raw2 = run({ 'parser', 'list' })
     if raw2 then
       local ok2, parser_rows = pcall(vim.fn.json_decode, raw2)
       if ok2 and type(parser_rows) == 'table' then
         for _, p in ipairs(parser_rows) do
-          if type(p) == 'table' and p.id == note.parser_id then
-            pname = p.name
+          if type(p) == 'table' and ((note.parser_id and p.id == note.parser_id) or (pname and p.name == pname)) then
+            pname = pname or p.name
+            if type(p.config) == 'table' and type(p.config.base) == 'string' then
+              base_name = p.config.base
+            end
             break
           end
         end
@@ -368,7 +372,8 @@ local function resolve_path(note_id)
   end
   if not pname then return nil end
 
-  local ext = parsers[pname] and parsers[pname].ext or pname
+  local spec = parsers[pname] or (base_name and parsers[base_name])
+  local ext = spec and spec.ext or pname
   local notes_dir = find_notes_dir():gsub('/+$', '')
   return string.format('%s/%s/%s.%s', notes_dir, pname, letters, ext)
 end
@@ -402,7 +407,7 @@ function M.open()
     return
   end
 
-  local raw = run({ 'keyword', 'search', kw })
+  local raw = run({ 'keyword', 'search', kw, '--output-format', 'json' })
   if not raw then
     vim.notify('spares: no match for "' .. kw .. '"', vim.log.levels.WARN)
     return

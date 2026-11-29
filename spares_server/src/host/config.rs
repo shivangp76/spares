@@ -152,12 +152,11 @@ impl HostConfig {
                 "`public_url` must start with http:// or https://, not {url}"
             ));
         }
-        let parsers = spares_core::parsers::parser_names();
         for (parser, dir) in &config.render.copy_notes_to {
-            if !parsers.contains(parser) {
+            if parser.is_empty() || parser.chars().any(|c| !(c.is_ascii_lowercase() || c == '-')) {
                 return Err(format!(
-                    "`render.copy_notes_to` names {parser}, which is not one of {}",
-                    parsers.join(", ")
+                    "`render.copy_notes_to` names `{parser}`, which is not a valid parser name \
+                     (use only lowercase ASCII letters and dashes)"
                 ));
             }
             if !dir.is_absolute() {
@@ -279,7 +278,9 @@ mod tests {
             .render
             .copy_notes_to;
         assert_eq!(copies["typst"], Path::new("/home/a/.cache/typst"));
-        assert!(HostConfig::parse("[render.copy_notes_to]\ntypist = \"/a\"").is_err());
+        // Custom parser variants (lowercase ASCII + dashes) are allowed; invalid names are rejected
+        assert!(HostConfig::parse("[render.copy_notes_to]\nlatex-math = \"/a\"").is_ok());
+        assert!(HostConfig::parse("[render.copy_notes_to]\n\"BAD_NAME\" = \"/a\"").is_err());
         assert!(HostConfig::parse("[render.copy_notes_to]\ntypst = \"a\"").is_err());
         assert!(
             HostConfig::parse("signups = \"invite\"\n[render.copy_notes_to]\ntypst = \"/a\"")
