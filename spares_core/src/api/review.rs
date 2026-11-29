@@ -389,6 +389,7 @@ fn build_review_card_response(
         card_order,
         card_id,
         card_state,
+        card_flag: crate::model::CardFlag::None,
         card_front_rendered_path,
         card_back_rendered_path,
         card_front_web_path,
@@ -1267,6 +1268,12 @@ async fn add_card_extras(
         .await?
         .remove(&response.card_id)
         .unwrap_or_default();
+    response.card_flag = sqlx::query_scalar("SELECT flag FROM card WHERE id = ?")
+        .bind(response.card_id)
+        .fetch_optional(db)
+        .await
+        .map_err(|e| Error::Sqlx { source: e })?
+        .unwrap_or(crate::model::CardFlag::None);
     let parser = find_parser(&response.parser_name, all_parsers)?;
     let loaded = load_review_card(db, parser.as_ref(), response).await;
     // Only cards compiled in the browser need their note parsed to be shown at all
@@ -1868,6 +1875,7 @@ async fn rate_card_on(
                     before: before_card.state,
                     after: updated_card.state,
                 }),
+                flag: None,
                 custom_data: (updated_card.custom_data != before_card.custom_data).then_some(
                     Transition {
                         before: before_card.custom_data,
@@ -1984,6 +1992,7 @@ async fn rate_card_without_rescheduling(
                 after: None,
             }),
             state: None,
+            flag: None,
             custom_data: (updated_card.custom_data != before_card.custom_data).then_some(
                 Transition {
                     before: before_card.custom_data,
@@ -2131,6 +2140,7 @@ async fn bury_siblings(
                 after: Some(SpecialState::SchedulerBuried),
             }),
             state: None,
+            flag: None,
             custom_data: None,
         })
         .collect())
@@ -2348,6 +2358,7 @@ async fn bury_card_on(
                 before: before_card.state,
                 after: buried_card.state,
             }),
+            flag: None,
             custom_data: (buried_card.custom_data != before_card.custom_data).then_some(
                 Transition {
                     before: before_card.custom_data,
@@ -3286,6 +3297,7 @@ mod tests {
                     crate::schema::card::SpecialStateUpdate::BuriedUntilLaterToday,
                 )),
                 due: Some(now),
+                flag: None,
                 tags: UpdateTags::None,
             },
             now,
@@ -3356,6 +3368,7 @@ mod tests {
                     crate::schema::card::SpecialStateUpdate::BuriedUntilLaterToday,
                 )),
                 due: Some(now),
+                flag: None,
                 tags: UpdateTags::None,
             },
             now,
@@ -3445,6 +3458,7 @@ mod tests {
                         crate::schema::card::SpecialStateUpdate::BuriedUntilLaterToday,
                     )),
                     due: Some(t),
+                    flag: None,
                     tags: UpdateTags::None,
                 },
                 now,
@@ -3480,6 +3494,7 @@ mod tests {
                     crate::schema::card::SpecialStateUpdate::BuriedUntilLaterToday,
                 )),
                 due: Some(t4),
+                flag: None,
                 tags: UpdateTags::None,
             },
             now,
@@ -3536,6 +3551,7 @@ mod tests {
                         crate::schema::card::SpecialStateUpdate::BuriedUntilLaterToday,
                     )),
                     due: Some(now),
+                    flag: None,
                     tags: UpdateTags::None,
                 },
                 now,

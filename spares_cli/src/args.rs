@@ -467,6 +467,9 @@ pub(crate) enum CardCommands {
         special_state: Option<SpecialStateLocal>,
         #[arg(long)]
         due: Option<DateTime<Utc>>,
+        /// Card-level colored flag: none, red, orange, green, blue, pink, turquoise, purple (or 0–7)
+        #[arg(long)]
+        flag: Option<spares_core::model::CardFlag>,
         /// Tags to take from the cards themselves (not from their notes)
         #[arg(long, value_delimiter = ' ', num_args = 1..)]
         tags_to_remove: Option<Vec<String>>,

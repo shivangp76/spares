@@ -44,7 +44,8 @@ use super::records::Changes;
 /// - `4`: unresolved `sync_conflict` rows and their graves sync across replicas so conflicts can be
 ///   resolved on any replica (including the server's web app).
 /// - `5`: `ID_STEP = 64` (up to 37 enrolled devices in `2..=38`, top-heavy note-id lanes and
-///   2-letter tail tier), normal sync decoupled from local-only `schema_version` migrations.
+///   2-letter tail tier), normal sync decoupled from local-only `schema_version` migrations, and
+///   card-level colored `flag` (`0..=7`).
 pub const SYNC_PROTOCOL_VERSION: u32 = 5;
 /// The header that carries [`SYNC_PROTOCOL_VERSION`].
 pub const SYNC_PROTOCOL_HEADER: &str = "x-spares-sync-protocol";

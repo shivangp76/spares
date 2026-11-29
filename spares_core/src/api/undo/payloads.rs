@@ -141,6 +141,8 @@ pub struct CardSnapshot {
     pub desired_retention: f64,
     pub special_state: Option<SpecialState>,
     pub state: StateId,
+    #[serde(default)]
+    pub flag: crate::model::CardFlag,
     pub custom_data: Value,
 }
 
@@ -158,6 +160,7 @@ impl CardSnapshot {
             desired_retention: card.desired_retention,
             special_state: card.special_state,
             state: card.state,
+            flag: card.flag,
             custom_data: card.custom_data.clone(),
         }
     }
@@ -521,6 +524,8 @@ pub struct UpdateCardPayload {
     pub special_state: FieldChange<Option<SpecialState>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: FieldChange<StateId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag: FieldChange<crate::model::CardFlag>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_data: FieldChange<Value>,
 }
@@ -536,6 +541,7 @@ impl UpdateCardPayload {
             || self.desired_retention.is_some()
             || self.special_state.is_some()
             || self.state.is_some()
+            || self.flag.is_some()
             || self.custom_data.is_some()
     }
 
@@ -552,6 +558,7 @@ impl UpdateCardPayload {
             desired_retention: self.desired_retention.map(Transition::swap),
             special_state: self.special_state.map(Transition::swap),
             state: self.state.map(Transition::swap),
+            flag: self.flag.map(Transition::swap),
             custom_data: self.custom_data.map(Transition::swap),
         }
     }

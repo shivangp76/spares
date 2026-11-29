@@ -721,6 +721,8 @@ pub mod card {
         pub desired_retention: f64,
         pub special_state: Option<SpecialState>,
         pub state: StateId,
+        #[serde(default)]
+        pub flag: crate::model::CardFlag,
         pub custom_data: Value,
     }
 
@@ -788,6 +790,9 @@ pub mod card {
         pub special_state: Option<Option<SpecialStateUpdate>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub due: Option<DateTime<Utc>>,
+        /// Card-level colored flag (`none` clears the flag; omit to leave unchanged).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub flag: Option<crate::model::CardFlag>,
         /// The cards' own tags, which their notes don't have. Filtered tags can't be given or
         /// taken here. See [`crate::api::card_tags`].
         #[serde(default, skip_serializing_if = "UpdateTags::is_none")]
@@ -808,6 +813,7 @@ pub mod card {
                 desired_retention: card.desired_retention,
                 special_state: card.special_state,
                 state: card.state,
+                flag: card.flag,
                 custom_data: card.custom_data.clone(),
             }
         }
@@ -1020,6 +1026,9 @@ pub mod review {
         pub card_order: u32,
         pub card_id: CardId,     // For submitting a rating
         pub card_state: StateId, // For showing to the user
+        /// Card-level colored flag (`none`, `red`, …, `purple`).
+        #[serde(default)]
+        pub card_flag: crate::model::CardFlag,
         /// Path to the rendered card front. Relative to the files directory when inside it.
         pub card_front_rendered_path: PathBuf,
         /// Path(s) to the rendered card back. Relative to the files directory when inside it.

@@ -370,6 +370,7 @@ export const CARD_COLUMNS = [
   "queue",
   "retention",
   "special",
+  "flag",
   "stability",
   "difficulty",
   "retrievability",

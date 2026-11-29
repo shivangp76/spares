@@ -1044,6 +1044,7 @@ enum CardField {
     WaitingOnLinks,
     Leech,
     State,
+    Flag,
     CustomData(String),
     /// A rating, in reviews at the time written in brackets, like the `>=today-7d` of
     /// `c.rated[>=today-7d]`, if there is one.
@@ -1083,7 +1084,7 @@ const fn doc(name: &'static str, example: &'static str, about: &'static str) -> 
 }
 
 #[rustfmt::skip]
-pub(crate) const FIELDS: [FieldDoc; 42] = [
+pub(crate) const FIELDS: [FieldDoc; 43] = [
     doc("id", "id=gir", "The note's id"),
     doc("data", "data~verb", "The note's text, which a word on its own searches"),
     doc("created_at", "created_at>=today-7d", "When the note was created"),
@@ -1112,6 +1113,7 @@ pub(crate) const FIELDS: [FieldDoc; 42] = [
     doc("c.scheduler_buried", "c.scheduler_buried", "Whether the card was buried as a sibling"),
     doc("c.waiting_on_links", "c.waiting_on_links", "Whether the card waits for the notes it links to"),
     doc("c.state", "c.state=review", "The card's state, as its scheduler names it: with FSRS, new, learning, review or relearning"),
+    doc("c.flag", "c.flag=red", "The card's colored flag: none, red, orange, green, blue, pink, turquoise or purple (0–7)"),
     doc("c.custom_data", "c.custom_data.key=1", "A value in the card's custom data"),
     doc("c.rated", "c.rated[>=today-7d]=1", "A rating the card got in a review, from 1 (again) to 4 (easy), in reviews at the time in brackets if there are any"),
     doc("c.postponed", "c.postponed[today]", "Whether the card's due date was moved later without a review, at the time in brackets if there is one"),
@@ -1381,6 +1383,7 @@ impl Field {
             "c.scheduler_buried" => Ok(Field::Card(CardField::SchedulerBuried)),
             "c.waiting_on_links" => Ok(Field::Card(CardField::WaitingOnLinks)),
             "c.state" => Ok(Field::Card(CardField::State)),
+            "c.flag" => Ok(Field::Card(CardField::Flag)),
             "c.custom_data" => Ok(Field::Card(CardField::CustomData("$".to_string()))),
             "c.rated" => Ok(Field::Card(CardField::Rated(None))),
             "c.postponed" => Ok(Field::Card(CardField::Postponed(None))),
@@ -1492,6 +1495,7 @@ impl Field {
                 }
                 CardField::Leech => unreachable!("needs the config, see `leech_sql`"),
                 CardField::State => with_op("c.state"),
+                CardField::Flag => with_op("c.flag"),
                 CardField::CustomData(json_path) => {
                     format!(
                         "COALESCE(json_extract(c.custom_data, {}) {}, 0)",
@@ -1534,6 +1538,7 @@ impl Field {
                 | NoteField::DependentOf,
             ) => "note id",
             Field::Card(CardField::State) => "card state",
+            Field::Card(CardField::Flag) => "card flag",
             Field::SortAsc(_) | Field::SortDesc(_) => "field",
             _ => match self.get_field_type() {
                 FieldType::Integer => "whole number",
@@ -1570,6 +1575,7 @@ impl Field {
                 CardField::Id
                 | CardField::Rated(_)
                 | CardField::State
+                | CardField::Flag
                 | CardField::Count
                 | CardField::Reps
                 | CardField::Lapses => FieldType::Integer,
@@ -1620,6 +1626,7 @@ impl Field {
                     | CardField::Difficulty
                     | CardField::DesiredRetention
                     | CardField::State
+                    | CardField::Flag
                     | CardField::Count
                     | CardField::Reviewed
                     | CardField::Reps
@@ -1691,6 +1698,7 @@ impl Field {
                 }
                 CardField::DesiredRetention => Ok("c.desired_retention".to_string()),
                 CardField::State => Ok("c.state".to_string()),
+                CardField::Flag => Ok("c.flag".to_string()),
                 CardField::Count => {
                     Ok("(SELECT COUNT(*) FROM card c2 WHERE c2.note_id = n.id)".to_string())
                 }
@@ -2305,6 +2313,10 @@ pub(crate) fn field_infos() -> Vec<crate::search::FieldInfo> {
                     Ok(Field::Card(CardField::State)) => {
                         card_states().into_iter().map(|(name, _)| name).collect()
                     }
+                    Ok(Field::Card(CardField::Flag)) => crate::model::CardFlag::ALL
+                        .iter()
+                        .map(|f| f.as_str().to_string())
+                        .collect(),
                     Ok(Field::Note(NoteField::LinkRelation)) => {
                         LINK_RELATIONS.iter().map(|s| (*s).to_string()).collect()
                     }
@@ -3012,6 +3024,30 @@ fn evaluate_comparison(
             .find(|(_, id)| id.to_string() == *state)
     {
         let _ = write!(state, " /* {name} */");
+    }
+
+    // Card flags can be written by name (`c.flag=red`) or number (`c.flag=1`).
+    if matches!(field, Field::Card(CardField::Flag)) && matches!(value_type, FieldType::String) {
+        let name = value_context
+            .params
+            .pop()
+            .ok_or_else(|| miette!("Missing value"))?;
+        let flag = crate::model::CardFlag::from_name(&name).ok_or_else(|| {
+            miette!(
+                help = "The flags are none, red, orange, green, blue, pink, turquoise, purple (or 0–7)",
+                "`{name}` is not a card flag",
+            )
+        })?;
+        value_context.params.push((flag as u8).to_string());
+        value_type = FieldType::Integer;
+    }
+    if matches!(field, Field::Card(CardField::Flag))
+        && matches!(value_type, FieldType::Integer)
+        && let Some(flag_str) = value_context.params.last_mut()
+        && let Ok(num) = flag_str.parse::<u8>()
+        && let Some(flag) = crate::model::CardFlag::from_u8(num)
+    {
+        let _ = write!(flag_str, " /* {} */", flag.as_str());
     }
 
     // Link relations are matched case-insensitively and validated for exact `=` comparisons.

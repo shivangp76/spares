@@ -525,10 +525,10 @@ pub(crate) async fn create_notes_event(
         // Insert cards with specific IDs
         if !cards.is_empty() {
             let restored_at = Utc::now().timestamp();
-            execute_batched_query(db, cards, max_rows_for(15), async |db, chunk| {
+            execute_batched_query(db, cards, max_rows_for(16), async |db, chunk| {
                 let query_str = format!(
-                    "INSERT INTO card (id, note_id, \"order\", back_type, created_at, updated_at, due, stability, stability_fast, difficulty, desired_retention, special_state, state, custom_data, usn) VALUES {}",
-                    placeholders_2d(chunk.len(), 15)
+                    "INSERT INTO card (id, note_id, \"order\", back_type, created_at, updated_at, due, stability, stability_fast, difficulty, desired_retention, special_state, state, flag, custom_data, usn) VALUES {}",
+                    placeholders_2d(chunk.len(), 16)
                 );
                 let mut query = sqlx::query(AssertSqlSafe(query_str));
                 for card in chunk {
@@ -545,6 +545,7 @@ pub(crate) async fn create_notes_event(
                     query = query.bind(card.desired_retention);
                     query = query.bind(card.special_state);
                     query = query.bind(card.state);
+                    query = query.bind(card.flag);
                     query = query.bind(&card.custom_data);
                     query = query.bind(-1);
                 }
@@ -849,12 +850,12 @@ pub(crate) async fn create_cards_on(
 ) -> Result<(), Error> {
     let ids = next_ids(&mut *conn, IdTable::Card, card_entries.len()).await?;
     for (chunk, id_chunk) in card_entries
-        .chunks(max_rows_for(15))
-        .zip(ids.chunks(max_rows_for(15)))
+        .chunks(max_rows_for(16))
+        .zip(ids.chunks(max_rows_for(16)))
     {
         let query_str = format!(
-            "INSERT INTO card (id, note_id, \"order\", back_type, created_at, updated_at, due, stability, stability_fast, difficulty, desired_retention, special_state, state, custom_data, usn) VALUES {}",
-            placeholders_2d(chunk.len(), 15)
+            "INSERT INTO card (id, note_id, \"order\", back_type, created_at, updated_at, due, stability, stability_fast, difficulty, desired_retention, special_state, state, flag, custom_data, usn) VALUES {}",
+            placeholders_2d(chunk.len(), 16)
         );
         let mut query = sqlx::query(AssertSqlSafe(query_str));
         for (card, id) in chunk.iter().zip(id_chunk) {
@@ -871,6 +872,7 @@ pub(crate) async fn create_cards_on(
             query = query.bind(card.desired_retention);
             query = query.bind(card.special_state);
             query = query.bind(card.state);
+            query = query.bind(card.flag);
             query = query.bind(&card.custom_data);
             query = query.bind(-1);
         }

@@ -358,8 +358,8 @@ pub(crate) async fn relocate_cards_event(
     }
     for NoteCardSnapshot { note_id, card } in &payload.restored_cards {
         sqlx::query(
-            r#"INSERT INTO card (id, note_id, "order", back_type, created_at, updated_at, due, stability, stability_fast, difficulty, desired_retention, special_state, state, custom_data, usn)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, -1)"#,
+            r#"INSERT INTO card (id, note_id, "order", back_type, created_at, updated_at, due, stability, stability_fast, difficulty, desired_retention, special_state, state, flag, custom_data, usn)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, -1)"#,
         )
         .bind(card.id)
         .bind(note_id)
@@ -374,6 +374,7 @@ pub(crate) async fn relocate_cards_event(
         .bind(card.desired_retention)
         .bind(card.special_state)
         .bind(card.state)
+        .bind(card.flag)
         .bind(&card.custom_data)
         .execute(db)
         .await

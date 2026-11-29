@@ -1311,6 +1311,25 @@ export default function ReviewPage() {
     }
   }
 
+  async function setCardFlag(flag: import("../types/spares").CardFlag) {
+    if (!card) return;
+    if (!(await undoWentThrough())) return;
+    const next = card.card_flag === flag ? "none" : flag;
+    try {
+      const res = await updateCards({
+        selector: { Ids: [card.card_id] },
+        flag: next,
+      });
+      lastEventId.current = res.event_id;
+      lastActionWasRating.current = false;
+      setLastUndo(null);
+      setCard((prev) => (prev ? { ...prev, card_flag: next } : prev));
+      setStatus(next === "none" ? "Cleared card flag." : `Card flagged ${next}.`);
+    } catch (e) {
+      setStatus(errorMessage(e));
+    }
+  }
+
   async function undo() {
     if (pendingRating.current) {
       // Pressed while the card is being rated: undo the rating, not the flip, once it is recorded
@@ -3128,10 +3147,48 @@ export default function ReviewPage() {
                     disabled={!config}
                     style={toned(TONES.blue)}
                   >
-                    Tag to modify later
+                    Tag note
                     {config ? ` (${config.flagged_tag_name})` : ""}{" "}
                     <span className="key-hint">(f)</span>
                   </button>
+                  <span
+                    className="row"
+                    style={{ gap: 4, alignItems: "center" }}
+                    role="group"
+                    aria-label="Card flag"
+                  >
+                    {(
+                      [
+                        ["red", "#e5484d"],
+                        ["orange", "#f76b15"],
+                        ["green", "#30a46c"],
+                        ["blue", "#0090ff"],
+                        ["pink", "#e93d82"],
+                        ["turquoise", "#12a594"],
+                        ["purple", "#8e4ec6"],
+                      ] as const
+                    ).map(([color, hex]) => {
+                      const active = card.card_flag === color;
+                      return (
+                        <button
+                          key={color}
+                          type="button"
+                          onClick={() => void setCardFlag(color)}
+                          aria-pressed={active}
+                          title={active ? `Clear ${color} card flag` : `Flag card ${color}`}
+                          style={{
+                            padding: "4px 7px",
+                            borderColor: active ? hex : undefined,
+                            background: active ? `${hex}22` : undefined,
+                            color: hex,
+                            fontWeight: active ? 700 : 500,
+                          }}
+                        >
+                          ⚑
+                        </button>
+                      );
+                    })}
+                  </span>
                   <button
                     onClick={reloadCard}
                     style={toned(TONES.blue)}

@@ -91,6 +91,8 @@ pub struct CardRecord {
     pub desired_retention: f64,
     pub special_state: Option<i64>,
     pub state: i64,
+    #[serde(default)]
+    pub flag: i64,
     pub custom_data: Value,
     /// Sorted.
     pub tags: Vec<TagId>,

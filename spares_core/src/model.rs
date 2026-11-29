@@ -92,6 +92,9 @@ pub struct Card {
     /// this card, then it is `NEW_CARD_STATE` to represent the first state, which every scheduler
     /// has.
     pub state: StateId,
+    /// Card-level colored flag (`0` = none, `1..=7` = red..purple).
+    #[serde(default)]
+    pub flag: CardFlag,
     /// JSON data for custom schedulers.
     /// This is guaranteed to be of type `Value::Object(Map<String, Value>)`.
     pub custom_data: Value,
@@ -114,8 +117,114 @@ impl Card {
             desired_retention: DEFAULT_DESIRED_RETENTION,
             special_state: None,
             state: NEW_CARD_STATE,
+            flag: CardFlag::None,
             custom_data: Value::Object(Map::new()),
         }
+    }
+}
+
+/// Colored flag on a single card, matching Anki's 7 flag colors (`0` = none, `1..=7` = red..purple).
+///
+/// Discriminants are persisted in `card.flag` and must never change.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Deserialize,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
+    sqlx::Type,
+)]
+#[serde(rename_all = "lowercase")]
+#[repr(u8)]
+pub enum CardFlag {
+    #[default]
+    None = 0,
+    Red = 1,
+    Orange = 2,
+    Green = 3,
+    Blue = 4,
+    Pink = 5,
+    Turquoise = 6,
+    Purple = 7,
+}
+
+impl CardFlag {
+    pub const ALL: [Self; 8] = [
+        Self::None,
+        Self::Red,
+        Self::Orange,
+        Self::Green,
+        Self::Blue,
+        Self::Pink,
+        Self::Turquoise,
+        Self::Purple,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Green => "green",
+            Self::Blue => "blue",
+            Self::Pink => "pink",
+            Self::Turquoise => "turquoise",
+            Self::Purple => "purple",
+        }
+    }
+
+    pub const fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::None),
+            1 => Some(Self::Red),
+            2 => Some(Self::Orange),
+            3 => Some(Self::Green),
+            4 => Some(Self::Blue),
+            5 => Some(Self::Pink),
+            6 => Some(Self::Turquoise),
+            7 => Some(Self::Purple),
+            _ => None,
+        }
+    }
+
+    /// Parses a color name (`none`, `red`, …, `purple`, case-insensitive) or number (`0`–`7`).
+    pub fn from_name(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "none" | "0" => Some(Self::None),
+            "red" | "1" => Some(Self::Red),
+            "orange" | "2" => Some(Self::Orange),
+            "green" | "3" => Some(Self::Green),
+            "blue" | "4" => Some(Self::Blue),
+            "pink" | "5" => Some(Self::Pink),
+            "turquoise" | "6" => Some(Self::Turquoise),
+            "purple" | "7" => Some(Self::Purple),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for CardFlag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for CardFlag {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::from_name(s).ok_or_else(|| {
+            format!(
+                "invalid card flag `{s}`: expected none, red, orange, green, blue, pink, \
+                 turquoise, purple, or 0–7"
+            )
+        })
     }
 }
 

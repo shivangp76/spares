@@ -13,11 +13,22 @@ export interface Credentials {
   schedulerName: string;
 }
 
+export type CardFlag =
+  | "none"
+  | "red"
+  | "orange"
+  | "green"
+  | "blue"
+  | "pink"
+  | "turquoise"
+  | "purple";
+
 export interface GetReviewCardResponse {
   note_id: number;
   card_order: number;
   card_id: number;
   card_state: number;
+  card_flag?: CardFlag;
   card_front_rendered_path: string;
   // Externally-tagged serde enum: { "CardBack": "path" } | { "Note": "path" }
   card_back_rendered_path: { CardBack: string } | { Note: string };
@@ -302,6 +313,7 @@ export interface CardResponse {
   desired_retention: number;
   special_state: SpecialState | null;
   state: number;
+  flag: CardFlag;
   custom_data: unknown;
 }
 
@@ -313,6 +325,8 @@ export interface UpdateCardsRequest {
   // Omit to leave unchanged, `null` to clear
   special_state?: SpecialStateUpdate | null;
   due?: string;
+  // Omit to leave unchanged, `"none"` to clear
+  flag?: CardFlag;
   // The cards' own tags, which their notes don't have. Omit to leave them unchanged.
   tags?: UpdateTags;
 }
