@@ -11,6 +11,8 @@ use spares_core::LibraryError;
 use spares_core::NoteErrorKind;
 use spares_core::TagErrorKind;
 
+#[cfg(test)]
+mod apkg_tests;
 pub(crate) mod audio;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod auth;

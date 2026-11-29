@@ -218,13 +218,7 @@ async fn process_args(args: Cli) -> Result<(), Error> {
             strip_liveness,
         }) => {
             // Route `.apkg` files directly to Anki package import.
-            if !files.is_empty()
-                && files.iter().all(|f| {
-                    f.extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("apkg"))
-                })
-            {
+            if migrate::are_anki_packages(&files).map_err(|e| miette!("{e}"))? {
                 for path in &files {
                     migrate::import_apkg_file(&base_url, &client, path, true, None, dry_run)
                         .await
