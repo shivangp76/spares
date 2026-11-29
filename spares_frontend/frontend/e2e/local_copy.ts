@@ -27,7 +27,7 @@ import { Database } from "bun:sqlite";
 //
 //   bun e2e/local_copy.ts [chromium|webkit|firefox ...]
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -161,7 +161,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
     headers: {
       Authorization: `Bearer ${KEY}`,
       "Content-Type": "application/json",
-      "X-Spares-Sync-Protocol": "3",
+      "X-Spares-Sync-Protocol": SYNC_PROTOCOL_VERSION,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -169,6 +169,12 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
   const text = await res.text();
   return (text ? JSON.parse(text) : null) as T;
 }
+
+/** The sync protocol version the server speaks, from `SYNC_PROTOCOL_VERSION` in its source, so
+    that bumping it doesn't leave this test enrolling a device that is too old. */
+const SYNC_PROTOCOL_VERSION = /SYNC_PROTOCOL_VERSION: u32 = (\d+);/.exec(
+  readFileSync(join(import.meta.dir, "../../../spares_core/src/sync/protocol.rs"), "utf8"),
+)![1];
 
 interface Note {
   id: number;
@@ -463,6 +469,23 @@ async function see(page: Page, text: string | RegExp, timeout = TIMEOUT): Promis
   await page.getByText(text).first().waitFor({ timeout });
 }
 
+/** `page.evaluate(fn)`, again if the page navigates meanwhile (the web app may still be redirecting after a login), which destroys the page's execution context. `fn` must be safe to run more than once. */
+async function evaluateAcrossNavigation<T>(page: Page, fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await page.evaluate(fn);
+    } catch (e) {
+      if (
+        attempt >= 5
+        || !(e instanceof Error)
+        || !e.message.includes("Execution context was destroyed")
+      )
+        throw e;
+      await page.waitForLoadState("load");
+    }
+  }
+}
+
 /** Types `text` into the CodeMirror editor `editor`, replacing what it has. Again if keys were lost, as while the editor is set up for another parser. */
 async function typeInto(
   page: Page,
@@ -538,7 +561,8 @@ async function dropImage(
     [IMAGE_SVG, name],
   );
   await page.waitForFunction(
-    (element) => /!\[\]\(\/[^)]*\/images\//.test(element!.textContent ?? ""),
+    // The portable `spares-media/images/` path, or an absolute one
+    (element) => /!\[\]\((spares-media|\/[^)]*)\/images\//.test(element!.textContent ?? ""),
     await editor.elementHandle(),
     { timeout: TIMEOUT },
   );
@@ -1198,7 +1222,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     const broken =
       engine === "chromium"
       && (await page.goto(`${ORIGIN}/api/healthcheck`)) !== null
-      && (await page.evaluate(async () => {
+      && (await evaluateAcrossNavigation(page, async () => {
         let corrupted = false;
         const root = await navigator.storage.getDirectory();
         for await (const [name, dir] of root.entries()) {
