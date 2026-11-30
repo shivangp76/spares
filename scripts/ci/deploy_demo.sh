@@ -8,8 +8,7 @@
 # `<rev>` defaults to `main@origin`, so the demo shows what is on GitHub (its Settings name the
 # commit). It builds in the CI workspace (scripts/ci/in_workspace.sh), so your working copies
 # don't matter; `--no-push` stops before publishing, leaving the build in
-# `$SPARES_CI_HOME/workspace/spares_frontend/frontend/dist-demo` (`bun demo/serve.ts <dir>`
-# serves it as Pages does). The demo's made-up reviews are dated from the build, so it is rebuilt
+# `$SPARES_CI_HOME/dist-demo` (`bun demo/serve.ts <dir>` serves it as Pages does). The demo's made-up reviews are dated from the build, so it is rebuilt
 # weekly to keep cards due (the launchd job in ~/data/scripts/spares-ci on the maintainer's
 # laptop).
 #
@@ -43,7 +42,10 @@ if [[ "${1:-}" == --in-workspace ]]; then
   bunx playwright-core install chromium-headless-shell
   bun e2e/demo.ts chromium
   if [[ "$push" == false ]]; then
-    echo "Built and tested the demo in $PWD/dist-demo; not publishing it (--no-push)"
+    # Out of the workspace, which in_workspace.sh deletes if this run created it
+    rm -rf "$SPARES_CI_HOME/dist-demo"
+    cp -R dist-demo "$SPARES_CI_HOME/dist-demo"
+    echo "Built and tested the demo in $SPARES_CI_HOME/dist-demo; not publishing it (--no-push)"
     exit 0
   fi
   git_dir=$(jj --ignore-working-copy git root)
