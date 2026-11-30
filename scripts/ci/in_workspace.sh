@@ -4,15 +4,20 @@
 #   scripts/ci/in_workspace.sh <rev> <command> [args…]
 #
 # The workspace is a jj workspace named `spares-ci`, in `$SPARES_CI_HOME/workspace`
-# (`SPARES_CI_HOME` defaults to ~/.cache/spares-ci). It stays between runs, so its target/ and
-# node_modules keep builds incremental, and nobody edits it, so a check there sees exactly the
-# commit and none of the changes in your working copies. The first run fills it with
-# scripts/setup_workspace.sh from the main checkout (the one holding .git).
+# (`SPARES_CI_HOME` defaults to ~/.cache/spares-ci). Nobody edits it, so a check there sees
+# exactly the commit and none of the changes in your working copies. A run that finds no workspace
+# there creates it, filling it with scripts/setup_workspace.sh from the main checkout (the one
+# holding .git), and forgets and deletes it when it ends, however it ends (short of SIGKILL). A
+# workspace that was there already stays, so its target/ and node_modules keep builds
+# incremental: to keep one, create it yourself with
+# `jj workspace add --name spares-ci -r main "$SPARES_CI_HOME/workspace"` and
+# `scripts/setup_workspace.sh <main checkout>` run in it.
 #
-# `<command>` runs in the workspace's root, with the commit's own scripts, and with
-# `SPARES_CI_COMMIT` set to the commit's id. Another run waits for this one (the lock is
-# `$SPARES_CI_HOME/lock`, freed if its process is gone). Afterwards `@` there is left empty
-# on the commit: files the command made that jj tracks are dropped.
+# `<command>` runs in the workspace's root, with the commit's own scripts, with
+# `SPARES_CI_COMMIT` set to the commit's id and `SPARES_CI_HOME` to the CI home, so what it
+# leaves for afterwards goes there rather than in the workspace. Another run waits for this one
+# (the lock is `$SPARES_CI_HOME/lock`, freed if its process is gone). Afterwards `@` in a kept
+# workspace is left empty on the commit: files the command made that jj tracks are dropped.
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
@@ -48,7 +53,21 @@ until mkdir "$lock" 2>/dev/null; do
   sleep 5
 done
 echo $$ >"$lock/pid"
-trap 'rm -rf "$lock"' EXIT
+# Set once this run has created the workspace, which it then forgets and deletes on its way out
+created=false
+cleanup() {
+  if [[ "$created" == true ]]; then
+    echo "Deleting the CI workspace in $ws, which this run created" >&2
+    jj -R "$main" --ignore-working-copy workspace forget spares-ci >/dev/null 2>&1 || true
+    rm -rf "$ws"
+  fi
+  rm -rf "$lock"
+}
+trap cleanup EXIT
+# So that Ctrl-C, a closed terminal or a kill still run `cleanup`
+trap 'exit 130' INT
+trap 'exit 129' HUP
+trap 'exit 143' TERM
 
 # `<rev>` means what it does in the workspace it was given in (as of its last snapshot), else in
 # the main checkout's
@@ -60,6 +79,26 @@ if [[ $(wc -l <<<"$commit") -ne 1 ]]; then
 fi
 
 if [[ ! -d "$ws/.jj" ]]; then
+  if [[ -e "$ws" ]]; then
+    # Not a workspace, so not one to reuse, and not this script's to delete: say what to do
+    echo "$ws is in the way of the CI workspace but isn't one (a run killed while deleting it" >&2
+    echo "can leave this): delete it, then run again" >&2
+    exit 1
+  fi
+  # A `spares-ci` the repository still knows of: forget it if its files are gone (say a run was
+  # killed after deleting them), but leave one that is in use elsewhere (another SPARES_CI_HOME)
+  if known=$(jj -R "$main" --ignore-working-copy workspace root --name spares-ci 2>/dev/null); then
+    if [[ -d "$known/.jj" ]]; then
+      echo "The CI workspace spares-ci is in $known, not $ws: run with SPARES_CI_HOME=$(dirname "$known")" >&2
+      exit 1
+    fi
+    jj -R "$main" --ignore-working-copy workspace forget spares-ci >&2
+  fi
+  # jj makes each workspace a git worktree, which forgetting one whose files are gone leaves
+  # registered, and a registered worktree there stops `workspace add`
+  git --git-dir "$git_dir" worktree prune
+  # Nothing was at $ws, so whatever is there from here on is this run's, even if adding fails
+  created=true
   jj -R "$main" workspace add --name spares-ci -r "$commit" "$ws" >&2
   "$ws/scripts/setup_workspace.sh" "$main" >&2
 else
@@ -88,9 +127,9 @@ if [[ "$(git -C "$svgedit" rev-parse HEAD 2>/dev/null)" != "$want_svgedit" ]]; t
 fi
 
 status=0
-(cd "$ws" && SPARES_CI_COMMIT=$commit "$@") || status=$?
+(cd "$ws" && SPARES_CI_COMMIT=$commit SPARES_CI_HOME=$ci_home "$@") || status=$?
 
-if [[ -n "$(jj -R "$ws" diff --stat -r @ 2>/dev/null | grep -v '^0 files changed')" ]]; then
+if [[ "$created" == false && -n "$(jj -R "$ws" diff --stat -r @ 2>/dev/null | grep -v '^0 files changed')" ]]; then
   echo "The run changed these tracked files in $ws, which are dropped:" >&2
   jj -R "$ws" diff --stat -r @ >&2
   jj -R "$ws" restore >/dev/null 2>&1
