@@ -5221,6 +5221,7 @@ dependencies = [
  "env_logger",
  "http-body-util",
  "inquire",
+ "libc",
  "log",
  "rand 0.10.3",
  "reqwest",

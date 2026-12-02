@@ -18,8 +18,11 @@
 //!   render and exits, and the next render starts a new one.
 //! - **Turns**: a worker takes one of the collection's turns at rendering for each render, so
 //!   there are at most `renders_at_once` of them, each kept (idle) for the next render until the
-//!   collection closes or [`kill_running_renders`](crate::parsers::kill_running_renders) stops
-//!   them.
+//!   collection closes, [`kill_running_renders`](crate::parsers::kill_running_renders) stops
+//!   them, or it has been idle long enough for the host to stop it
+//!   ([`crate::render::stop_idle_typst_workers`]). A worker holds its fonts and Typst's caches,
+//!   about 80 MB with a real collection's preamble, while starting one again costs a render about
+//!   130 ms.
 //! - **Protocol**: one JSON [`Request`] per line on the worker's standard input, one JSON
 //!   [`Response`] per line on its standard output. Its standard error is the host's.
 //! - **Fallback**: a binary that doesn't call [`init`] first (tests, for instance), a host with
@@ -45,6 +48,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
+use std::time::Instant;
 
 use log::warn;
 use serde::Deserialize;
@@ -150,6 +154,8 @@ pub(crate) struct Worker {
     stdin: ChildStdin,
     /// Its standard output's lines, read on a thread of their own so a render can time out
     responses: mpsc::Receiver<String>,
+    /// When it last finished a render, or started
+    idle_since: Instant,
 }
 
 impl Drop for Worker {
@@ -162,7 +168,25 @@ impl Drop for Worker {
 /// A collection's idle workers (see [`crate::collection::CollectionState`])
 #[derive(Default)]
 pub(crate) struct TypstWorkers {
+    /// The last one to finish a render is the next to start one, so those that go unused when
+    /// fewer renders run at once are at the front
     idle: Mutex<Vec<Worker>>,
+}
+
+impl TypstWorkers {
+    /// See [`crate::render::stop_idle_typst_workers`]
+    pub(crate) fn stop_idle(&self, idle_for: Duration) -> usize {
+        let stopped: Vec<Worker> = {
+            let mut idle = crate::collection::lock(&self.idle);
+            let keep_from = idle
+                .iter()
+                .position(|worker| worker.idle_since.elapsed() < idle_for)
+                .unwrap_or(idle.len());
+            idle.drain(..keep_from).collect()
+        };
+        // Dropping a worker kills it, outside the lock so renders can take the others meanwhile
+        stopped.len()
+    }
 }
 
 /// Compiles `input` to `output` in `format` in one of the current collection's workers, returning
@@ -210,6 +234,7 @@ pub(crate) fn render(
     match result {
         Ok(response) => {
             if !response.retire {
+                worker.idle_since = Instant::now();
                 crate::collection::lock(&state.typst_workers.idle).push(worker);
             }
             let output = Output {
@@ -270,6 +295,7 @@ fn spawn(
         child,
         stdin,
         responses,
+        idle_since: Instant::now(),
     })
 }
 
@@ -692,6 +718,61 @@ mod tests {
         );
         assert!(!output.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Workers idle for longer than asked are stopped, oldest first, and the rest are kept in
+    /// order. `cat`s stand in for workers.
+    #[cfg(unix)]
+    #[test]
+    fn stops_workers_idle_for_long_enough() {
+        use std::os::unix::process::CommandExt;
+        let worker = |idle_for: Duration| {
+            let mut child = Command::new("cat")
+                .stdin(Stdio::piped())
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            Worker {
+                state: Weak::new(),
+                stdin: child.stdin.take().unwrap(),
+                child,
+                responses: mpsc::channel().1,
+                idle_since: Instant::now().checked_sub(idle_for).unwrap(),
+            }
+        };
+        let minutes = |n: u64| Duration::from_mins(n);
+        let workers = TypstWorkers::default();
+        *workers.idle.lock().unwrap() = vec![
+            worker(minutes(10)),
+            worker(minutes(6)),
+            worker(Duration::ZERO),
+        ];
+        let pids: Vec<u32> = workers
+            .idle
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|w| w.child.id())
+            .collect();
+        let running = |pid: u32| {
+            // SAFETY: signal 0 only checks that the process exists.
+            unsafe { libc::kill(libc::pid_t::try_from(pid).unwrap(), 0) == 0 }
+        };
+
+        assert_eq!(workers.stop_idle(minutes(5)), 2);
+        assert!(!running(pids[0]) && !running(pids[1]));
+        let kept: Vec<u32> = workers
+            .idle
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|w| w.child.id())
+            .collect();
+        assert_eq!(kept, [pids[2]]);
+        assert!(running(pids[2]));
+        assert_eq!(workers.stop_idle(minutes(5)), 0);
+        assert_eq!(workers.stop_idle(Duration::ZERO), 1);
+        assert!(!running(pids[2]));
     }
 
     #[test]

@@ -25,6 +25,10 @@
 //! ([`Host::close_idle`]), as is the least recently used one when another must open; never one a
 //! request is still using. A collection is migrated when it is first opened, under a lock of its
 //! own, so two requests opening it at once migrate it once.
+//!
+//! **Memory at rest**: every minute the host also stops Typst workers that have rendered nothing
+//! for a while ([`Host::stop_idle_workers`]), and gives the memory its requests freed back to the
+//! system ([`release_free_memory`]).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -332,6 +336,26 @@ impl Host {
         }
     }
 
+    /// Stops the Typst workers of open collections that have rendered nothing for
+    /// [`WORKER_IDLE`]. Closing a collection stops its workers, but one that syncs automatically
+    /// stays open, and its workers would otherwise keep their memory as long as the host runs.
+    pub async fn stop_idle_workers(&self) {
+        for collection in self.open_collections().await {
+            let state = Arc::clone(&collection.state);
+            let stopped = tokio::task::spawn_blocking(move || {
+                spares_core::render::stop_idle_typst_workers(&state, WORKER_IDLE)
+            })
+            .await
+            .unwrap_or_default();
+            if stopped > 0 {
+                info!(
+                    "Stopped {stopped} idle Typst worker(s) of {}",
+                    collection.id
+                );
+            }
+        }
+    }
+
     /// Closes user `id`'s collection, if it is open.
     pub async fn close(&self, id: &str) {
         let closed = self.open.lock().await.remove(id);
@@ -410,6 +434,26 @@ impl Host {
             migrated.push(user.id);
         }
         Ok(migrated)
+    }
+}
+
+/// How long a Typst worker may wait for a render before [`Host::stop_idle_workers`] stops it. A
+/// review session or a push keeps its workers busy; a render after a quiet spell pays for starting
+/// one again.
+pub const WORKER_IDLE: Duration = Duration::from_mins(5);
+
+/// Gives the heap memory that requests freed back to the system.
+///
+/// glibc's allocator keeps freed memory for reuse, in one arena for each thread that allocated at
+/// once, and returns only what is free at the top of the main one. A host whose only collection had
+/// been closed for hours still held about 30 MB in its arenas this way, against 1.5 MB in the main
+/// heap. `malloc_trim` releases the free pages of every arena. Other allocators (macOS's)
+/// already hand freed pages back when the system needs them, so this does nothing there.
+pub fn release_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim` takes no pointers, and glibc's allocator locks each arena it trims.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 

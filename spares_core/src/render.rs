@@ -190,6 +190,23 @@ pub fn init_typst_workers() {
     crate::parsers::impls::typst::worker::init();
 }
 
+/// Stops `state`'s Typst workers that have rendered nothing for `idle_for`, returning how many,
+/// so a collection that stays open (one that syncs automatically, say) doesn't keep their memory
+/// while nobody renders. Its next render starts a worker again. Without the `typst-render` feature,
+/// there are none.
+pub fn stop_idle_typst_workers(
+    state: &crate::collection::CollectionState,
+    idle_for: std::time::Duration,
+) -> usize {
+    #[cfg(all(feature = "typst-render", not(target_family = "wasm")))]
+    return state.typst_workers.stop_idle(idle_for);
+    #[cfg(not(all(feature = "typst-render", not(target_family = "wasm"))))]
+    {
+        let _ = (state, idle_for);
+        0
+    }
+}
+
 /// What a render of the current collection may read: its directories and the host's
 /// [`RenderConfig::read_dirs`].
 pub fn readable_dirs() -> Vec<PathBuf> {

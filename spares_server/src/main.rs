@@ -174,7 +174,8 @@ async fn security_headers(
     response
 }
 
-/// Closes collections nothing has used for a while.
+/// Closes collections and stops Typst workers nothing has used for a while, and gives the memory
+/// they held back to the system.
 fn spawn_idle_closer(host: Arc<Host>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
@@ -182,10 +183,12 @@ fn spawn_idle_closer(host: Arc<Host>) {
             tick.tick().await;
             host.record_usage().await;
             host.close_idle().await;
+            host.stop_idle_workers().await;
             host.clean_render_scratch().await;
             if let Err(e) = spares_server::host::auth::prune_sessions(&host.accounts).await {
                 warn!("Failed to remove expired sessions: {e}");
             }
+            spares_server::host::release_free_memory();
         }
     });
 }
