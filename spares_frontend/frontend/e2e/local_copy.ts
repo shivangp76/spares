@@ -558,6 +558,26 @@ async function evaluateAcrossNavigation<T>(
   }
 }
 
+/** Stops keeping a copy from Settings, deleting it anyway when `broken`, and waits for the reload that follows, which would otherwise destroy the context of the next `evaluate`. */
+async function stopKeepingCopy(page: Page, broken: boolean): Promise<void> {
+  // Nothing reloads before the last confirmation
+  const reloaded = page.waitForEvent("load", { timeout: 60_000 });
+  await page.getByRole("button", { name: "Stop Keeping a Copy" }).click();
+  await page
+    .getByRole("dialog", { name: "Stop keeping a copy on this device?" })
+    .getByRole("button", { name: "Stop keeping a copy" })
+    .click();
+  if (broken)
+    await page
+      .getByRole("dialog", { name: "Delete the copy anyway?" })
+      .getByRole("button", { name: "Delete the copy" })
+      .click();
+  await reloaded;
+  await page
+    .getByRole("button", { name: "Keep a Copy on This Device" })
+    .waitFor();
+}
+
 /** Types `text` into the CodeMirror editor `editor`, replacing what it has. Again if keys were lost, as while the editor is set up for another parser. */
 async function typeInto(
   page: Page,
@@ -642,7 +662,9 @@ async function dropImage(
   await page.waitForFunction(
     // The portable `spares-media/images/` path, or an absolute one
     (element) =>
-      /!\[\]\((spares-media|\/[^)]*)\/images\//.test(element!.textContent ?? ""),
+      /!\[\]\((spares-media|\/[^)]*)\/images\//.test(
+        element!.textContent ?? "",
+      ),
     await editor.elementHandle(),
     { timeout: TIMEOUT },
   );
@@ -1416,14 +1438,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
       ),
     );
 
-    await page.getByRole("button", { name: "Stop Keeping a Copy" }).click();
-    await page
-      .getByRole("dialog", { name: "Stop keeping a copy on this device?" })
-      .getByRole("button", { name: "Stop keeping a copy" })
-      .click();
-    await page
-      .getByRole("button", { name: "Keep a Copy on This Device" })
-      .waitFor();
+    await stopKeepingCopy(page, false);
     check(
       "stopped keeping a copy",
       (await api<unknown[]>("GET", "/api/sync/devices")).length === 0,
@@ -1474,19 +1489,7 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
         return corrupted;
       }));
     await page.goto(`${ORIGIN}/settings`);
-    await page.getByRole("button", { name: "Stop Keeping a Copy" }).click();
-    await page
-      .getByRole("dialog", { name: "Stop keeping a copy on this device?" })
-      .getByRole("button", { name: "Stop keeping a copy" })
-      .click();
-    if (broken)
-      await page
-        .getByRole("dialog", { name: "Delete the copy anyway?" })
-        .getByRole("button", { name: "Delete the copy" })
-        .click();
-    await page
-      .getByRole("button", { name: "Keep a Copy on This Device" })
-      .waitFor();
+    await stopKeepingCopy(page, broken);
     if (broken)
       check(
         "a copy that can't be opened is deleted, and the server forgets its device",
