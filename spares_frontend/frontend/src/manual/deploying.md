@@ -121,7 +121,7 @@ To use spares on the phone without a connection, add the page to the home screen
 | The server's own settings (`config.toml`); the collection's are in its database | `users/<you>/config/config.toml` |
 | The last deploy's build, which the next one updates | `~/.cache/spares-bundle` |
 
-Spares uses about 15 MB of memory idle and 30 MB while sending the whole database, so 512 MB is plenty. `setup_vps.sh` adds 1 GB of swap for `apt`.
+Spares uses about 15 MB of memory idle and 30 MB while sending the whole database, so 512 MB is plenty. A server that renders Typst notes also runs up to `renders_at_once` Typst workers of about 80 MB each, which stop after 5 minutes without a render. `setup_vps.sh` adds 1 GB of swap for `apt`.
 
 ## Running in a container
 
