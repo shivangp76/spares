@@ -1,0 +1,166 @@
+<h2>
+  Findings of 2026-12-04: close, but not a drop-in for spares yet. The browser is where it pays off.
+</h2>
+<p class="section-note">
+  The text below was written about the run of 2026-12-04, Weavon v0.2.0 (<code>d889112</code>)
+  against pandoc 3.13, with the server on pandoc 3.12.1. The figures in the boxes come from this
+  run's data. If they have moved, the text is out of date: update it, along with
+  <code>README.md</code>'s status.
+</p>
+<p>
+  That run covered 735 documents and 12,943 unique math spans taken from them, each converted to
+  HTML and LaTeX as spares runs pandoc, with no network:
+</p>
+<ul>
+  <li>a collection's Markdown notes</li>
+  <li>the feature documents in <code>features/</code>, written like spares cards</li>
+  <li>about 700 real Markdown files: notes, READMEs, prose, and OCR'd math books</li>
+</ul>
+<p>Weavon ran as <code>pandoc</code>, in its compat mode.</p>
+<div class="stats" id="stats"></div>
+
+<h3>1. PDFs would not change</h3>
+<p>
+  The notes and the feature documents give byte-identical LaTeX, so identical PDFs. Across the
+  corpus, 667 of 735 documents match. The rest are long prose or OCR documents; see the LaTeX/PDF
+  tab.
+</p>
+
+<h3>
+  2. Blocker on the host: the <code>--log</code> JSON isn't pandoc's, and spares reads it (<a
+    href="https://github.com/weavon/weavon/issues/3"
+    >weavon#3</a
+  >)
+</h3>
+<ul>
+  <li>
+    <b>Raw blocks come as a string, not an AST object.</b> pandoc logs
+    <code>{"t":"RawBlock","c":["latex","…"]}</code>, while Weavon logs
+    <code>"RawBlock (Format \"latex\") \"…\""</code>. So spares can't tell
+    <code>```{=latex}</code> or a macro-only <code>\newcommand</code> apart from real content loss.
+    <b>Every note made from the default template</b> (its <code>header-includes</code> has a
+    <code>{=latex}</code> block) would show its PDF instead of HTML. So would notes that define
+    macros. See the Breaks spares tab, features 01 and 02.
+  </li>
+  <li>
+    <b
+      ><code>CouldNotConvertTeXMath</code> uses an <code>input</code> field where pandoc uses
+      <code>contents</code>.</b
+    >
+    The serde parse of the whole log then fails. That happened in 48 documents. That card's HTML
+    render fails and it falls back to the PDF, even with <code>"render": "html"</code>, because the
+    log is parsed before the mode is checked.
+  </li>
+</ul>
+<p>
+  If Weavon doesn't fix it, spares could read both shapes in <code>PandocLogMessage</code>, in about
+  20 lines.
+</p>
+
+<h3>3. Math: 98% identical, with three real regressions</h3>
+<table class="t">
+  <tbody id="mathcauses"></tbody>
+</table>
+<ul>
+  <li>
+    <code>\tag*{(4.2)}</code> fails in Weavon (192 spans, all equation numbers in OCR'd books).
+    Weavon already tracks it as I-MATH-01 in its <code>docs/ISSUES.md</code>.
+  </li>
+  <li>
+    <code>\mathds{1}</code> is not converted (features/06;
+    <a href="https://github.com/weavon/weavon/issues/5">weavon#5</a>).
+  </li>
+  <li>
+    After a <code>|…|^{2}</code>, an operator such as <code>+</code> comes out as an identifier
+    (<code>&lt;mi&gt;+&lt;/mi&gt;</code>), which loses operator spacing (<a
+      href="https://github.com/weavon/weavon/issues/4"
+      >weavon#4</a
+    >). This is behind most of the "different MathML" rows.
+  </li>
+  <li>No span converted in Weavon that failed in pandoc.</li>
+</ul>
+
+<h3>4. Markdown parsing differs on messy input</h3>
+<table class="t">
+  <tbody id="tags"></tbody>
+</table>
+<p>
+  These are mostly edge cases, and sometimes Weavon is arguably more correct (it parses
+  <code>***…***</code> around quotes, which pandoc leaves as literal asterisks). The differences:
+</p>
+<ul>
+  <li>A trailing hard line break in a list item is dropped.</li>
+  <li>A smart quote faces the wrong way: <code>C.E.O.’s</code> becomes <code>C.E.O.‘s</code>.</li>
+  <li>Custom HTML block tags such as <code>&lt;examples&gt;</code> get folded into a paragraph.</li>
+  <li>Highlighting classes differ (Haskell function names, JS builtins).</li>
+  <li>Underscore emphasis differs in OCR text.</li>
+</ul>
+<p>
+  None of this showed up in card-sized notes. These aren't reported to Weavon yet; each would need a
+  minimal reproduction first.
+</p>
+
+<h3>5. Speed and size</h3>
+<ul>
+  <li>
+    <b>On the host</b>, Weavon is about 8.6× faster, including process start. That hardly matters: a
+    note's PDF is dominated by LaTeX, and cards are small.
+  </li>
+  <li>
+    <b>In the browser</b>, the module is about a ninth of pandoc.wasm's size, starts about three
+    times faster (compile and start), and converts a card 4–10 times faster. The boxes above have
+    this run's figures, from <code>bench-wasm.ts</code> in Bun on an M-series Mac; Bun uses
+    JavaScriptCore, as Safari does. <code>src/local/pandoc.ts</code> records 2–2.7 s for pandoc's
+    start in iOS Safari, which is not yet measured for Weavon.
+  </li>
+  <li>
+    <b>The catch in the browser:</b> <code>weavon-wasm</code>'s <code>convert</code> takes a fixed
+    set of fields. It accepts no arbitrary pandoc options and returns no warnings log.
+    <code>src/local/weavonWasm.ts</code> passes the metadata in a YAML block after the card's
+    source. A web defaults file's other options are lost. The browser path never reads the log, so
+    blocker 2 doesn't apply there.
+  </li>
+</ul>
+
+<h3>6. Other things worth knowing</h3>
+<ul>
+  <li>
+    pandoc 3.12.1 → 3.13 (the server's version → Weavon's baseline) changes only the generator tag
+    and 3 math spans.
+  </li>
+  <li>
+    Weavon builds in about a minute with Rust 1.99+, giving a 32 MB unstripped CLI. Its README says
+    it was built with heavy use of AI coding tools; it is at v0.2.0.
+  </li>
+  <li>
+    Not tested: Lua filters (spares refuses them anyway), xelatex with a PDF defaults file, and real
+    iOS timings.
+  </li>
+</ul>
+
+<h3>Done, and what's left</h3>
+<ol>
+  <li>pandoc stays on the host.</li>
+  <li>
+    Reported upstream: <a href="https://github.com/weavon/weavon/issues/3">#3</a> (log JSON),
+    <a href="https://github.com/weavon/weavon/issues/4">#4</a> (<code>&lt;mi&gt;</code> for
+    operators) and
+    <a href="https://github.com/weavon/weavon/issues/5">#5</a> (<code>\mathds</code>).
+    <code>\tag*</code> is already in Weavon's own list of open issues.
+  </li>
+  <li>
+    A build with <code>SPARES_WEAVON_WASM</code> ships Weavon's module in place of pandoc.wasm
+    (<code>src/local/weavonWasm.ts</code>), and the worker logs start and conversion times at the
+    debug level. Left to do: measure it on an iPhone.
+  </li>
+  <li>
+    Re-run this comparison on each Weavon release (<code>README.md</code>). Once the Breaks spares
+    tab is empty, a host trial is a <code>PATH</code> change.
+  </li>
+</ol>
+<p class="section-note">
+  Keys: <kbd>2</kbd>–<kbd>6</kbd> switch tabs, <kbd>j</kbd>/<kbd>k</kbd> move between entries,
+  <kbd>x</kbd> marks an entry seen (remembered), <kbd>s</kbd> hides seen ones, <kbd>r</kbd> shows an
+  HTML entry rendered side by side, <kbd>w</kbd> wraps long lines, and <kbd>/</kbd> filters by path
+  or tag.
+</p>

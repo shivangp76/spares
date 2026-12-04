@@ -1,0 +1,869 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Weavon vs pandoc — review</title>
+    <style>
+      :root {
+        --bg: #fbfbfa;
+        --fg: #1f2328;
+        --muted: #6a737d;
+        --line: #e3e3e0;
+        --card: #ffffff;
+        --add: #e9f6ec;
+        --add-strong: #c5ebcf;
+        --del: #fbecec;
+        --del-strong: #f4c9c9;
+        --accent: #3b6fb6;
+        --tint: color-mix(in srgb, var(--accent) 7%, var(--card));
+        --warn: #9a6700;
+        --bad: #b42318;
+        --good: #1a7f37;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #15171a;
+          --fg: #e6e6e3;
+          --muted: #9198a1;
+          --line: #2c3036;
+          --card: #1b1e22;
+          --add: #14261a;
+          --add-strong: #1f4d2c;
+          --del: #2b1719;
+          --del-strong: #5c2428;
+          --accent: #7aa7e8;
+          --warn: #d4a72c;
+          --bad: #f47067;
+          --good: #57ab5a;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          14px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+      }
+      code,
+      pre,
+      .mono {
+        font-family: ui-monospace, "SF Mono", Menlo, monospace;
+        font-size: 12.5px;
+      }
+      header.top {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        background: var(--bg);
+        border-bottom: 1px solid var(--line);
+        padding: 8px 20px;
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      header.top h1 {
+        font-size: 15px;
+        margin: 0 8px 0 0;
+      }
+      nav button,
+      .btn {
+        background: var(--tint);
+        color: var(--fg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 3px 10px;
+        cursor: pointer;
+        font: inherit;
+      }
+      nav button.on {
+        border-color: var(--accent);
+        color: var(--accent);
+        font-weight: 600;
+      }
+      nav button .n {
+        color: var(--muted);
+        font-weight: 400;
+        margin-left: 4px;
+      }
+      #filter {
+        background: var(--card);
+        color: var(--fg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 3px 8px;
+        width: 220px;
+        font: inherit;
+      }
+      .keys {
+        color: var(--muted);
+        font-size: 12px;
+        margin-left: auto;
+      }
+      kbd {
+        border: 1px solid var(--line);
+        border-bottom-width: 2px;
+        border-radius: 4px;
+        padding: 0 4px;
+        font-size: 11px;
+        background: var(--card);
+      }
+      main {
+        max-width: 1280px;
+        margin: 0 auto;
+        padding: 16px 20px 80vh;
+      }
+      .intro {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 14px 18px;
+        margin-bottom: 16px;
+      }
+      .intro h2 {
+        font-size: 16px;
+        margin: 4px 0 8px;
+      }
+      .intro h3 {
+        font-size: 14px;
+        margin: 14px 0 4px;
+      }
+      .intro p,
+      .intro li {
+        max-width: 92ch;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+        gap: 10px;
+        margin: 12px 0;
+      }
+      .stat {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 8px 12px;
+        background: var(--tint);
+      }
+      .stat .v {
+        font-size: 20px;
+        font-weight: 600;
+      }
+      .stat .l {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      table.t {
+        border-collapse: collapse;
+        margin: 6px 0;
+      }
+      table.t td,
+      table.t th {
+        border-bottom: 1px solid var(--line);
+        padding: 3px 12px 3px 0;
+        text-align: left;
+        vertical-align: top;
+      }
+      table.t td.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .section-note {
+        color: var(--muted);
+        margin: 0 0 12px;
+        max-width: 100ch;
+      }
+      .entry {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        margin: 0 0 14px;
+        scroll-margin-top: 64px;
+      }
+      .entry.cur {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      .entry.seen > .eh {
+        opacity: 0.55;
+      }
+      .eh {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        padding: 7px 12px;
+        border-bottom: 1px solid var(--line);
+        flex-wrap: wrap;
+      }
+      .eh .dot {
+        color: var(--accent);
+      }
+      .eh .id {
+        font-weight: 600;
+        word-break: break-all;
+      }
+      .eh .meta {
+        color: var(--muted);
+        font-size: 12px;
+        margin-left: auto;
+      }
+      .tag {
+        font-size: 11px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 0 7px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .tag.bad {
+        color: var(--bad);
+        border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+      }
+      .tag.warn {
+        color: var(--warn);
+        border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+      }
+      .tag.good {
+        color: var(--good);
+        border-color: color-mix(in srgb, var(--good) 40%, transparent);
+      }
+      .eb {
+        padding: 8px 12px;
+        overflow-x: auto;
+      }
+      .diff {
+        margin: 0;
+        white-space: pre;
+      }
+      .diff div {
+        padding: 0 6px;
+        min-height: 1.4em;
+      }
+      .diff .a {
+        background: var(--add);
+      }
+      .diff .d {
+        background: var(--del);
+      }
+      .diff .a ins {
+        background: var(--add-strong);
+        text-decoration: none;
+      }
+      .diff .d del {
+        background: var(--del-strong);
+        text-decoration: none;
+      }
+      .diff .h {
+        color: var(--accent);
+      }
+      .diff .f {
+        color: var(--muted);
+      }
+      .wrap .diff {
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+      .two {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      .two > div {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 8px 10px;
+        overflow-x: auto;
+        min-width: 0;
+      }
+      .two .lab {
+        font-size: 11px;
+        color: var(--muted);
+        margin-bottom: 4px;
+      }
+      .two iframe {
+        width: 100%;
+        height: 520px;
+        border: 0;
+        background: #fff;
+      }
+      .tex {
+        color: var(--muted);
+        white-space: pre-wrap;
+        word-break: break-all;
+        margin: 6px 0;
+      }
+      .decision {
+        display: grid;
+        grid-template-columns: 130px 1fr;
+        gap: 2px 10px;
+      }
+      .decision .k {
+        color: var(--muted);
+      }
+      details.more > summary {
+        cursor: pointer;
+        color: var(--muted);
+        font-size: 12px;
+        margin-top: 6px;
+      }
+      .hidden {
+        display: none !important;
+      }
+      .empty {
+        color: var(--muted);
+        padding: 30px;
+        text-align: center;
+      }
+      math {
+        font-size: 1.1em;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <h1 id="heading">Weavon vs pandoc</h1>
+      <nav id="tabs"></nav>
+      <input id="filter" placeholder="filter (/)" autocomplete="off" />
+      <span class="keys"
+        ><kbd>j</kbd>/<kbd>k</kbd> next/prev · <kbd>x</kbd> mark seen · <kbd>r</kbd> rendered ·
+        <kbd>w</kbd> wrap · <kbd>1</kbd>–<kbd>6</kbd> sections · <kbd>s</kbd> hide seen</span
+      >
+    </header>
+    <main id="main"></main>
+    <template id="thoughts">__THOUGHTS__</template>
+    <script id="data" type="application/json">
+      __DATA__
+    </script>
+    <script>
+      const DATA = JSON.parse(document.getElementById("data").textContent);
+      const S = DATA.summary;
+      const V = DATA.versions;
+      const BASE = `pandoc ${V.base}`,
+        SERVER = `pandoc ${V.server}`;
+      document.getElementById("heading").textContent = `Weavon ${V.weavon} vs ${BASE}`;
+      const $ = (tag, attrs = {}, ...kids) => {
+        const e = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          if (k === "class") e.className = v;
+          else if (k === "html") e.innerHTML = v;
+          else e.setAttribute(k, v);
+        }
+        for (const k of kids.flat())
+          if (k != null) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+        return e;
+      };
+      const fmt = (n) => n.toLocaleString();
+      const stem = (id) => id.replaceAll("/", "__");
+      const SEEN_KEY = "weavon-review-seen";
+      const seen = new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || "[]"));
+      let wrap = false,
+        hideSeen = false;
+
+      // ---- diff rendering ----
+      function inline(a, b) {
+        let p = 0;
+        while (p < a.length && p < b.length && a[p] === b[p]) p++;
+        let s = 0;
+        while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s])
+          s++;
+        return [p, s];
+      }
+      function renderDiff(lines) {
+        const pre = $("pre", { class: "diff" });
+        for (let i = 0; i < lines.length; i++) {
+          const l = lines[i];
+          if (l.startsWith("---") || l.startsWith("+++")) {
+            pre.append($("div", { class: "f" }, l));
+            continue;
+          }
+          if (l.startsWith("@@")) {
+            pre.append($("div", { class: "h" }, l));
+            continue;
+          }
+          if (l.startsWith("-")) {
+            // pair a run of - lines with the following run of + lines for in-line highlights
+            let j = i;
+            while (j < lines.length && lines[j].startsWith("-") && !lines[j].startsWith("---")) j++;
+            let k = j;
+            while (k < lines.length && lines[k].startsWith("+") && !lines[k].startsWith("+++")) k++;
+            const dels = lines.slice(i, j),
+              adds = lines.slice(j, k);
+            dels.forEach((d, n) => pre.append(hl("d", d, adds[n])));
+            adds.forEach((a, n) => pre.append(hl("a", a, dels[n])));
+            i = k - 1;
+            continue;
+          }
+          if (l.startsWith("+")) {
+            pre.append($("div", { class: "a" }, l));
+            continue;
+          }
+          pre.append($("div", {}, l));
+        }
+        return pre;
+      }
+      function hl(cls, line, other) {
+        const div = $("div", { class: cls });
+        if (other === undefined) {
+          div.append(line);
+          return div;
+        }
+        const a = line.slice(1),
+          b = other.slice(1);
+        const [p, s] = inline(a, b);
+        const tag = cls === "a" ? "ins" : "del";
+        div.append(
+          line[0] + a.slice(0, p),
+          $(tag, {}, a.slice(p, a.length - s)),
+          a.slice(a.length - s),
+        );
+        return div;
+      }
+      // LCS line diff for small texts (math fragments)
+      function lineDiff(a, b, la, lb) {
+        const A = a.split("\n"),
+          B = b.split("\n");
+        const n = A.length,
+          m = B.length;
+        if (n * m > 4e6)
+          return ["--- " + la, "+++ " + lb, ...A.map((x) => "-" + x), ...B.map((x) => "+" + x)];
+        const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+        for (let i = n - 1; i >= 0; i--)
+          for (let j = m - 1; j >= 0; j--)
+            L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+        const out = ["--- " + la, "+++ " + lb];
+        let i = 0,
+          j = 0;
+        while (i < n || j < m) {
+          if (i < n && j < m && A[i] === B[j]) {
+            out.push(" " + A[i]);
+            i++;
+            j++;
+          } else if (j < m && (i === n || L[i][j + 1] >= L[i + 1][j])) out.push("+" + B[j++]);
+          else out.push("-" + A[i++]);
+        }
+        return out;
+      }
+      const splitTags = (h) => (h || "").replace(/></g, ">\n<");
+      function safeFragment(html) {
+        const doc = new DOMParser().parseFromString(`<body>${html || ""}</body>`, "text/html");
+        doc
+          .querySelectorAll("script, iframe, object, embed, link, style")
+          .forEach((e) => e.remove());
+        doc.querySelectorAll("*").forEach((e) =>
+          [...e.attributes].forEach((a) => {
+            if (/^on/i.test(a.name) || /javascript:/i.test(a.value)) e.removeAttribute(a.name);
+          }),
+        );
+        const div = document.createElement("div");
+        div.append(...doc.body.childNodes);
+        return div;
+      }
+
+      // ---- entries ----
+      function entry(key, title, tags, meta, body) {
+        const e = $(
+          "section",
+          {
+            class: "entry",
+            "data-key": key,
+            "data-text": (title + " " + tags.map((t) => t[0]).join(" ")).toLowerCase(),
+          },
+          $(
+            "div",
+            { class: "eh" },
+            $("span", { class: "dot" }, "●"),
+            $("span", { class: "id mono" }, title),
+            tags.map(([t, c]) => $("span", { class: "tag " + (c || "") }, t)),
+            $("span", { class: "meta" }, meta),
+          ),
+          $("div", { class: "eb" }, body),
+        );
+        if (seen.has(key)) e.classList.add("seen");
+        return e;
+      }
+      const secs = (r, t) =>
+        `${t}: pandoc ${r[t].seconds[1].toFixed(2)}s · weavon ${r[t].seconds[2].toFixed(2)}s`;
+      const kb = (n) => (n == null ? "" : n < 1024 ? n + " B" : (n / 1024).toFixed(0) + " KB");
+
+      function renderedPair(r) {
+        const holder = $("div", { class: "two rendered hidden" });
+        holder.dataset.src = stem(r.id);
+        return holder;
+      }
+      function loadRendered(holder) {
+        if (holder.childElementCount) return;
+        const s = holder.dataset.src;
+        for (const [lab, conv] of [
+          [BASE, "base"],
+          ["Weavon", "weavon"],
+        ])
+          holder.append(
+            $(
+              "div",
+              {},
+              $("div", { class: "lab" }, lab),
+              $("iframe", { src: `out/${conv}/html/${s}.html`, sandbox: "", loading: "lazy" }),
+            ),
+          );
+      }
+
+      function docEntry(r, target) {
+        const t = r[target];
+        const tags = (t.tags || []).map((x) => [x]);
+        if (t.truncated) tags.push([`${fmt(t.difflines)} diff lines, first 400 shown`, "warn"]);
+        if (t.stderr) tags.push(["stderr differs", "warn"]);
+        const body = [renderDiff(t.diff)];
+        if (target === "html") body.unshift(renderedPair(r));
+        if (t.stderr)
+          body.push(
+            $(
+              "details",
+              { class: "more" },
+              $("summary", {}, "stderr"),
+              $(
+                "div",
+                { class: "two" },
+                $(
+                  "div",
+                  {},
+                  $("div", { class: "lab" }, BASE),
+                  $("pre", { class: "tex" }, t.stderr[0]),
+                ),
+                $(
+                  "div",
+                  {},
+                  $("div", { class: "lab" }, "Weavon"),
+                  $("pre", { class: "tex" }, t.stderr[1]),
+                ),
+              ),
+            ),
+          );
+        return entry(`${target}:${r.id}`, r.id, tags, `${kb(r.bytes)} · ${secs(r, target)}`, body);
+      }
+
+      function sparesEntry(r) {
+        const [pa, pr] = r.spares.pandoc,
+          [wa, wr] = r.spares.weavon;
+        const label = {
+          html: "shows HTML",
+          pdf: "falls back to PDF",
+          error: "HTML render fails → PDF",
+        };
+        const body = [
+          $(
+            "div",
+            { class: "decision" },
+            $("span", { class: "k" }, "with pandoc"),
+            $("span", {}, label[pa] + (pr ? ` — ${pr}` : "")),
+            $("span", { class: "k" }, "with Weavon"),
+            $("span", {}, label[wa] + (wr ? ` — ${wr}` : "")),
+          ),
+        ];
+        if (r.log_diff)
+          body.push(
+            $(
+              "details",
+              { class: "more", open: "" },
+              $("summary", {}, "log JSON diff (what spares parses)"),
+              renderDiff(r.log_diff),
+            ),
+          );
+        if (r.html.diff)
+          body.push(
+            $("details", { class: "more" }, $("summary", {}, "HTML diff"), renderDiff(r.html.diff)),
+          );
+        return entry(
+          `spares:${r.id}`,
+          r.id,
+          [[r.kind], [label[wa], wa === "error" ? "bad" : "warn"]],
+          kb(r.bytes),
+          body,
+        );
+      }
+
+      function mathEntry(m) {
+        const cls = m.cause?.startsWith("Weavon can't")
+          ? "bad"
+          : m.cause?.startsWith("pandoc can't")
+            ? "good"
+            : "warn";
+        const tags = [[m.cause || `${V.server} → ${V.base} drift`, cls], [m.mode]];
+        if (!m.clean) tags.push(["odd span (OCR / prose)"]);
+        const body = [];
+        if (m.a !== undefined || m.b !== undefined) {
+          body.push(
+            $(
+              "div",
+              { class: "two" },
+              $("div", {}, $("div", { class: "lab" }, BASE), safeFragment(m.a)),
+              $("div", {}, $("div", { class: "lab" }, "Weavon"), safeFragment(m.b)),
+            ),
+          );
+        }
+        body.push(
+          $(
+            "pre",
+            { class: "tex" },
+            (m.mode === "display" ? "$$" : "$") + m.tex + (m.mode === "display" ? "$$" : "$"),
+          ),
+        );
+        if (m.a !== undefined)
+          body.push(
+            $(
+              "details",
+              { class: "more" },
+              $("summary", {}, "MathML diff"),
+              renderDiff(lineDiff(splitTags(m.a), splitTags(m.b), BASE, "weavon")),
+            ),
+          );
+        if (m.ta !== undefined)
+          body.push(
+            $(
+              "details",
+              { class: "more", ...(m.a === undefined ? { open: "" } : {}) },
+              $("summary", {}, "LaTeX output diff"),
+              renderDiff(lineDiff(m.ta || "", m.tb || "", BASE, "weavon")),
+            ),
+          );
+        if (m.old !== undefined)
+          body.push(
+            $(
+              "details",
+              { class: "more" },
+              $("summary", {}, `${SERVER} vs ${BASE}`),
+              renderDiff(lineDiff(splitTags(m.old), splitTags(m.a), SERVER, BASE)),
+            ),
+          );
+        return entry(`math:${m.mid}`, m.tex.split("\n")[0].slice(0, 110), tags, m.source, body);
+      }
+
+      // ---- sections ----
+      const changed = DATA.cases.filter((r) => r.spares.pandoc[0] !== r.spares.weavon[0]);
+      const htmlDiff = DATA.cases.filter((r) => r.html.class !== "same");
+      const texDiff = DATA.cases.filter((r) => r.latex.class !== "same");
+      const causeOrder = [
+        "Weavon can't convert, pandoc can",
+        "different MathML",
+        "pandoc can't convert, Weavon can",
+        "different Markdown parse",
+        "LaTeX output only",
+        null,
+      ];
+      const math = [...DATA.math].sort(
+        (a, b) => causeOrder.indexOf(a.cause) - causeOrder.indexOf(b.cause) || b.clean - a.clean,
+      );
+      const kindOrder = { feature: 0, note: 1, doc: 2 };
+      const byKind = (a, b) => kindOrder[a.kind] - kindOrder[b.kind] || a.id.localeCompare(b.id);
+
+      const SECTIONS = [
+        { id: "overview", name: "Overview", count: null, build: overview },
+        {
+          id: "spares",
+          name: "Breaks spares",
+          count: changed.length,
+          note: "Cards where spares would decide differently with Weavon: it reads pandoc's --log JSON to choose between a card's HTML and its PDF (render_web_command and content_loss in spares_core/src/parsers/impls/markdown/mod.rs). This page runs that logic in Python against both logs.",
+          build: () => changed.sort(byKind).map(sparesEntry),
+        },
+        {
+          id: "math",
+          name: "Math",
+          count: math.length,
+          note: `Each unique $…$ and $$…$$ span from the corpus (${fmt(S.math)}), converted on its own. Rendered side by side with your browser's MathML. "Odd span" means my extractor caught OCR or prose between dollar signs, so it tests Markdown parsing more than math.`,
+          build: () => math.map(mathEntry),
+        },
+        {
+          id: "html",
+          name: "HTML diffs",
+          count: htmlDiff.length,
+          note: "The HTML spares writes for the web app (-t html5 --standalone --embed-resources --math-method=mathml). Press r on an entry to see both rendered.",
+          build: () => htmlDiff.sort(byKind).map((r) => docEntry(r, "html")),
+        },
+        {
+          id: "latex",
+          name: "LaTeX/PDF diffs",
+          count: texDiff.length,
+          note: "pandoc makes a note's PDF by running LaTeX on this output, so the same LaTeX means the same PDF. Only these documents would get a different PDF.",
+          build: () => texDiff.sort(byKind).map((r) => docEntry(r, "latex")),
+        },
+        {
+          id: "same",
+          name: "Identical",
+          count: DATA.cases.filter((r) => r.html.class === "same" && r.latex.class === "same")
+            .length,
+          build: identical,
+        },
+      ];
+
+      function overview() {
+        const w = DATA.wasm;
+        const wrapDiv = $("div", { class: "intro" });
+        wrapDiv.innerHTML = document.getElementById("thoughts").innerHTML;
+        const st = (v, l) =>
+          $("div", { class: "stat" }, $("div", { class: "v" }, v), $("div", { class: "l" }, l));
+        const sp = (a, b) => (a / b).toFixed(1) + "×";
+        wrapDiv
+          .querySelector("#stats")
+          .append(
+            st(`${fmt(S.html.same)} / ${fmt(S.cases)}`, "documents with identical HTML"),
+            st(
+              `${fmt(S.latex.same)} / ${fmt(S.cases)}`,
+              "documents with identical LaTeX (→ identical PDF)",
+            ),
+            st(`${fmt(S.math_html.same)} / ${fmt(S.math)}`, "math spans with identical MathML"),
+            st(`${S.log_same} / ${S.cases}`, "logs identical (spares parses these)"),
+            st(`${S.spares_decision_changed}`, "documents where spares would choose differently"),
+            st(
+              sp(S.seconds.html[1], S.seconds.html[2]),
+              `faster on the host, HTML (${S.seconds.html[1]}s → ${S.seconds.html[2]}s for all ${S.cases})`,
+            ),
+            ...(w
+              ? [
+                  st(
+                    `${(w.pandoc.wasmBytes / 1e6).toFixed(0)} MB → ${(w.weavon.wasmBytes / 1e6).toFixed(1)} MB`,
+                    `browser wasm, raw (${(w.pandoc.brotliBytes / 1e6).toFixed(1)} MB → ${(w.weavon.brotliBytes / 1e6).toFixed(1)} MB brotli)`,
+                  ),
+                  st(
+                    `${(w.pandoc.compile + w.pandoc.start).toFixed(0)} ms → ${(w.weavon.compile + w.weavon.start).toFixed(0)} ms`,
+                    "browser start (compile + init), in Bun (JavaScriptCore)",
+                  ),
+                  st(
+                    `${w.pandoc.warmMean.toFixed(1)} ms → ${w.weavon.warmMean.toFixed(1)} ms`,
+                    "per card in the browser, warm",
+                  ),
+                ]
+              : []),
+          );
+        const mc = wrapDiv.querySelector("#mathcauses");
+        for (const [k, v] of Object.entries(S.math_causes))
+          mc.append($("tr", {}, $("td", {}, k), $("td", { class: "num" }, fmt(v))));
+        const tg = wrapDiv.querySelector("#tags");
+        const count = {};
+        for (const r of htmlDiff) for (const t of r.html.tags || []) count[t] = (count[t] || 0) + 1;
+        for (const [k, v] of Object.entries(count).sort((a, b) => b[1] - a[1]))
+          tg.append($("tr", {}, $("td", {}, k), $("td", { class: "num" }, v)));
+        return [wrapDiv];
+      }
+      function identical() {
+        const rows = DATA.cases
+          .filter((r) => r.html.class === "same" && r.latex.class === "same")
+          .sort(byKind);
+        const ul = $("pre", { class: "mono tex" }, rows.map((r) => r.id).join("\n"));
+        return [
+          entry(
+            "same:list",
+            `${rows.length} documents identical in HTML, LaTeX and spares' reading of the log`,
+            [],
+            "",
+            ul,
+          ),
+        ];
+      }
+
+      // ---- navigation ----
+      const main = document.getElementById("main");
+      const tabs = document.getElementById("tabs");
+      let current = null,
+        cur = -1;
+      const built = {};
+      function show(id) {
+        current = SECTIONS.find((s) => s.id === id);
+        tabs
+          .querySelectorAll("button")
+          .forEach((b) => b.classList.toggle("on", b.dataset.id === id));
+        main.replaceChildren();
+        if (current.note) main.append($("p", { class: "section-note" }, current.note));
+        const els = (built[id] ||= current.build());
+        main.append(...els);
+        if (!els.length) main.append($("div", { class: "empty" }, "Nothing here."));
+        location.hash = id;
+        cur = -1;
+        applyFilter();
+        window.scrollTo(0, 0);
+      }
+      SECTIONS.forEach((s, i) =>
+        tabs.append(
+          $(
+            "button",
+            { "data-id": s.id, title: `key ${i + 1}` },
+            s.name,
+            s.count != null ? $("span", { class: "n" }, fmt(s.count)) : null,
+          ),
+        ),
+      );
+      tabs.addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (b) show(b.dataset.id);
+      });
+      const visible = () =>
+        [...main.querySelectorAll(".entry")].filter((e) => !e.classList.contains("hidden"));
+      function go(d) {
+        const v = visible();
+        if (!v.length) return;
+        const old = main.querySelector(".entry.cur");
+        let i = old ? v.indexOf(old) : -1;
+        if (i === -1) {
+          // start from what's on screen
+          i = v.findIndex((e) => e.getBoundingClientRect().top > 60) - (d > 0 ? 1 : 0);
+        }
+        i = Math.max(0, Math.min(v.length - 1, i + d));
+        old?.classList.remove("cur");
+        v[i].classList.add("cur");
+        v[i].scrollIntoView({ block: "start" });
+      }
+      function applyFilter() {
+        const q = document.getElementById("filter").value.toLowerCase().trim();
+        for (const e of main.querySelectorAll(".entry")) {
+          const hide =
+            (q && !e.dataset.text.includes(q)) || (hideSeen && e.classList.contains("seen"));
+          e.classList.toggle("hidden", hide);
+        }
+      }
+      document.getElementById("filter").addEventListener("input", applyFilter);
+      document.addEventListener("keydown", (e) => {
+        if (e.target.id === "filter") {
+          if (e.key === "Escape" || e.key === "Enter") e.target.blur();
+          return;
+        }
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const c = main.querySelector(".entry.cur");
+        if (e.key === "j") go(1);
+        else if (e.key === "k") go(-1);
+        else if (e.key === "g") window.scrollTo(0, 0);
+        else if (e.key === "G") window.scrollTo(0, document.body.scrollHeight);
+        else if (e.key === "/") {
+          e.preventDefault();
+          document.getElementById("filter").focus();
+        } else if (e.key === "x" && c) {
+          c.classList.toggle("seen");
+          c.classList.contains("seen") ? seen.add(c.dataset.key) : seen.delete(c.dataset.key);
+          localStorage.setItem(SEEN_KEY, JSON.stringify([...seen]));
+          go(1);
+        } else if (e.key === "r" && c) {
+          const r = c.querySelector(".rendered");
+          if (r) {
+            loadRendered(r);
+            r.classList.toggle("hidden");
+          }
+        } else if (e.key === "w") {
+          wrap = !wrap;
+          document.body.classList.toggle("wrap", wrap);
+        } else if (e.key === "s") {
+          hideSeen = !hideSeen;
+          applyFilter();
+        } else if (/^[1-9]$/.test(e.key) && SECTIONS[+e.key - 1]) show(SECTIONS[+e.key - 1].id);
+      });
+      main.addEventListener("click", (e) => {
+        const en = e.target.closest(".entry");
+        if (!en || e.target.closest("summary, a, iframe")) return;
+        main.querySelector(".entry.cur")?.classList.remove("cur");
+        en.classList.add("cur");
+      });
+      show(SECTIONS.find((s) => s.id === location.hash.slice(1))?.id || "overview");
+    </script>
+  </body>
+</html>
