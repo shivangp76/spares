@@ -22,7 +22,7 @@ import { defineConfig, type Plugin } from "vite";
 import wasm from "vite-plugin-wasm";
 
 import { buildId, outDirOf } from "./build-id.ts";
-import { pandocWasm } from "./pandoc-wasm.ts";
+import { pandocWasm, weavonWasm } from "./pandoc-wasm.ts";
 
 const SVGEDIT_EDITOR_DIR = fileURLToPath(new URL("./svgedit/src/editor", import.meta.url));
 
@@ -341,17 +341,30 @@ function serviceWorker(): Plugin {
 /** Puts pandoc.wasm of the server's version (see pandoc-wasm.ts) in the build, with its compressed
     copies, at a path naming the version, which the app gets as `__PANDOC_WASM__`. Only devices
     that keep a copy download it (see src/local/copy.ts), so it isn't precached, and the service
-    worker leaves it to them. */
+    worker leaves it to them. With `SPARES_WEAVON_WASM`, Weavon's module takes its place, at a path
+    naming its hash, and `__MARKDOWN_CONVERTER__` is "weavon"; `precompress` compresses it. */
 function pandocWasmFile(): Plugin {
-  let wasm: { version: string; path: string };
+  let wasm: { path: string; suffixes: string[] };
   let url: string;
   let outDir: string;
   return {
     name: "pandoc-wasm",
     async config() {
-      wasm = await pandocWasm();
-      url = `/pandoc/pandoc-${wasm.version}.wasm`;
-      return { define: { __PANDOC_WASM__: JSON.stringify(url) } };
+      const weavon = weavonWasm();
+      if (weavon) {
+        wasm = { path: weavon.path, suffixes: [""] };
+        url = `/pandoc/weavon-${weavon.hash}.wasm`;
+      } else {
+        const pandoc = await pandocWasm();
+        wasm = { path: pandoc.path, suffixes: ["", ".br", ".gz"] };
+        url = `/pandoc/pandoc-${pandoc.version}.wasm`;
+      }
+      return {
+        define: {
+          __PANDOC_WASM__: JSON.stringify(url),
+          __MARKDOWN_CONVERTER__: JSON.stringify(weavon ? "weavon" : "pandoc"),
+        },
+      };
     },
     configResolved(config) {
       outDir = outDirOf(config);
@@ -362,12 +375,11 @@ function pandocWasmFile(): Plugin {
         createReadStream(wasm.path).pipe(res);
       });
     },
-    // Before `serviceWorker`, so the build hash covers it, and `precompress`, which leaves it as it is
+    // Before `serviceWorker`, so the build hash covers it, and `precompress`, which leaves pandoc.wasm as it is
     closeBundle() {
       const out = join(outDir, url);
       mkdirSync(join(out, ".."), { recursive: true });
-      for (const suffix of ["", ".br", ".gz"])
-        copyFileSync(`${wasm.path}${suffix}`, `${out}${suffix}`);
+      for (const suffix of wasm.suffixes) copyFileSync(`${wasm.path}${suffix}`, `${out}${suffix}`);
     },
   };
 }

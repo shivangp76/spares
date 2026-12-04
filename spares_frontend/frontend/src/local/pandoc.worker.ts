@@ -1,9 +1,13 @@
 // Converts the Markdown cards of notes changed on this device with pandoc (pandocWasm.ts), for
 // pandoc.ts. A worker of its own: a card takes 20–150 ms, which would make the page jank, and the
 // copy's worker answers the database calls a review waits on. pandoc starts once, at the first
-// card, and answers every card after it.
+// card, and answers every card after it. A build with `SPARES_WEAVON_WASM` converts with Weavon
+// instead (weavonWasm.ts). Each start and conversion is timed at the `debug` console level, to
+// compare the two on a phone through Safari's Web Inspector.
 import { parse } from "yaml";
-import { cardOptions, startPandoc, type Pandoc } from "./pandocWasm";
+
+import { cardOptions, startPandoc } from "./pandocWasm";
+import { startWeavon } from "./weavonWasm";
 
 export interface PandocRequest {
   id: number;
@@ -14,12 +18,18 @@ export interface PandocRequest {
   /** The server's pandoc version and web defaults file (`pandoc_config` in spares_wasm) */
   serverVersion: string | null;
   webDefaults: string | null;
+  /** Which module `wasmUrl` is (`__MARKDOWN_CONVERTER__`) */
+  converter: "pandoc" | "weavon";
 }
 
-export type PandocResponse =
-  { id: number; html: string } | { id: number; error: string };
+/** Converts a card's source with the server's options (`cardOptions`), giving its HTML. */
+interface Converter {
+  convert(options: Record<string, unknown>, source: string): string;
+}
 
-let pandoc: Promise<Pandoc> | null = null;
+export type PandocResponse = { id: number; html: string } | { id: number; error: string };
+
+let pandoc: Promise<Converter> | null = null;
 let options: {
   webDefaults: string | null;
   options: Record<string, unknown>;
@@ -29,32 +39,53 @@ async function load({
   wasmUrl,
   cache,
   serverVersion,
-}: PandocRequest): Promise<Pandoc> {
+  converter,
+}: PandocRequest): Promise<Converter> {
   // Only the copy's own: it downloads it with its files, and a card shows as `marked` has it until then
   const response = await (await caches.open(cache)).match(wasmUrl);
   if (!response) throw new Error(`${wasmUrl} hasn't been downloaded yet`);
-  const module = await WebAssembly.compileStreaming(response.clone()).catch(
-    async () => WebAssembly.compile(await response.arrayBuffer()),
+  const started = performance.now();
+  const module = await WebAssembly.compileStreaming(response.clone()).catch(async () =>
+    WebAssembly.compile(await response.arrayBuffer()),
   );
-  const started = await startPandoc(module);
+  const compiled = performance.now();
+  let result: Converter;
+  let version: string;
+  if (converter === "weavon") {
+    const weavon = await startWeavon(module);
+    version = `Weavon ${weavon.version()}`;
+    result = {
+      convert: (options, source) =>
+        weavon.convert(source, options.metadata as Record<string, unknown>),
+    };
+  } else {
+    const pandoc = await startPandoc(module);
+    version = `pandoc ${pandoc.version()}`;
+    result = {
+      convert(options, source) {
+        const converted = pandoc.convert(options, source);
+        if (converted.stdout === "")
+          throw new Error(converted.stderr.trim() || "pandoc wrote nothing");
+        return converted.stdout;
+      },
+    };
+  }
+  console.debug(
+    `[${converter}] compiled in ${Math.round(compiled - started)} ms, started in ${Math.round(performance.now() - compiled)} ms`,
+  );
   // Still used: the server's render replaces its HTML after the next sync
-  const version = started.version();
-  if (serverVersion !== null && serverVersion !== version) {
+  if (serverVersion !== null && version !== `pandoc ${serverVersion}`) {
     console.warn(
-      `This device converts Markdown cards with pandoc ${version}, and the server renders them with ${serverVersion}.`,
+      `This device converts Markdown cards with ${version}, and the server renders them with pandoc ${serverVersion}.`,
     );
   }
-  return started;
+  return result;
 }
 
 function optionsFor(webDefaults: string | null): Record<string, unknown> {
   if (options?.webDefaults !== webDefaults) {
-    const parsed =
-      webDefaults === null ? null : (parse(webDefaults) as unknown);
-    if (
-      parsed !== null &&
-      (typeof parsed !== "object" || Array.isArray(parsed))
-    )
+    const parsed = webDefaults === null ? null : (parse(webDefaults) as unknown);
+    if (parsed !== null && (typeof parsed !== "object" || Array.isArray(parsed)))
       throw new Error("The web defaults file is not a YAML mapping");
     options = {
       webDefaults,
@@ -72,13 +103,13 @@ self.onmessage = async ({ data }: MessageEvent<PandocRequest>) => {
       pandoc = null;
       throw e;
     });
-    const converted = (await pandoc).convert(
-      optionsFor(data.webDefaults),
-      data.source,
+    const converter = await pandoc;
+    const started = performance.now();
+    const html = converter.convert(optionsFor(data.webDefaults), data.source);
+    console.debug(
+      `[${data.converter}] converted a card in ${Math.round(performance.now() - started)} ms`,
     );
-    if (converted.stdout === "")
-      throw new Error(converted.stderr.trim() || "pandoc wrote nothing");
-    self.postMessage({ id, html: converted.stdout } satisfies PandocResponse);
+    self.postMessage({ id, html } satisfies PandocResponse);
   } catch (e) {
     // pandoc may be left in a bad state by a trap, so the next card starts it again
     if (e instanceof WebAssembly.RuntimeError) pandoc = null;

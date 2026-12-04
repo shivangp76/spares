@@ -10,6 +10,9 @@
 // iOS Safari (0.2 s of it compiling pandoc.wasm, the rest starting pandoc), and a card after that
 // 0.3–0.4 s, so a review asks for its cards ahead (src/nextCard.ts): the first while the review's
 // filter is picked, and each next one while the one before is shown.
+//
+// A build with `SPARES_WEAVON_WASM` ships Weavon's module in place of pandoc.wasm (see
+// pandoc-wasm.ts and weavonWasm.ts), at its own URL, so the copy downloads it instead.
 import { useEffect, useState } from "react";
 
 import { appPath } from "../demo";
@@ -89,6 +92,7 @@ async function convert(source: string): Promise<string> {
     cache: COPY_PANDOC_CACHE,
     serverVersion: version,
     webDefaults: web_defaults,
+    converter: __MARKDOWN_CONVERTER__,
   } satisfies PandocRequest);
   return html;
 }

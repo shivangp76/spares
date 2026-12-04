@@ -1,8 +1,13 @@
+import { execFileSync } from "node:child_process";
 // The pandoc.wasm a device that keeps a copy converts Markdown cards with (see src/local/pandoc.ts):
 // pandoc's own WebAssembly build, of the version the server runs (`PANDOC_VERSION` in
 // scripts/setup_vps.sh, which `spares deploy` installs). It is downloaded once from pandoc's
 // releases into the cache, with its brotli and gzip copies, since compressing it takes a while.
-import { execFileSync } from "node:child_process";
+//
+// A build with `SPARES_WEAVON_WASM=<path to weavon_wasm.wasm>` puts Weavon's WebAssembly build in
+// its place (see src/local/weavonWasm.ts), an experiment that `scripts/weavon_eval/README.md`
+// describes, with how to build the module.
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -31,6 +36,15 @@ export function pandocVersion(): string {
 export function cachedPandocWasm(version: string): string {
   const cache = process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache");
   return join(cache, "spares-deploy", `pandoc-${version}.wasm`);
+}
+
+/** Weavon's module that the build ships instead of pandoc.wasm, if `SPARES_WEAVON_WASM` names one, and a hash of it for its URL. */
+export function weavonWasm(): { path: string; hash: string } | null {
+  const path = process.env.SPARES_WEAVON_WASM;
+  if (!path) return null;
+  if (!existsSync(path)) throw new Error(`SPARES_WEAVON_WASM: ${path} doesn't exist`);
+  const hash = createHash("sha256").update(readFileSync(path)).digest("hex").slice(0, 12);
+  return { path, hash };
 }
 
 /** pandoc.wasm of the server's version, with `.br` and `.gz` copies next to it, downloaded if it isn't yet. */
