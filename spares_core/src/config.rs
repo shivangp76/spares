@@ -2146,6 +2146,10 @@ pub fn read_external_config() -> Result<SparesExternalConfig, Error> {
             // are never masked by forward-compatible handling of synced `collection_settings`.
             // On WASM, `config.toml` is delivered by the host via `GET /api/sync/config`, so
             // tolerate unknown future `LOCAL_KEYS` from a newer server.
+            #[cfg_attr(
+                target_family = "wasm",
+                expect(clippy::manual_map, reason = "the native branch returns early instead")
+            )]
             let local_cleaned = match file.as_deref() {
                 Some(file) => {
                     #[cfg(target_family = "wasm")]

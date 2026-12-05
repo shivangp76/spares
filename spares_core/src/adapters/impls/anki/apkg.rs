@@ -1726,7 +1726,7 @@ mod native {
             assert_eq!(proto_varint(&[0x48, 0x06], 9), STOCK_KIND_IMAGE_OCCLUSION);
             // Cut short: the fields before are kept
             assert_eq!(proto_fields(&[0x08, 0x01, 0x12, 0x05, b'a']).len(), 1);
-            assert!(proto_fields(&[0xFF]).is_empty());
+            assert_eq!(proto_fields(&[0xFF]).len(), 0);
 
             let names = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
             let basic = AnkiModel::new(

@@ -276,6 +276,10 @@ pub async fn simulate_workload(
     })
 }
 
+#[cfg_attr(
+    target_family = "wasm",
+    expect(clippy::unused_async, reason = "natively it awaits rayon's result")
+)]
 async fn run_scenarios(
     input: WorkloadSimInput,
     retentions: Vec<f64>,
