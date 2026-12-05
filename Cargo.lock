@@ -5141,6 +5141,7 @@ dependencies = [
  "insta",
  "itertools 0.15.0",
  "libc",
+ "libsqlite3-sys",
  "log",
  "miette",
  "notify",

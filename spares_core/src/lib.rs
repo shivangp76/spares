@@ -14,6 +14,8 @@ pub mod schedulers;
 pub mod schema;
 pub mod search;
 pub mod settings;
+#[cfg(not(target_family = "wasm"))]
+pub mod sqlite_math;
 pub mod sync;
 
 use miette::Diagnostic;

@@ -58,6 +58,8 @@ async fn main() {
     spares_core::render::init_typst_workers();
     // Answers shell completion requests (COMPLETE=zsh) and exits.
     clap_complete::CompleteEnv::with_factory(Cli::command).complete();
+    // SQLite's math functions, for a build of SQLite without them (see `spares_core::sqlite_math`)
+    spares_core::sqlite_math::install();
     env_logger::init();
 
     let args = Cli::parse();

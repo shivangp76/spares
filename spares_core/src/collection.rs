@@ -118,14 +118,32 @@ pub async fn reject_newer_migrations(
 }
 
 /// Runs the collection migrations after verifying the database was not migrated by a newer version
-/// of spares.
+/// of spares, and that its SQLite has the math functions spares needs.
 pub async fn migrate(db: &SqlitePool) -> Result<(), Error> {
+    require_math_functions(db).await?;
     let migrator = migrator();
     reject_newer_migrations(db, &migrator).await?;
     migrator
         .run(db)
         .await
         .map_err(|e| Error::Sync(format!("Failed to migrate database: {e}")))
+}
+
+/// Refuses a SQLite without its math functions, such as `pow`, which FSRS's forgetting curve needs
+/// in SQL (see `schedulers::fsrs::utils`), rather than fail later, on `no such function`, when
+/// searching or ordering the queue by retrievability. A program that opens collections calls
+/// [`crate::sqlite_math::install`] first, which adds them where SQLite lacks them.
+async fn require_math_functions(db: &SqlitePool) -> Result<(), Error> {
+    sqlx::query("SELECT pow(2.0, 2.0)")
+        .execute(db)
+        .await
+        .map(|_| ())
+        .map_err(|e| {
+            Error::Sync(format!(
+                "SQLite lacks its math functions ({e}): call spares_core::sqlite_math::install() \
+                 before opening a database"
+            ))
+        })
 }
 
 /// The directories of a collection (see the [module docs](self)).

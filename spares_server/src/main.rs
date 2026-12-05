@@ -249,6 +249,8 @@ async fn main() {
     spares_core::render::init_typst_workers();
     // Answers shell completion requests (COMPLETE=zsh) and exits.
     clap_complete::CompleteEnv::with_factory(Args::command).complete();
+    // SQLite's math functions, for a build of SQLite without them (see `spares_core::sqlite_math`)
+    spares_core::sqlite_math::install();
     // With the user whose collection a line is about, if any. Note texts never go in the log.
     env_logger::Builder::from_default_env()
         .format(|buf, record| {
