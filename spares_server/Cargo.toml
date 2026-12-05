@@ -17,22 +17,22 @@ chrono = { version = "0.4.45", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 spares_core = { path = "../spares_core" }
-log = "0.4.34"
+log = "0.4.35"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
-clap = { version = "4.6.7", features = ["derive", "cargo", "env"] }
-clap_complete = { version = "4.6.11", features = ["unstable-dynamic"] }
-env_logger = "0.11.11"
+clap = { version = "4.6.10", features = ["derive", "cargo", "env"] }
+clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
+env_logger = "0.11.12"
 sqlx = { version = "0.9.0", features = ["runtime-tokio", "sqlite", "chrono", "json", "migrate", "regexp"] }
 tokio = { version = "1.54.1", features = ["full"] }
 tower-http = { version = "0.7.1", features = ["cors", "fs"] }
 argon2 = "0.6.0"
 strum = { version = "0.28.0", features = ["derive"] }
-inquire = "0.9.4"
-blake3 = "1.8.7"
-rand = "0.10.3"
-toml_edit = { version = "0.25.17", features = ["serde"] }
+inquire = "0.9.5"
+blake3 = "1.8.9"
+rand = "0.10.4"
+toml_edit = { version = "0.25.21", features = ["serde"] }
 tower = { version = "0.5.3", features = ["util"] }
 reqwest = { version = "0.13.5", features = ["json"] }
 
@@ -50,7 +50,7 @@ sqlx = { version = "0.9.0", default-features = false, features = ["sqlite", "chr
 [dev-dependencies]
 http-body-util = "0.1.5"
 # Dictionary zips for `language_tools`'s tests
-zip = { version = "2.2.3", default-features = false, features = ["deflate"] }
+zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
 tower = { version = "0.5.3", features = ["util"] }
 
 [lints]
