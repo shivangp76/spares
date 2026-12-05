@@ -1,6 +1,6 @@
 # Vendored sqlx
 
-`sqlx-core` and `sqlx-sqlite` 0.9.0, patched so that sqlx runs on `wasm32-unknown-unknown`: in a
+`sqlx-core` and `sqlx-sqlite` 0.9.1, patched so that sqlx runs on `wasm32-unknown-unknown`: in a
 browser, on SQLite compiled to wasm. The root `Cargo.toml` uses them through `[patch.crates-io]`.
 The rest of sqlx (`sqlx`, `sqlx-macros`, …) comes from crates.io as usual.
 
@@ -24,6 +24,8 @@ run the same code as before. The exceptions are mechanical: `web_time::Instant`,
     `futures_executor::block_on`, as before. On wasm it is a `wasm_bindgen_futures::spawn_local`
     task. In the loop, blocking sends became `send_async().await` or `send().await`, and
     `block_on(lock())` became `lock().await`. The now-unused `blocking_send` is gone.
+  - `connection/establish.rs`: `thread_stack_size` is allowed to be unused on wasm, which has no
+    thread to give it to.
   - `migrate.rs`: `web_time::Instant`.
 - **sqlx-core:**
   - `rt/rt_wasm.rs`: `spawn` (`spawn_local`), `sleep` and `timeout` (gloo-timers). `rt/mod.rs`
@@ -31,7 +33,7 @@ run the same code as before. The exceptions are mechanical: `web_time::Instant`,
     `spawn_blocking` runs the closure on the same thread, since there are no others.
   - `sync.rs`: the pool's semaphore is futures-intrusive's on wasm, as with async-std.
   - `pool/*`, `logger.rs`: `web_time::Instant`.
-  - `pool/inner.rs`: `#[allow(deprecated)]` on a `fetch_update`, since a path dependency's warnings
+  - `pool/inner.rs`: `#[allow(deprecated)]` on its two `fetch_update`s, since a path dependency's warnings
     aren't capped like a crates.io dependency's.
 
 On wasm, depend on sqlx without a runtime feature: tokio's `net` and `fs` don't build there.
@@ -59,7 +61,7 @@ On wasm, depend on sqlx without a runtime feature: tokio's `net` and `fs` don't 
 3. Point `[patch.crates-io]` at the new directories, bump `sqlx` in the crates that use it, and
    delete the old directories.
 4. Apply the old patch with the new version in its paths:
-   `sed 's/-0\.9\.0/-<version>/g' /tmp/sqlx-wasm.patch | (cd vendor && patch -p1 -F3)`.
+   `sed 's/-0\.9\.1/-<version>/g' /tmp/sqlx-wasm.patch | (cd vendor && patch -p1 -F3)`.
    - The import hunks (`crate::ffi`, `web_time::Instant`) usually apply.
    - `rt/mod.rs`, `sync.rs` and the command loop in `worker.rs` may need porting by hand.
    - For the command loop, take the new closure body and redo the edits listed above, rather than

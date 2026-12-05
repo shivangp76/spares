@@ -24,7 +24,7 @@ axum = { version = "0.8.9", features = ["macros", "multipart"] }
 clap = { version = "4.6.10", features = ["derive", "cargo", "env"] }
 clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
 env_logger = "0.11.12"
-sqlx = { version = "0.9.0", features = ["runtime-tokio", "sqlite", "chrono", "json", "migrate", "regexp"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite", "chrono", "json", "migrate", "regexp"] }
 tokio = { version = "1.54.1", features = ["full"] }
 tower-http = { version = "0.7.1", features = ["cors", "fs"] }
 argon2 = "0.6.0"
@@ -45,7 +45,7 @@ libc = "0.2.191"
 # sqlx runtime (see vendor/README.md).
 [target.'cfg(target_family = "wasm")'.dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["form", "json", "macros", "matched-path", "multipart", "original-uri", "query"] }
-sqlx = { version = "0.9.0", default-features = false, features = ["sqlite", "chrono", "json", "migrate", "regexp", "macros"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "chrono", "json", "migrate", "regexp", "macros"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"

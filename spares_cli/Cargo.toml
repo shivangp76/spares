@@ -36,7 +36,7 @@ serde_json = { version = "1.0.154", features = ["preserve_order"] }
 spares_core = { path = "../spares_core" }
 spares_server = { path = "../spares_server", default-features = false }
 toml_edit = { version = "0.25.21", features = ["serde"] }
-sqlx = { version = "0.9.0", features = ["runtime-tokio", "sqlite", "chrono", "json", "migrate", "regexp"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite", "chrono", "json", "migrate", "regexp"] }
 strum = { version = "0.28.0", features = ["derive"] }
 strum_macros = "0.28.0"
 terminal_size = "0.4.4"
