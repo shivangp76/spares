@@ -133,7 +133,7 @@ pub(crate) fn cloze_bounds(cloze: &Element) -> Option<Bounds> {
 
 fn usvg_bounds(cloze: &Element) -> Option<Bounds> {
     let tree = drawable_tree(cloze)?;
-    let rect = tree.root().abs_bounding_box();
+    let rect = tree.root().abs_bounding_box()?;
     (rect.width() > 0. && rect.height() > 0.).then(|| Bounds {
         x: f64::from(rect.x()),
         y: f64::from(rect.y()),
@@ -299,7 +299,7 @@ fn measure(text: &str) -> Option<(f64, f64)> {
         escape_xml(text)
     );
     let tree = usvg::Tree::from_str(&svg, &usvg_options()).ok()?;
-    let rect = tree.root().abs_bounding_box();
+    let rect = tree.root().abs_bounding_box()?;
     Some((
         f64::from(rect.width()) / MEASURE_FONT_SIZE,
         f64::from(rect.height()) / MEASURE_FONT_SIZE,

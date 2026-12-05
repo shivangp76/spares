@@ -237,13 +237,15 @@ pub async fn import(
     let format = index.format.or(index.version).unwrap_or(3);
     let mut bank_names = archive
         .file_names()
+        // A name that isn't valid in its encoding isn't a term bank's
+        .filter_map(Result::ok)
         .filter(|name| {
             name.starts_with("term_bank_")
-                && std::path::Path::new(name)
+                && std::path::Path::new(name.as_ref())
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("json"))
         })
-        .map(str::to_string)
+        .map(std::borrow::Cow::into_owned)
         .collect::<Vec<_>>();
     // term_bank_2.json before term_bank_10.json
     bank_names.sort_by_key(|name| {

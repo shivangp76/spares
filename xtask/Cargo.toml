@@ -15,7 +15,7 @@ categories.workspace = true
 [dependencies]
 anyhow = "1.0"
 # The same version as spares_wasm's `wasm-bindgen`, which its bindings must come from
-wasm-bindgen-cli-support = "=0.2.129"
+wasm-bindgen-cli-support = "=0.2.130"
 
 [lints]
 workspace = true

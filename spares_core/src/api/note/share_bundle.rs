@@ -141,7 +141,7 @@ pub fn read_bundle(bytes: &[u8]) -> Result<Bundle, Error> {
         let Some(path) = entry.enclosed_name() else {
             return Err(invalid(format!(
                 "The zip has a file outside it: {}",
-                entry.name()
+                String::from_utf8_lossy(entry.name_raw())
             )));
         };
         let name = path
@@ -161,7 +161,10 @@ pub fn read_bundle(bytes: &[u8]) -> Result<Bundle, Error> {
             .take(limit + 1)
             .read_to_end(&mut contents)
             .map_err(|e| Error::Io {
-                description: format!("Failed to unzip {}", entry.name()),
+                description: format!(
+                    "Failed to unzip {}",
+                    String::from_utf8_lossy(entry.name_raw())
+                ),
                 source: e,
             })?;
         total += contents.len() as u64;
