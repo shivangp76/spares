@@ -48,6 +48,11 @@ pub enum Scope {
     Sync,
     /// Read-only API access (`GET`/`HEAD`/`OPTIONS`), excluding write/sync mutations
     Read,
+    /// A scope this version doesn't know, from a newer spares (the column is open text). Such a
+    /// token is listed as it is, so it can be revoked, but [`check_token`] refuses it. It can't be
+    /// given to a new token.
+    #[strum(disabled)]
+    Unknown,
 }
 
 /// A device token, without its secret.
@@ -79,7 +84,7 @@ impl From<DeviceRow> for Device {
             id: row.id,
             user_id: row.user_id,
             name: row.name,
-            scope: row.scope.parse().unwrap_or(Scope::Sync),
+            scope: row.scope.parse().unwrap_or(Scope::Unknown),
             replica: row.replica.and_then(|r| u8::try_from(r).ok()),
             created_at: row.created_at,
             last_used_at: row.last_used_at,
@@ -408,6 +413,11 @@ mod tests {
             .await
             .unwrap();
         assert!(check_token(db, &read_secret).await.unwrap().is_none());
+        // It is listed as unknown, not as another scope, and can't be asked for.
+        let listed = devices(db, "me").await.unwrap();
+        let listed = listed.iter().find(|d| d.id == read_device.id).unwrap();
+        assert_eq!(listed.scope, Scope::Unknown);
+        assert!("unknown".parse::<Scope>().is_err());
         revoke_token(db, "me", read_device.id).await.unwrap();
 
         let session = create_session(db, "me", Some("Firefox"), 30).await.unwrap();
