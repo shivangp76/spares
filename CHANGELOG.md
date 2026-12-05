@@ -42,7 +42,7 @@ What will be 1.0.0, the initial stable release of Spares — a file-based spaced
 - Direct **Anki `.apkg` import** (`.anki2`, `.anki21`, `.anki21b` with Basic, Reversed, Typed, Cloze, and Image Occlusion notes, media, deck tags, card flags, suspended and buried cards, and review history) in both the CLI (`spares migrate --apkg` / `spares import`) and web UI with a dry-run preview, skipping notes imported before (by Anki guid, kept as `anki-guid`) and undone in one step, plus live AnkiConnect sync and `.apkg` export (with bundled `spares-media/` assets, flags, and suspended and buried cards).
 - Shareable zip bundles (`spares note export --share --zip` / `spares import`) with format versioned `manifest.json` preserving parsers, media, tags, and keywords.
 - Prebuilt Linux (`x86_64`, `aarch64`, glibc 2.31+) and macOS (`aarch64`, `x86_64`) release binaries, prebuilt web app bundles, and automated Homebrew tap formula updates via GitHub Releases.
-- A small idle footprint: `spares_server` stops a collection's Typst workers (about 80 MB each) after 5 minutes without a render, even for a collection that stays open to sync automatically, and on Linux gives the heap memory its requests freed back to the system every minute.
+- A small idle footprint: `spares_server` closes a collection's database connections (several MB each, for their prepared statements and caches) and stops its Typst workers (about 80 MB each) after 5 minutes without use, even for a collection that stays open to sync automatically, and on Linux gives the heap memory its requests freed back to the system every minute.
 
 ### Upgrading from Pre-1.0 Alpha Builds
 - Collections and account databases created on or after `2026-11-26` migrate automatically; older alpha databases are refused.

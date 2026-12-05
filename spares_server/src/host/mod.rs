@@ -26,9 +26,10 @@
 //! request is still using. A collection is migrated when it is first opened, under a lock of its
 //! own, so two requests opening it at once migrate it once.
 //!
-//! **Memory at rest**: every minute the host also stops Typst workers that have rendered nothing
-//! for a while ([`Host::stop_idle_workers`]), and gives the memory its requests freed back to the
-//! system ([`release_free_memory`]).
+//! **Memory at rest**: an open collection's pool closes the database connections it hasn't used for
+//! a while, or has used for long enough ([`CONNECTION_IDLE`], [`CONNECTION_LIFETIME`]). Every minute the host also stops Typst workers that have rendered
+//! nothing for a while ([`Host::stop_idle_workers`]), and gives the memory its requests freed back
+//! to the system ([`release_free_memory`]).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -442,6 +443,20 @@ impl Host {
 /// one again.
 pub const WORKER_IDLE: Duration = Duration::from_mins(5);
 
+/// How long a connection to a collection's database may wait for a query before its pool closes
+/// it, which it checks as often. Each connection keeps its own parsed schema, page cache and up to
+/// 100 prepared statements, which the statistics' and searches' large queries make several MB: a
+/// laptop's collection, which stays open to sync automatically, held about 80 MB in its 8
+/// connections for days when they never closed. Opening one again takes a few milliseconds.
+pub const CONNECTION_IDLE: Duration = Duration::from_mins(5);
+
+/// How long a connection to a collection's database is reused, once it is idle. The pool hands out
+/// its idle connections oldest first, so light but steady use, such as syncing every minute, keeps
+/// every connection a busy spell opened from waiting [`CONNECTION_IDLE`]. Retiring them anyway
+/// leaves the pool with the few that its queries need at the time, as it opens one only when none
+/// is idle.
+pub const CONNECTION_LIFETIME: Duration = Duration::from_mins(10);
+
 /// Gives the heap memory that requests freed back to the system.
 ///
 /// glibc's allocator keeps freed memory for reuse, in one arena for each thread that allocated at
@@ -506,8 +521,8 @@ pub async fn open_collection(
         .pragma("mmap_size", "268435456");
     let db = SqlitePoolOptions::new()
         .max_connections(max_connections.max(1))
-        .max_lifetime(None)
-        .idle_timeout(None)
+        .max_lifetime(CONNECTION_LIFETIME)
+        .idle_timeout(CONNECTION_IDLE)
         .connect_with(options)
         .await
         .map_err(|e| {
