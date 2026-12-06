@@ -2253,7 +2253,7 @@ mod tests {
         );
     }
 
-    /// Adding a tag the note already has (e.g. flagging an already flagged note) is a no-op.
+    /// Adding a tag the note already has (e.g. marking an already marked note) is a no-op.
     #[sqlx::test]
     async fn test_update_note_add_existing_tag(pool: SqlitePool) {
         let parser = create_parser_helper(&pool, "markdown").await;
@@ -2264,7 +2264,7 @@ mod tests {
                 requests: vec![CreateNoteRequest {
                     data: "{{ note }}".to_string(),
                     keywords: vec![],
-                    tags: vec!["flagged".to_string(), "flagged".to_string()],
+                    tags: vec!["marked".to_string(), "marked".to_string()],
                     is_suspended: false,
                     custom_data: Map::new(),
                 }],
@@ -2286,7 +2286,7 @@ mod tests {
                 keywords: None,
                 tags: UpdateTags::ModifyTags {
                     tags_to_remove: None,
-                    tags_to_add: Some(vec!["flagged".to_string()]),
+                    tags_to_add: Some(vec!["marked".to_string()]),
                 },
                 custom_data: None,
             },
@@ -2298,7 +2298,7 @@ mod tests {
         .unwrap();
 
         let nt_count: i64 = sqlx::query_scalar(
-            r"SELECT COUNT(*) FROM note_tag nt JOIN tag t ON t.id = nt.tag_id WHERE nt.note_id = ? AND t.name = 'flagged'",
+            r"SELECT COUNT(*) FROM note_tag nt JOIN tag t ON t.id = nt.tag_id WHERE nt.note_id = ? AND t.name = 'marked'",
         )
         .bind(id)
         .fetch_one(&pool)

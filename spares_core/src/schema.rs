@@ -1553,7 +1553,7 @@ pub mod review {
     #[serde_with::serde_as]
     #[derive(Clone, Debug, Deserialize, Serialize)]
     pub struct ReviewConfigResponse {
-        pub flagged_tag_name: String,
+        pub marked_tag_name: String,
         #[serde_as(as = "serde_with::DurationSeconds<i64>")]
         pub set_card_due_date_duration: Duration,
         /// See [`QueueConfig::timebox`](crate::config::QueueConfig::timebox).

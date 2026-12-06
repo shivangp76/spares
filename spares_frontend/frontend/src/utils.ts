@@ -32,12 +32,12 @@ export const SYNC_CONFLICT_TAG = "sync-conflict";
 
 /**
  * A note's tags that say what it is about, without those that say how it is doing, which a new note
- * like it shouldn't get: the flagged and leech tags (by their default names), `sync-conflict`, and
+ * like it shouldn't get: the marked and leech tags (by their default names), `sync-conflict`, and
  * the `live:` tags of live notes. As `spares note export --share` leaves out.
  */
 export function topicTags(tags: string[]): string[] {
   return tags.filter(
-    (t) => t !== SYNC_CONFLICT_TAG && t !== "flagged" && t !== "leech" && !t.startsWith("live:"),
+    (t) => t !== SYNC_CONFLICT_TAG && t !== "marked" && t !== "leech" && !t.startsWith("live:"),
   );
 }
 

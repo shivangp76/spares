@@ -44,7 +44,7 @@ pub struct YearRecap {
     pub retention: Option<f64>,
     /// The tags of the cards reviewed most, with their reviews, most first. A card's note's tags
     /// and its own count, but not filtered tags, nor the tags that say how a card went rather
-    /// than what it is about: the flagged, leech and buried tags of the settings.
+    /// than what it is about: the marked, leech and buried tags of the settings.
     pub top_tags: Vec<(String, u32)>,
 }
 
@@ -114,7 +114,7 @@ pub async fn year_recap(
     )))
     .bind(from)
     .bind(to)
-    .bind(&config.flagged_tag_name)
+    .bind(&config.marked_tag_name)
     .bind(&config.leech.tag_name)
     .bind(&config.queue.tag_buried.tag)
     .fetch_all(db)

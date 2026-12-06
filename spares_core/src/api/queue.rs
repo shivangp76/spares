@@ -251,7 +251,7 @@ fn subject_sql(config: &SparesExternalConfig) -> Option<String> {
              THEN substr(t.name, 1, instr(t.name, ':') - 1) ELSE t.name END) \
              FROM note_tag nt JOIN tag t ON t.id = nt.tag_id \
              WHERE nt.note_id = c.note_id AND t.name NOT IN ({}, {}))",
-            sql_string(&config.flagged_tag_name),
+            sql_string(&config.marked_tag_name),
             sql_string(&config.leech.tag_name),
         )),
         // The queue selects from `cards_with_preset`, which has each card's preset.
@@ -3320,7 +3320,7 @@ mod interleave_tests {
         );
     }
 
-    /// A note's subject is its first top-level tag, leaving out the flagged and leech tags.
+    /// A note's subject is its first top-level tag, leaving out the marked and leech tags.
     #[sqlx::test]
     async fn subject_is_the_first_top_level_tag(pool: SqlitePool) {
         let now = Utc::now();
@@ -3330,7 +3330,7 @@ mod interleave_tests {
                 &["math:analysis", "chem"],
                 &["math:algebra:groups"],
                 &["leech", "math"],
-                &["flagged"],
+                &["marked"],
                 &[],
             ],
             now,

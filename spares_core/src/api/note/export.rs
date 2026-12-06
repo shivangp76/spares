@@ -8,7 +8,7 @@
 //! - The notes with [`SparesExternalConfig::private_tag_name`] or a tag under it are left out.
 //! - Notes are written to be added, without their ids, so they are imported as new notes.
 //! - Tags that say how a note is doing here rather than what it is about are left out:
-//!   [`SparesExternalConfig::flagged_tag_name`], [`LeechConfig::tag_name`](crate::config::LeechConfig::tag_name),
+//!   [`SparesExternalConfig::marked_tag_name`], [`LeechConfig::tag_name`](crate::config::LeechConfig::tag_name),
 //!   [`SYNC_CONFLICT_TAG`] and the `live:` tags of live notes.
 //! - Custom data is left out, such as a live note's `live_sync_name` and an Anki note's id.
 //! - Clozes' `id:` keys, which only live notes here use, are left out.
@@ -47,7 +47,7 @@ fn is_tag_or_under(tag: &str, name: &str) -> bool {
 
 /// Whether `tag` says how a note is doing in this collection, rather than what it is about.
 pub(crate) fn is_state_tag(tag: &str, config: &SparesExternalConfig) -> bool {
-    tag == config.flagged_tag_name
+    tag == config.marked_tag_name
         || tag == config.leech.tag_name
         || tag == config.queue.tag_buried.tag
         || tag == SYNC_CONFLICT_TAG
@@ -193,7 +193,7 @@ mod tests {
         let requests = vec![
             note(
                 "{{[id:abc123def456] Paris }} is the capital",
-                &["geo", "flagged", "leech", "sync-conflict", "live:lecture"],
+                &["geo", "marked", "leech", "sync-conflict", "live:lecture"],
             ),
             note("{{ My doctor }} is Dr. Smith", &["geo", "private:health"]),
             note("{{ My password }} is secret", &["geo", "private"]),
@@ -227,7 +227,7 @@ mod tests {
             "note-id",
             "abc123def456",
             "anki-note-id",
-            "flagged",
+            "marked",
             "live:",
         ] {
             assert!(!file.contains(left_out), "{left_out} in {file}");
@@ -245,7 +245,7 @@ mod tests {
             "note-id",
             "abc123def456",
             "anki-note-id",
-            "flagged",
+            "marked",
         ] {
             assert!(file.contains(kept), "{kept} not in {file}");
         }

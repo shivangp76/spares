@@ -555,7 +555,7 @@ mod tests {
         let parsers = crate::parsers::get_all_parsers();
         let shared = SHARED.replace(
             "<!--- # tags: geo --->\n",
-            "<!--- # tags: geo --->\n<!--- # tags: flagged --->\n<!--- # tags: live:lecture --->\n\
+            "<!--- # tags: geo --->\n<!--- # tags: marked --->\n<!--- # tags: live:lecture --->\n\
              <!--- # custom-data: {\"live_sync_name\": \"lecture\"} --->\n",
         );
         assert_ne!(shared, SHARED);

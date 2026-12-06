@@ -1299,14 +1299,14 @@ export default function ReviewPage() {
     if (buryUntilPicker === "bury") buryCardUntil(buryUntilValue);
   }
 
-  async function flagNote() {
+  async function markNote() {
     if (!card || !config) return;
     if (!(await undoWentThrough())) return;
     try {
-      lastEventId.current = await tagNote(card.note_id, config.flagged_tag_name);
+      lastEventId.current = await tagNote(card.note_id, config.marked_tag_name);
       lastActionWasRating.current = false;
       setLastUndo(null);
-      setStatus(`Note tagged \`${config.flagged_tag_name}\`.`);
+      setStatus(`Note tagged \`${config.marked_tag_name}\`.`);
     } catch (e) {
       setStatus(errorMessage(e));
     }
@@ -1827,7 +1827,7 @@ export default function ReviewPage() {
     },
     {
       keys: ["f"],
-      description: `Tag note to modify later${config ? ` (${config.flagged_tag_name})` : ""}`,
+      description: `Tag note to modify later${config ? ` (${config.marked_tag_name})` : ""}`,
       available: cardShown && config !== null,
     },
     {
@@ -1964,7 +1964,7 @@ export default function ReviewPage() {
       n: toggleNewNote,
       N: () => void notesBefore(),
       R: reloadCard,
-      f: flagNote,
+      f: markNote,
       a: toggleAutoAdvance,
       q: switchQuery,
       Q: () => setShowFindInQueue((v) => !v),
@@ -3144,12 +3144,12 @@ export default function ReviewPage() {
                     </button>
                   )}
                   <button
-                    onClick={flagNote}
+                    onClick={markNote}
                     disabled={!config}
                     style={toned(TONES.blue)}
                   >
                     Tag note
-                    {config ? ` (${config.flagged_tag_name})` : ""}{" "}
+                    {config ? ` (${config.marked_tag_name})` : ""}{" "}
                     <span className="key-hint">(f)</span>
                   </button>
                   <span

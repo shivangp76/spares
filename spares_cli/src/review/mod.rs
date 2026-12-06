@@ -761,10 +761,10 @@ pub(crate) async fn review_cards(
             Ok(resp) if resp.status() == StatusCode::OK => resp.json().await.ok(),
             _ => None,
         };
-    let flagged_tag_name = remote_settings
+    let marked_tag_name = remote_settings
         .as_ref()
-        .and_then(|s| s.values.get("flagged_tag_name").and_then(Value::as_str))
-        .map_or(local_config.flagged_tag_name, str::to_string);
+        .and_then(|s| s.values.get("marked_tag_name").and_then(Value::as_str))
+        .map_or(local_config.marked_tag_name, str::to_string);
     let set_card_due_date_duration = remote_settings
         .as_ref()
         .and_then(|s| {
@@ -1306,7 +1306,7 @@ pub(crate) async fn review_cards(
             ReviewAction::TagNote => {
                 last_action_event_id = tag_note(
                     review_card_response.note_id,
-                    &flagged_tag_name,
+                    &marked_tag_name,
                     base_url,
                     client,
                 )

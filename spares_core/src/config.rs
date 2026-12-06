@@ -1004,7 +1004,7 @@ pub enum InterleaveBy {
     ///
     /// A note with several top-level tags counts as the first in alphabetical order. Notes keep
     /// no order of their tags, and that one is the same every time. The tags of
-    /// [`SparesExternalConfig::flagged_tag_name`] and [`LeechConfig::tag_name`] are left out, since
+    /// [`SparesExternalConfig::marked_tag_name`] and [`LeechConfig::tag_name`] are left out, since
     /// they say how a note is doing rather than what it is about. Notes with no other tag are
     /// mixed in as a subject of their own.
     TopLevelTag,
@@ -1219,7 +1219,11 @@ pub struct SparesExternalConfig {
     /// but not the time capped off answers logged while it was set.
     #[serde_as(as = "Option<serde_with::DurationSeconds<i64>>")]
     pub maximum_answer_time: Option<Duration>,
-    pub flagged_tag_name: String,
+    /// The tag that review's "Tag note" action (`f`) puts on a note to come back to later, like
+    /// Anki's marked notes. It is a note tag, unlike a card's colored flag (`c.flag`). Defaults to
+    /// `"marked"`. `flagged_tag_name`, its old name, is read as this too.
+    #[serde(alias = "flagged_tag_name")]
+    pub marked_tag_name: String,
     /// The tag of notes that are never shared: `spares note export --share` leaves out the notes
     /// with it or a tag under it, such as `private:health`. Defaults to `"private"`.
     pub private_tag_name: String,
@@ -1574,7 +1578,7 @@ impl Default for SparesExternalConfig {
             day_starts_at: 4,
             time_zone: None,
             maximum_answer_time: None,
-            flagged_tag_name: "flagged".to_string(),
+            marked_tag_name: "marked".to_string(),
             private_tag_name: "private".to_string(),
             learning_steps: vec![Duration::minutes(1), Duration::minutes(10)],
             relearning_steps: vec![Duration::minutes(10)],
@@ -1802,7 +1806,7 @@ impl SparesExternalConfig {
             );
         }
         for (name, value) in [
-            ("flagged_tag_name", self.flagged_tag_name.as_str()),
+            ("marked_tag_name", self.marked_tag_name.as_str()),
             ("private_tag_name", self.private_tag_name.as_str()),
             ("leech.tag_name", self.leech.tag_name.as_str()),
             ("queue.tag_buried.tag", self.queue.tag_buried.tag.as_str()),
@@ -2706,6 +2710,16 @@ mod tests {
             NaiveDate::from_ymd_opt(2026, 1, 31)
         );
         assert_eq!(parse("").fsrs_optimizer_ignore_reviews_before, None);
+    }
+
+    /// `flagged_tag_name`, the old name of `marked_tag_name`, is still read.
+    #[test]
+    fn flagged_tag_name_is_read_as_marked_tag_name() {
+        assert_eq!(parse("").marked_tag_name, "marked");
+        assert_eq!(
+            parse("flagged_tag_name = \"todo\"\n").marked_tag_name,
+            "todo"
+        );
     }
 
     #[test]

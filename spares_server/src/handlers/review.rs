@@ -281,7 +281,7 @@ pub(crate) async fn get_review_config_handler()
 -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     let config = read_external_config().map_err(error_to_response)?;
     Ok(Json(ReviewConfigResponse {
-        flagged_tag_name: config.flagged_tag_name,
+        marked_tag_name: config.marked_tag_name,
         set_card_due_date_duration: config.set_card_due_date_duration,
         timebox: config.queue.timebox,
         auto_advance: config.queue.auto_advance,
