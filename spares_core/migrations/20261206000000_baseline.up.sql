@@ -1,26 +1,9 @@
--- The schema as of 2026-11-26: every table is STRICT and has no defaults, so a value of the wrong
--- type is refused rather than stored, and every insert says what it writes. `note_fts` is a virtual
--- table, which can't be STRICT. It replaces the migrations up to `20261126200000_baseline`, which
--- made this schema on a new database and converted older ones to it (see the git history for them
--- and the reasons for each).
---
--- A database those migrations made already has this schema, so every statement is
--- `IF NOT EXISTS`, and the hosts and the web app run the migrations with `ignore_missing`, which
--- accepts the old ones in `_sqlx_migrations`. One that didn't run the last of them is refused: a
--- host's opens with the spares of 2026-11-26 first, and a device's copy is set up again.
+-- The schema as of 2026-12-06: every table is STRICT, so a value of the wrong type is refused
+-- rather than stored. Only `card.flag`, `parser.config` and `sync_conflict.usn` have defaults;
+-- every other insert says what it writes. `note_fts` is a virtual table, which can't be STRICT. It
+-- replaces every migration before it (see the git history for them and the reasons for each).
 
--- Refuses a database that ran some of the old migrations but not the last one. The failed
--- constraint names what to do.
-CREATE TEMP TABLE baseline_guard (
-    open_this_collection_with_the_spares_of_2026_11_26_first INTEGER NOT NULL
-);
-INSERT INTO baseline_guard
-SELECT NULL
-WHERE EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version < 20261126235900)
-    AND NOT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = 20261126200000 AND success);
-DROP TABLE baseline_guard;
-
-CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(
+CREATE VIRTUAL TABLE note_fts USING fts5(
     data,
     keywords,
     content = '',
@@ -28,14 +11,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(
     tokenize = 'unicode61 remove_diacritics 2'
 );
 
-CREATE TABLE IF NOT EXISTS "parser" (
+CREATE TABLE "parser" (
     id INTEGER PRIMARY KEY NOT NULL,
     name TEXT NOT NULL UNIQUE,
     -- See `spares_core::sync`.
-    usn INTEGER NOT NULL
+    usn INTEGER NOT NULL,
+    -- The parser's settings as a JSON object (`{}` for a built-in parser), such as
+    -- `{"base": "latex-note"}` for a variant of a built-in one, which syncs like its name.
+    config TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(config))
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "tag" (
+CREATE TABLE "tag" (
     id INTEGER PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
     description TEXT NOT NULL,
@@ -49,7 +35,7 @@ CREATE TABLE IF NOT EXISTS "tag" (
     reschedule INTEGER NOT NULL CHECK (reschedule IN (0, 1))
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "note" (
+CREATE TABLE "note" (
     id INTEGER PRIMARY KEY NOT NULL,
     data TEXT NOT NULL,
     created_at INTEGER NOT NULL, -- Store as Unix Time
@@ -62,14 +48,14 @@ CREATE TABLE IF NOT EXISTS "note" (
     FOREIGN KEY (parser_id) REFERENCES parser(id) ON DELETE RESTRICT
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "note_keyword" (
+CREATE TABLE "note_keyword" (
     note_id INTEGER NOT NULL,
     keyword TEXT NOT NULL,
     embedded INTEGER NOT NULL CHECK (embedded IN (0, 1)),
     FOREIGN KEY (note_id) REFERENCES note(id) ON DELETE CASCADE -- When note is deleted, delete all corresponding keywords
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "card" (
+CREATE TABLE "card" (
     id INTEGER PRIMARY KEY NOT NULL,
     note_id INTEGER NOT NULL,
     "order" INTEGER NOT NULL,
@@ -88,10 +74,13 @@ CREATE TABLE IF NOT EXISTS "card" (
     -- FSRS-7 remembers two stabilities: the slow one in `stability` and a fast one that same-day
     -- reviews move. Under FSRS-6 the fast one equals `stability`.
     stability_fast REAL NOT NULL,
+    -- Colored flag, as in Anki: 0 = none, 1 = red, 2 = orange, 3 = green, 4 = blue, 5 = pink,
+    -- 6 = turquoise, 7 = purple
+    flag INTEGER NOT NULL DEFAULT 0 CHECK (flag BETWEEN 0 AND 7),
     FOREIGN KEY (note_id) REFERENCES note(id) ON DELETE CASCADE -- When note is deleted, delete all corresponding cards
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "note_link" (
+CREATE TABLE "note_link" (
     id INTEGER PRIMARY KEY NOT NULL,
     parent_note_id INTEGER NOT NULL,
     linked_note_id INTEGER,
@@ -100,14 +89,15 @@ CREATE TABLE IF NOT EXISTS "note_link" (
     matched_keyword TEXT,
     score REAL,
     -- Which way the link points (`LinkRelation`): 0 when the note with the link builds on the
-    -- note it links to, 1 when the linked note builds on it, 2 when neither does.
-    relation INTEGER NOT NULL CHECK (relation IN (0, 1, 2)),
+    -- note it links to, 1 when the linked note builds on it, 2 when neither does. Larger values are
+    -- left for relations to come.
+    relation INTEGER NOT NULL CHECK (relation >= 0),
     FOREIGN KEY (parent_note_id) REFERENCES note(id) ON DELETE CASCADE, -- When note is deleted, delete all corresponding linked notes
     FOREIGN KEY (linked_note_id) REFERENCES note(id) ON DELETE SET NULL
     -- PRIMARY KEY (parent_note_id, linked_note_id)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "note_tag" (
+CREATE TABLE "note_tag" (
     id INTEGER PRIMARY KEY NOT NULL,
     note_id INTEGER NOT NULL,
     tag_id INTEGER NOT NULL,
@@ -115,7 +105,7 @@ CREATE TABLE IF NOT EXISTS "note_tag" (
     FOREIGN KEY (tag_id) REFERENCES tag(id) ON DELETE CASCADE -- When tag is deleted, delete its corresponding note_tag entry
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "card_tag" (
+CREATE TABLE "card_tag" (
     id INTEGER PRIMARY KEY NOT NULL,
     card_id INTEGER NOT NULL,
     tag_id INTEGER NOT NULL,
@@ -123,23 +113,23 @@ CREATE TABLE IF NOT EXISTS "card_tag" (
     FOREIGN KEY (tag_id) REFERENCES tag(id) ON DELETE CASCADE -- When tag is deleted, delete its corresponding card_tag entry
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "app_state" (
+CREATE TABLE "app_state" (
     key TEXT PRIMARY KEY NOT NULL,
     value TEXT NOT NULL
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "render_asset" (
+CREATE TABLE "render_asset" (
     path TEXT PRIMARY KEY NOT NULL,
     hash TEXT NOT NULL, -- blake3 hex of the contents
     mtime INTEGER NOT NULL, -- Nanoseconds since the Unix epoch. Used to skip rehashing unchanged files.
     size INTEGER NOT NULL
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "render_package" (
+CREATE TABLE "render_package" (
     spec TEXT PRIMARY KEY NOT NULL
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "event" (
+CREATE TABLE "event" (
     id INTEGER PRIMARY KEY NOT NULL,
     kind INTEGER NOT NULL,
     -- Unix time
@@ -151,33 +141,37 @@ CREATE TABLE IF NOT EXISTS "event" (
         REFERENCES event(id)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "id_counter" (
+CREATE TABLE "id_counter" (
     replica INTEGER NOT NULL,
     tbl TEXT NOT NULL,
     last INTEGER NOT NULL,
     PRIMARY KEY (replica, tbl)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "sync_conflict" (
+CREATE TABLE "sync_conflict" (
     id INTEGER PRIMARY KEY NOT NULL,
     note_id INTEGER NOT NULL,
     base TEXT,
     local TEXT NOT NULL,
     remote TEXT NOT NULL,
-    created_at INTEGER NOT NULL -- Unix time
+    created_at INTEGER NOT NULL, -- Unix time
+    -- Conflicts sync, so that any replica can resolve them. See `spares_core::sync`.
+    usn INTEGER NOT NULL DEFAULT -1,
+    -- The replica that found the conflict
+    replica INTEGER
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "sync_applying" (
+CREATE TABLE "sync_applying" (
     applying INTEGER NOT NULL
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "sync_client" (
+CREATE TABLE "sync_client" (
     replica INTEGER PRIMARY KEY NOT NULL,
     last_usn INTEGER NOT NULL,
     last_sync_at INTEGER NOT NULL -- Unix time
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "review_log" (
+CREATE TABLE "review_log" (
     id INTEGER PRIMARY KEY NOT NULL,
     card_id INTEGER,
     reviewed_at INTEGER NOT NULL, -- Store as Unix Time
@@ -198,8 +192,9 @@ CREATE TABLE IF NOT EXISTS "review_log" (
     usn INTEGER NOT NULL,
     -- The `scheduled_time` of the card's review before this one, for a review
     previous_interval INTEGER,
-    -- A review or a cram always has a rating; other kinds never do.
-    CHECK ((kind IN (0, 16)) = (rating IS NOT NULL)),
+    -- A review or a cram always has a rating and a forget never does; kinds to come may have one.
+    CHECK (kind NOT IN (0, 16) OR rating IS NOT NULL),
+    CHECK (kind != 1 OR rating IS NULL),
     -- Do _NOT_ delete review logs when cards are deleted. We want to know how many cards were
     -- reviewed in the past for historical reasons. Instead, set the `card_id` column to null, to
     -- signify the row is an orphan.
@@ -208,7 +203,7 @@ CREATE TABLE IF NOT EXISTS "review_log" (
     FOREIGN KEY (tag_id) REFERENCES tag(id) ON DELETE SET NULL
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "saved_search" (
+CREATE TABLE "saved_search" (
     id INTEGER PRIMARY KEY NOT NULL,
     name TEXT NOT NULL UNIQUE,
     query TEXT NOT NULL,
@@ -218,34 +213,36 @@ CREATE TABLE IF NOT EXISTS "saved_search" (
     usn INTEGER NOT NULL
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "sync_base" (
-    kind TEXT NOT NULL CHECK (kind IN ('parser', 'tag', 'note', 'card', 'saved_search')),
+-- A `kind` in `sync_base` and `grave` is any non-empty name, so that kinds to come need no rebuild.
+CREATE TABLE "sync_base" (
+    kind TEXT NOT NULL CHECK (length(kind) > 0),
     oid INTEGER NOT NULL,
     snapshot TEXT NOT NULL CHECK (json_valid(snapshot)),
     PRIMARY KEY (kind, oid)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "grave" (
+CREATE TABLE "grave" (
     oid INTEGER NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('parser', 'tag', 'note', 'card', 'saved_search', 'review_log')),
+    kind TEXT NOT NULL CHECK (length(kind) > 0),
     usn INTEGER NOT NULL,
     PRIMARY KEY (oid, kind)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "sync_received" (
+CREATE TABLE "sync_received" (
     kind TEXT NOT NULL,
     oid INTEGER NOT NULL,
     event_id INTEGER NOT NULL,
     PRIMARY KEY (kind, oid)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "sync_device" (
-    replica INTEGER PRIMARY KEY NOT NULL CHECK (replica BETWEEN 0 AND 7),
+-- `replica` goes up to `Replica::MAX`
+CREATE TABLE "sync_device" (
+    replica INTEGER PRIMARY KEY NOT NULL CHECK (replica BETWEEN 0 AND 63),
     name TEXT NOT NULL,
     enrolled_at INTEGER NOT NULL -- Unix time
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "render_output" (
+CREATE TABLE "render_output" (
     note_id INTEGER NOT NULL,
     -- '' for the note's own file, '<card order>-front' or '<card order>-back' for a card's
     output TEXT NOT NULL,
@@ -258,17 +255,17 @@ CREATE TABLE IF NOT EXISTS "render_output" (
 
 -- Replaced whenever a keyword changes, so that the search's keyword matcher (`KeywordCache`) knows
 -- when to read them again, including after changes by other processes or a full sync.
-CREATE TABLE IF NOT EXISTS "keyword_version" (token BLOB NOT NULL) STRICT;
+CREATE TABLE "keyword_version" (token BLOB NOT NULL) STRICT;
 
 -- Study days, derived locally for the configured day boundary and answer-time cap. Card presets
 -- are joined at read time so moving a note between presets is immediately visible.
-CREATE TABLE IF NOT EXISTS "study_day_cache" (
+CREATE TABLE "study_day_cache" (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     since INTEGER NOT NULL,
     rules TEXT NOT NULL
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS "study_day" (
+CREATE TABLE "study_day" (
     card_id INTEGER NOT NULL,
     day INTEGER NOT NULL,
     state INTEGER NOT NULL,
@@ -278,7 +275,7 @@ CREATE TABLE IF NOT EXISTS "study_day" (
 ) STRICT, WITHOUT ROWID;
 
 -- Keep timestamps here: the SQLite trigger does not know the collection's local day.
-CREATE TABLE IF NOT EXISTS "study_day_dirty" (
+CREATE TABLE "study_day_dirty" (
     card_id INTEGER NOT NULL,
     reviewed_at INTEGER NOT NULL,
     PRIMARY KEY (card_id, reviewed_at)
@@ -289,88 +286,131 @@ CREATE TABLE IF NOT EXISTS "study_day_dirty" (
 -- rating or burying the card twice. Each collection has its own table, so ids are scoped to it.
 -- `request` is the action as JSON, to tell a retry from a different action reusing the id, and
 -- `response` what it returned. Rows older than 30 days are deleted as actions are submitted.
-CREATE TABLE IF NOT EXISTS "study_action" (
+CREATE TABLE "study_action" (
     id TEXT PRIMARY KEY NOT NULL,
     request TEXT NOT NULL CHECK (json_valid(request)),
     response TEXT NOT NULL CHECK (json_valid(response)),
     created_at INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 
-CREATE INDEX IF NOT EXISTS idx_note_parser_id ON note(parser_id);
+-- The order notes are learned in, worked out from their links and when they were created (see
+-- `spares_core::api::note_position`). Like links, positions are not synced: each machine works
+-- them out from its own.
+CREATE TABLE "note_position" (
+    note_id INTEGER PRIMARY KEY NOT NULL,
+    position INTEGER NOT NULL,
+    -- Whether the note is in a loop of links, within which only links to older notes count
+    in_link_cycle INTEGER NOT NULL CHECK (in_link_cycle IN (0, 1)),
+    FOREIGN KEY (note_id) REFERENCES note(id) ON DELETE CASCADE
+) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_note_tag_note_id ON note_tag(note_id);
+-- `token` is replaced whenever positions may change. `built_token` and `built_with` are the token
+-- and the settings positions were last worked out with; a new database has none.
+CREATE TABLE "note_position_version" (
+    token BLOB NOT NULL,
+    built_token BLOB,
+    built_with TEXT NOT NULL
+) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_note_tag_tag_id ON note_tag(tag_id);
+-- The collection's settings: the part of `config.toml` that isn't about one machine, as TOML
+-- text (see `spares_core::settings`). Its one row syncs like the other tables (see
+-- `spares_core::sync`), with its last synced text in `base` rather than in `sync_base`, whose
+-- kinds it isn't one of. A database has no row until its collection's `config.toml` is first
+-- moved in.
+CREATE TABLE "collection_settings" (
+    id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+    text TEXT NOT NULL,
+    -- The text as last synced, while the row has changed since; `NULL` otherwise
+    base TEXT,
+    updated_at INTEGER NOT NULL,
+    usn INTEGER NOT NULL
+) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_note_link_parent_note_id ON note_link(parent_note_id);
+CREATE INDEX idx_note_parser_id ON note(parser_id);
 
-CREATE INDEX IF NOT EXISTS idx_note_keyword_note_id ON note_keyword(note_id);
+CREATE INDEX idx_note_tag_tag_id ON note_tag(tag_id);
 
-CREATE INDEX IF NOT EXISTS idx_note_keyword_keyword ON note_keyword(keyword);
+CREATE INDEX idx_note_link_parent_note_id ON note_link(parent_note_id);
 
-CREATE INDEX IF NOT EXISTS idx_tag_query ON tag(query);
+CREATE INDEX idx_note_keyword_keyword ON note_keyword(keyword);
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_note_live_sync
+CREATE INDEX idx_tag_query ON tag(query);
+
+CREATE UNIQUE INDEX idx_note_live_sync
     ON note(
         json_extract(custom_data, '$.live_sync_name'),
         json_extract(custom_data, '$.live_block_order')
     );
 
-CREATE INDEX IF NOT EXISTS idx_event_group_id
+CREATE INDEX idx_event_group_id
     ON event(group_id);
 
-CREATE INDEX IF NOT EXISTS idx_event_created_at
+CREATE INDEX idx_event_created_at
     ON event(created_at);
 
-CREATE INDEX IF NOT EXISTS idx_event_kind
+CREATE INDEX idx_event_kind
     ON event(kind);
 
-CREATE INDEX IF NOT EXISTS idx_parser_usn ON parser(usn);
+CREATE INDEX idx_parser_usn ON parser(usn);
 
-CREATE INDEX IF NOT EXISTS idx_tag_usn ON tag(usn);
+CREATE INDEX idx_tag_usn ON tag(usn);
 
-CREATE INDEX IF NOT EXISTS idx_note_usn ON note(usn);
+CREATE INDEX idx_note_usn ON note(usn);
 
-CREATE INDEX IF NOT EXISTS idx_card_usn ON card(usn);
+CREATE INDEX idx_card_usn ON card(usn);
 
-CREATE INDEX IF NOT EXISTS idx_card_note_id ON card(note_id);
+CREATE INDEX idx_card_note_id ON card(note_id);
 
-CREATE INDEX IF NOT EXISTS idx_card_tag_card_id ON card_tag(card_id);
+-- Tag deletes, filtered tags and sync find a tag's cards
+CREATE INDEX idx_card_tag_tag_id ON card_tag(tag_id);
 
-CREATE INDEX IF NOT EXISTS idx_sync_conflict_note_id ON sync_conflict(note_id);
+CREATE INDEX idx_card_flag ON card(flag) WHERE flag != 0;
 
-CREATE INDEX IF NOT EXISTS idx_review_log_card_id_reviewed_at ON review_log(card_id, reviewed_at);
+-- Every sync and dirty check filters graves by usn (< 0, > since, = -2)
+CREATE INDEX idx_grave_usn ON grave(usn);
 
-CREATE INDEX IF NOT EXISTS idx_review_log_reviewed_at ON review_log(reviewed_at);
+-- Not unique: a two-way sync briefly inserts a remote tag of the same name before merging them
+CREATE INDEX idx_tag_name ON tag(name);
 
-CREATE INDEX IF NOT EXISTS idx_review_log_tag_id ON review_log(tag_id);
+CREATE INDEX idx_sync_conflict_note_id ON sync_conflict(note_id);
 
-CREATE INDEX IF NOT EXISTS idx_review_log_usn ON review_log(usn);
+CREATE INDEX idx_sync_conflict_usn ON sync_conflict(usn);
+
+CREATE INDEX idx_note_position_position ON note_position(position);
+
+CREATE INDEX idx_review_log_card_id_reviewed_at ON review_log(card_id, reviewed_at);
+
+CREATE INDEX idx_review_log_reviewed_at ON review_log(reviewed_at);
+
+CREATE INDEX idx_review_log_tag_id ON review_log(tag_id);
+
+CREATE INDEX idx_review_log_usn ON review_log(usn);
 
 -- The queue reads the previous state and both durations for eligible cards, so this index covers
 -- them. id is the chronological tie-breaker of latest-review lookups when timestamps are equal.
-CREATE INDEX IF NOT EXISTS idx_review_log_card_id_kind_reviewed_at ON review_log(
+CREATE INDEX idx_review_log_card_id_kind_reviewed_at ON review_log(
     card_id, kind, reviewed_at, id, previous_state, recall_duration, rate_duration
 );
 
-CREATE INDEX IF NOT EXISTS idx_saved_search_usn ON saved_search(usn);
+CREATE INDEX idx_saved_search_usn ON saved_search(usn);
 
--- A note or card has a tag once: the code adds tags with `INSERT OR IGNORE`.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_note_tag_note_id_tag_id ON note_tag(note_id, tag_id);
+-- A note or card has a tag once: the code adds tags with `INSERT OR IGNORE`. These also find a
+-- note's or card's tags, as `idx_note_keyword_note_keyword` finds a note's keywords.
+CREATE UNIQUE INDEX idx_note_tag_note_id_tag_id ON note_tag(note_id, tag_id);
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_card_tag_card_id_tag_id ON card_tag(card_id, tag_id);
+CREATE UNIQUE INDEX idx_card_tag_card_id_tag_id ON card_tag(card_id, tag_id);
 
 -- Broad keyword searches test membership once per candidate note.
-CREATE INDEX IF NOT EXISTS idx_note_keyword_note_keyword ON note_keyword(note_id, keyword);
+CREATE INDEX idx_note_keyword_note_keyword ON note_keyword(note_id, keyword);
 
-CREATE INDEX IF NOT EXISTS study_day_recent ON study_day(state, day DESC, card_id);
+CREATE INDEX study_day_recent ON study_day(state, day DESC, card_id);
 
 -- A dependent link is followed from the note it links to, so its rows are found by that note.
-CREATE INDEX IF NOT EXISTS idx_note_link_linked_note_id ON note_link(linked_note_id);
+CREATE INDEX idx_note_link_linked_note_id ON note_link(linked_note_id);
 
-CREATE INDEX IF NOT EXISTS study_action_created_at ON study_action (created_at);
+CREATE INDEX study_action_created_at ON study_action (created_at);
 
-CREATE VIEW IF NOT EXISTS event_action AS
+CREATE VIEW event_action AS
 WITH RECURSIVE chain(id, depth) AS (
     SELECT id, 0 FROM event
     WHERE reverts_event_id IS NULL
@@ -385,7 +425,10 @@ SELECT id,
          ELSE 2 END AS action
 FROM chain;
 
-CREATE VIEW IF NOT EXISTS sync_note_snapshot AS
+-- A snapshot's JSON arrays (`tags`, `keywords`) come from a scalar subquery, whose result SQLite
+-- 3.54.1 no longer marks as JSON, so `json(...)` around each keeps `json_object` from storing it as
+-- a string ("[]" instead of []). The triggers below build the same snapshots.
+CREATE VIEW sync_note_snapshot AS
 SELECT n.id AS id, json_object(
     'id', n.id,
     'data', n.data,
@@ -393,14 +436,14 @@ SELECT n.id AS id, json_object(
     'updated_at', n.updated_at,
     'custom_data', json(n.custom_data),
     'parser_id', n.parser_id,
-    'tags', (SELECT json_group_array(tag_id) FROM
-        (SELECT tag_id FROM note_tag WHERE note_id = n.id ORDER BY tag_id)),
-    'keywords', (SELECT json_group_array(keyword) FROM
-        (SELECT keyword FROM note_keyword WHERE note_id = n.id AND embedded = 0 ORDER BY keyword))
+    'tags', json((SELECT json_group_array(tag_id) FROM
+        (SELECT tag_id FROM note_tag WHERE note_id = n.id ORDER BY tag_id))),
+    'keywords', json((SELECT json_group_array(keyword) FROM
+        (SELECT keyword FROM note_keyword WHERE note_id = n.id AND embedded = 0 ORDER BY keyword)))
 ) AS snapshot
 FROM note n;
 
-CREATE VIEW IF NOT EXISTS sync_card_snapshot AS
+CREATE VIEW sync_card_snapshot AS
 SELECT c.id AS id, json_object(
     'id', c.id,
     'note_id', c.note_id,
@@ -415,9 +458,10 @@ SELECT c.id AS id, json_object(
     'desired_retention', c.desired_retention,
     'special_state', c.special_state,
     'state', c.state,
+    'flag', c.flag,
     'custom_data', json(c.custom_data),
-    'tags', (SELECT json_group_array(tag_id) FROM
-        (SELECT tag_id FROM card_tag WHERE card_id = c.id ORDER BY tag_id))
+    'tags', json((SELECT json_group_array(tag_id) FROM
+        (SELECT tag_id FROM card_tag WHERE card_id = c.id ORDER BY tag_id)))
 ) AS snapshot
 FROM card c;
 
@@ -426,7 +470,7 @@ FROM card c;
 -- makes no pair. Only links that matched a note are pairs. The queue's holds, the walks of
 -- `prerequisite_of` and `dependent_of`, the note graph's arrows and goal projections all read
 -- this, so a link's relation is turned into a direction in one place.
-CREATE VIEW IF NOT EXISTS note_prerequisite AS
+CREATE VIEW note_prerequisite AS
 SELECT parent_note_id AS note_id, linked_note_id AS prerequisite_id, score, id AS link_id
 FROM note_link
 WHERE relation = 0 AND linked_note_id IS NOT NULL
@@ -435,16 +479,16 @@ SELECT linked_note_id AS note_id, parent_note_id AS prerequisite_id, score, id A
 FROM note_link
 WHERE relation = 1 AND linked_note_id IS NOT NULL;
 
-CREATE TRIGGER IF NOT EXISTS sync_parser_update AFTER UPDATE ON parser
+CREATE TRIGGER sync_parser_update AFTER UPDATE ON parser
 WHEN NEW.usn = OLD.usn AND OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_applying)
-    AND OLD.name IS NOT NEW.name
+    AND (OLD.name IS NOT NEW.name OR OLD.config IS NOT NEW.config)
 BEGIN
     INSERT OR IGNORE INTO sync_base (kind, oid, snapshot)
-    VALUES ('parser', OLD.id, json_object('id', OLD.id, 'name', OLD.name));
+    VALUES ('parser', OLD.id, json_object('id', OLD.id, 'name', OLD.name, 'config', json(OLD.config)));
     UPDATE parser SET usn = -1 WHERE id = NEW.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_note_update AFTER UPDATE ON note
+CREATE TRIGGER sync_note_update AFTER UPDATE ON note
 WHEN NEW.usn = OLD.usn AND OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_applying)
     AND (OLD.data IS NOT NEW.data OR OLD.custom_data IS NOT NEW.custom_data
         OR OLD.parser_id IS NOT NEW.parser_id OR OLD.created_at IS NOT NEW.created_at)
@@ -457,16 +501,16 @@ BEGIN
         'updated_at', OLD.updated_at,
         'custom_data', json(OLD.custom_data),
         'parser_id', OLD.parser_id,
-        'tags', (SELECT json_group_array(tag_id) FROM
-            (SELECT tag_id FROM note_tag WHERE note_id = OLD.id ORDER BY tag_id)),
-        'keywords', (SELECT json_group_array(keyword) FROM
+        'tags', json((SELECT json_group_array(tag_id) FROM
+            (SELECT tag_id FROM note_tag WHERE note_id = OLD.id ORDER BY tag_id))),
+        'keywords', json((SELECT json_group_array(keyword) FROM
             (SELECT keyword FROM note_keyword
-             WHERE note_id = OLD.id AND embedded = 0 ORDER BY keyword))
+             WHERE note_id = OLD.id AND embedded = 0 ORDER BY keyword)))
     ));
     UPDATE note SET usn = -1 WHERE id = NEW.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_card_update AFTER UPDATE ON card
+CREATE TRIGGER sync_card_update AFTER UPDATE ON card
 WHEN NEW.usn = OLD.usn AND OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_applying)
     AND (OLD.note_id IS NOT NEW.note_id OR OLD."order" IS NOT NEW."order"
         OR OLD.back_type IS NOT NEW.back_type OR OLD.due IS NOT NEW.due
@@ -474,6 +518,7 @@ WHEN NEW.usn = OLD.usn AND OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_appl
         OR OLD.difficulty IS NOT NEW.difficulty
         OR OLD.desired_retention IS NOT NEW.desired_retention
         OR OLD.special_state IS NOT NEW.special_state OR OLD.state IS NOT NEW.state
+        OR OLD.flag IS NOT NEW.flag
         OR OLD.custom_data IS NOT NEW.custom_data OR OLD.created_at IS NOT NEW.created_at)
 BEGIN
     INSERT OR IGNORE INTO sync_base (kind, oid, snapshot)
@@ -491,14 +536,15 @@ BEGIN
         'desired_retention', OLD.desired_retention,
         'special_state', OLD.special_state,
         'state', OLD.state,
+        'flag', OLD.flag,
         'custom_data', json(OLD.custom_data),
-        'tags', (SELECT json_group_array(tag_id) FROM
-            (SELECT tag_id FROM card_tag WHERE card_id = OLD.id ORDER BY tag_id))
+        'tags', json((SELECT json_group_array(tag_id) FROM
+            (SELECT tag_id FROM card_tag WHERE card_id = OLD.id ORDER BY tag_id)))
     ));
     UPDATE card SET usn = -1 WHERE id = NEW.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_note_tag_insert BEFORE INSERT ON note_tag
+CREATE TRIGGER sync_note_tag_insert BEFORE INSERT ON note_tag
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR IGNORE INTO sync_base (kind, oid, snapshot)
@@ -507,7 +553,7 @@ BEGIN
     UPDATE note SET usn = -1 WHERE id = NEW.note_id AND usn != -1;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_note_tag_delete BEFORE DELETE ON note_tag
+CREATE TRIGGER sync_note_tag_delete BEFORE DELETE ON note_tag
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
     AND EXISTS (SELECT 1 FROM tag WHERE id = OLD.tag_id)
 BEGIN
@@ -517,7 +563,7 @@ BEGIN
     UPDATE note SET usn = -1 WHERE id = OLD.note_id AND usn != -1;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_note_keyword_insert BEFORE INSERT ON note_keyword
+CREATE TRIGGER sync_note_keyword_insert BEFORE INSERT ON note_keyword
 WHEN NEW.embedded = 0 AND NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR IGNORE INTO sync_base (kind, oid, snapshot)
@@ -526,7 +572,7 @@ BEGIN
     UPDATE note SET usn = -1 WHERE id = NEW.note_id AND usn != -1;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_note_keyword_delete BEFORE DELETE ON note_keyword
+CREATE TRIGGER sync_note_keyword_delete BEFORE DELETE ON note_keyword
 WHEN OLD.embedded = 0 AND NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR IGNORE INTO sync_base (kind, oid, snapshot)
@@ -535,7 +581,7 @@ BEGIN
     UPDATE note SET usn = -1 WHERE id = OLD.note_id AND usn != -1;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_card_tag_insert BEFORE INSERT ON card_tag
+CREATE TRIGGER sync_card_tag_insert BEFORE INSERT ON card_tag
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR IGNORE INTO sync_base (kind, oid, snapshot)
@@ -544,7 +590,7 @@ BEGIN
     UPDATE card SET usn = -1 WHERE id = NEW.card_id AND usn != -1;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_card_tag_delete BEFORE DELETE ON card_tag
+CREATE TRIGGER sync_card_tag_delete BEFORE DELETE ON card_tag
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
     AND EXISTS (SELECT 1 FROM tag WHERE id = OLD.tag_id)
 BEGIN
@@ -554,76 +600,76 @@ BEGIN
     UPDATE card SET usn = -1 WHERE id = OLD.card_id AND usn != -1;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_parser_before_delete BEFORE DELETE ON parser
+CREATE TRIGGER sync_parser_before_delete BEFORE DELETE ON parser
 WHEN OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR IGNORE INTO sync_base (kind, oid, snapshot)
-    VALUES ('parser', OLD.id, json_object('id', OLD.id, 'name', OLD.name));
+    VALUES ('parser', OLD.id, json_object('id', OLD.id, 'name', OLD.name, 'config', json(OLD.config)));
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_note_before_delete BEFORE DELETE ON note
+CREATE TRIGGER sync_note_before_delete BEFORE DELETE ON note
 WHEN OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR IGNORE INTO sync_base (kind, oid, snapshot)
     SELECT 'note', id, snapshot FROM sync_note_snapshot WHERE id = OLD.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_card_before_delete BEFORE DELETE ON card
+CREATE TRIGGER sync_card_before_delete BEFORE DELETE ON card
 WHEN OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR IGNORE INTO sync_base (kind, oid, snapshot)
     SELECT 'card', id, snapshot FROM sync_card_snapshot WHERE id = OLD.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_parser_delete AFTER DELETE ON parser
+CREATE TRIGGER sync_parser_delete AFTER DELETE ON parser
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR REPLACE INTO grave (oid, kind, usn) VALUES (OLD.id, 'parser', -1);
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_tag_delete AFTER DELETE ON tag
+CREATE TRIGGER sync_tag_delete AFTER DELETE ON tag
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR REPLACE INTO grave (oid, kind, usn) VALUES (OLD.id, 'tag', -1);
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_note_delete AFTER DELETE ON note
+CREATE TRIGGER sync_note_delete AFTER DELETE ON note
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR REPLACE INTO grave (oid, kind, usn) VALUES (OLD.id, 'note', -1);
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_card_delete AFTER DELETE ON card
+CREATE TRIGGER sync_card_delete AFTER DELETE ON card
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR REPLACE INTO grave (oid, kind, usn) VALUES (OLD.id, 'card', -1);
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_parser_insert AFTER INSERT ON parser
+CREATE TRIGGER sync_parser_insert AFTER INSERT ON parser
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     DELETE FROM grave WHERE kind = 'parser' AND oid = NEW.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_tag_insert AFTER INSERT ON tag
+CREATE TRIGGER sync_tag_insert AFTER INSERT ON tag
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     DELETE FROM grave WHERE kind = 'tag' AND oid = NEW.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_note_insert AFTER INSERT ON note
+CREATE TRIGGER sync_note_insert AFTER INSERT ON note
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     DELETE FROM grave WHERE kind = 'note' AND oid = NEW.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_card_insert AFTER INSERT ON card
+CREATE TRIGGER sync_card_insert AFTER INSERT ON card
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     DELETE FROM grave WHERE kind = 'card' AND oid = NEW.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_tag_update AFTER UPDATE ON tag
+CREATE TRIGGER sync_tag_update AFTER UPDATE ON tag
 WHEN NEW.usn = OLD.usn AND OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_applying)
     AND (OLD.name IS NOT NEW.name OR OLD.description IS NOT NEW.description
         OR OLD.query IS NOT NEW.query OR OLD.auto_delete IS NOT NEW.auto_delete
@@ -643,7 +689,7 @@ BEGIN
     UPDATE tag SET usn = -1 WHERE id = NEW.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_tag_before_delete BEFORE DELETE ON tag
+CREATE TRIGGER sync_tag_before_delete BEFORE DELETE ON tag
 WHEN OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR IGNORE INTO sync_base (kind, oid, snapshot)
@@ -659,7 +705,7 @@ BEGIN
     ));
 END;
 
-CREATE TRIGGER IF NOT EXISTS review_log_previous_interval_insert AFTER INSERT ON review_log
+CREATE TRIGGER review_log_previous_interval_insert AFTER INSERT ON review_log
 WHEN NEW.kind = 0 AND NEW.card_id IS NOT NULL
 BEGIN
     UPDATE review_log SET previous_interval = (
@@ -676,7 +722,7 @@ BEGIN
         ORDER BY n.reviewed_at, n.id LIMIT 1));
 END;
 
-CREATE TRIGGER IF NOT EXISTS review_log_previous_interval_delete AFTER DELETE ON review_log
+CREATE TRIGGER review_log_previous_interval_delete AFTER DELETE ON review_log
 WHEN OLD.kind = 0 AND OLD.card_id IS NOT NULL
 BEGIN
     UPDATE review_log SET previous_interval = OLD.previous_interval
@@ -688,7 +734,7 @@ BEGIN
         ORDER BY n.reviewed_at, n.id LIMIT 1);
 END;
 
-CREATE TRIGGER IF NOT EXISTS review_log_previous_interval_update
+CREATE TRIGGER review_log_previous_interval_update
 AFTER UPDATE OF card_id, reviewed_at, kind, scheduled_time ON review_log
 BEGIN
     UPDATE review_log SET previous_interval = CASE
@@ -712,25 +758,25 @@ BEGIN
         ORDER BY n.reviewed_at, n.id LIMIT 1));
 END;
 
-CREATE TRIGGER IF NOT EXISTS note_fts_insert AFTER INSERT ON note
+CREATE TRIGGER note_fts_insert AFTER INSERT ON note
 BEGIN
     INSERT INTO note_fts (rowid, data, keywords)
     VALUES (NEW.id, NEW.data, COALESCE((SELECT group_concat(nk.keyword, ' ') FROM note_keyword nk WHERE nk.note_id = NEW.id), ''));
 END;
 
-CREATE TRIGGER IF NOT EXISTS note_fts_update AFTER UPDATE OF id, data ON note
+CREATE TRIGGER note_fts_update AFTER UPDATE OF id, data ON note
 BEGIN
     DELETE FROM note_fts WHERE rowid = OLD.id;
     INSERT INTO note_fts (rowid, data, keywords)
     VALUES (NEW.id, NEW.data, COALESCE((SELECT group_concat(nk.keyword, ' ') FROM note_keyword nk WHERE nk.note_id = NEW.id), ''));
 END;
 
-CREATE TRIGGER IF NOT EXISTS note_fts_delete AFTER DELETE ON note
+CREATE TRIGGER note_fts_delete AFTER DELETE ON note
 BEGIN
     DELETE FROM note_fts WHERE rowid = OLD.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS note_fts_keyword_insert AFTER INSERT ON note_keyword
+CREATE TRIGGER note_fts_keyword_insert AFTER INSERT ON note_keyword
 BEGIN
     DELETE FROM note_fts WHERE rowid = NEW.note_id;
     INSERT INTO note_fts (rowid, data, keywords)
@@ -738,7 +784,7 @@ BEGIN
     FROM note n WHERE n.id = NEW.note_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS note_fts_keyword_delete AFTER DELETE ON note_keyword
+CREATE TRIGGER note_fts_keyword_delete AFTER DELETE ON note_keyword
 BEGIN
     DELETE FROM note_fts WHERE rowid = OLD.note_id;
     INSERT INTO note_fts (rowid, data, keywords)
@@ -746,7 +792,7 @@ BEGIN
     FROM note n WHERE n.id = OLD.note_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS note_fts_keyword_update AFTER UPDATE OF note_id, keyword ON note_keyword
+CREATE TRIGGER note_fts_keyword_update AFTER UPDATE OF note_id, keyword ON note_keyword
 BEGIN
     DELETE FROM note_fts WHERE rowid IN (OLD.note_id, NEW.note_id);
     INSERT INTO note_fts (rowid, data, keywords)
@@ -754,7 +800,7 @@ BEGIN
     FROM note n WHERE n.id IN (OLD.note_id, NEW.note_id);
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_saved_search_update AFTER UPDATE ON saved_search
+CREATE TRIGGER sync_saved_search_update AFTER UPDATE ON saved_search
 WHEN NEW.usn = OLD.usn AND OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_applying)
     AND (OLD.name IS NOT NEW.name OR OLD.query IS NOT NEW.query)
 BEGIN
@@ -769,7 +815,7 @@ BEGIN
     UPDATE saved_search SET usn = -1 WHERE id = NEW.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_saved_search_before_delete BEFORE DELETE ON saved_search
+CREATE TRIGGER sync_saved_search_before_delete BEFORE DELETE ON saved_search
 WHEN OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR IGNORE INTO sync_base (kind, oid, snapshot)
@@ -782,31 +828,52 @@ BEGIN
     ));
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_saved_search_delete AFTER DELETE ON saved_search
+CREATE TRIGGER sync_saved_search_delete AFTER DELETE ON saved_search
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR REPLACE INTO grave (oid, kind, usn) VALUES (OLD.id, 'saved_search', -1);
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_saved_search_insert AFTER INSERT ON saved_search
+CREATE TRIGGER sync_saved_search_insert AFTER INSERT ON saved_search
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     DELETE FROM grave WHERE kind = 'saved_search' AND oid = NEW.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_review_log_delete AFTER DELETE ON review_log
+CREATE TRIGGER sync_review_log_delete AFTER DELETE ON review_log
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT OR REPLACE INTO grave (oid, kind, usn) VALUES (OLD.id, 'review_log', -1);
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_review_log_insert AFTER INSERT ON review_log
+CREATE TRIGGER sync_review_log_insert AFTER INSERT ON review_log
 WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     DELETE FROM grave WHERE kind = 'review_log' AND oid = NEW.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_parser_insert AFTER INSERT ON parser
+-- A conflict is only ever made or resolved (deleted), so like a review log it syncs by graves,
+-- without `sync_base` snapshots.
+CREATE TRIGGER sync_conflict_delete AFTER DELETE ON sync_conflict
+WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
+BEGIN
+    INSERT OR REPLACE INTO grave (oid, kind, usn) VALUES (OLD.id, 'sync_conflict', -1);
+END;
+
+CREATE TRIGGER sync_conflict_insert AFTER INSERT ON sync_conflict
+WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
+BEGIN
+    DELETE FROM grave WHERE kind = 'sync_conflict' AND oid = NEW.id;
+END;
+
+CREATE TRIGGER sync_collection_settings_update AFTER UPDATE ON collection_settings
+WHEN NEW.usn = OLD.usn AND OLD.usn != -1 AND NOT EXISTS (SELECT 1 FROM sync_applying)
+    AND OLD.text IS NOT NEW.text
+BEGIN
+    UPDATE collection_settings SET usn = -1, base = COALESCE(OLD.base, OLD.text) WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER sync_received_parser_insert AFTER INSERT ON parser
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -814,16 +881,16 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_parser_update AFTER UPDATE ON parser
+CREATE TRIGGER sync_received_parser_update AFTER UPDATE ON parser
 WHEN EXISTS (SELECT 1 FROM sync_applying)
-    AND OLD.name IS NOT NEW.name
+    AND (OLD.name IS NOT NEW.name OR OLD.config IS NOT NEW.config)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
     VALUES ('parser', NEW.id, (SELECT COALESCE(MAX(id), 0) FROM event))
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_parser_delete AFTER DELETE ON parser
+CREATE TRIGGER sync_received_parser_delete AFTER DELETE ON parser
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -831,7 +898,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_tag_insert AFTER INSERT ON tag
+CREATE TRIGGER sync_received_tag_insert AFTER INSERT ON tag
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -839,7 +906,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_tag_update AFTER UPDATE ON tag
+CREATE TRIGGER sync_received_tag_update AFTER UPDATE ON tag
 WHEN EXISTS (SELECT 1 FROM sync_applying)
     AND (OLD.name IS NOT NEW.name OR OLD.description IS NOT NEW.description
         OR OLD.query IS NOT NEW.query OR OLD.auto_delete IS NOT NEW.auto_delete
@@ -850,7 +917,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_tag_delete AFTER DELETE ON tag
+CREATE TRIGGER sync_received_tag_delete AFTER DELETE ON tag
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -858,7 +925,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_note_insert AFTER INSERT ON note
+CREATE TRIGGER sync_received_note_insert AFTER INSERT ON note
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -866,7 +933,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_note_update AFTER UPDATE ON note
+CREATE TRIGGER sync_received_note_update AFTER UPDATE ON note
 WHEN EXISTS (SELECT 1 FROM sync_applying)
     AND (OLD.data IS NOT NEW.data OR OLD.custom_data IS NOT NEW.custom_data
         OR OLD.parser_id IS NOT NEW.parser_id OR OLD.created_at IS NOT NEW.created_at)
@@ -876,7 +943,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_note_delete AFTER DELETE ON note
+CREATE TRIGGER sync_received_note_delete AFTER DELETE ON note
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -884,7 +951,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_card_insert AFTER INSERT ON card
+CREATE TRIGGER sync_received_card_insert AFTER INSERT ON card
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -895,7 +962,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_card_update AFTER UPDATE ON card
+CREATE TRIGGER sync_received_card_update AFTER UPDATE ON card
 WHEN EXISTS (SELECT 1 FROM sync_applying)
     AND (OLD.note_id IS NOT NEW.note_id OR OLD."order" IS NOT NEW."order"
         OR OLD.back_type IS NOT NEW.back_type OR OLD.due IS NOT NEW.due
@@ -903,6 +970,7 @@ WHEN EXISTS (SELECT 1 FROM sync_applying)
         OR OLD.difficulty IS NOT NEW.difficulty
         OR OLD.desired_retention IS NOT NEW.desired_retention
         OR OLD.special_state IS NOT NEW.special_state OR OLD.state IS NOT NEW.state
+        OR OLD.flag IS NOT NEW.flag
         OR OLD.custom_data IS NOT NEW.custom_data OR OLD.created_at IS NOT NEW.created_at)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -916,7 +984,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_card_delete AFTER DELETE ON card
+CREATE TRIGGER sync_received_card_delete AFTER DELETE ON card
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -927,7 +995,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_note_tag_insert AFTER INSERT ON note_tag
+CREATE TRIGGER sync_received_note_tag_insert AFTER INSERT ON note_tag
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -935,7 +1003,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_note_tag_delete AFTER DELETE ON note_tag
+CREATE TRIGGER sync_received_note_tag_delete AFTER DELETE ON note_tag
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -943,7 +1011,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_card_tag_insert AFTER INSERT ON card_tag
+CREATE TRIGGER sync_received_card_tag_insert AFTER INSERT ON card_tag
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -955,7 +1023,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_card_tag_delete AFTER DELETE ON card_tag
+CREATE TRIGGER sync_received_card_tag_delete AFTER DELETE ON card_tag
 WHEN EXISTS (SELECT 1 FROM sync_applying)
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -967,7 +1035,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_note_keyword_insert AFTER INSERT ON note_keyword
+CREATE TRIGGER sync_received_note_keyword_insert AFTER INSERT ON note_keyword
 WHEN EXISTS (SELECT 1 FROM sync_applying) AND NEW.embedded = 0
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -975,7 +1043,7 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sync_received_note_keyword_delete AFTER DELETE ON note_keyword
+CREATE TRIGGER sync_received_note_keyword_delete AFTER DELETE ON note_keyword
 WHEN EXISTS (SELECT 1 FROM sync_applying) AND OLD.embedded = 0
 BEGIN
     INSERT INTO sync_received (kind, oid, event_id)
@@ -983,34 +1051,34 @@ BEGIN
     ON CONFLICT (kind, oid) DO UPDATE SET event_id = excluded.event_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS keyword_version_insert AFTER INSERT ON note_keyword
+CREATE TRIGGER keyword_version_insert AFTER INSERT ON note_keyword
 BEGIN
     UPDATE keyword_version SET token = randomblob(16);
 END;
 
-CREATE TRIGGER IF NOT EXISTS keyword_version_delete AFTER DELETE ON note_keyword
+CREATE TRIGGER keyword_version_delete AFTER DELETE ON note_keyword
 BEGIN
     UPDATE keyword_version SET token = randomblob(16);
 END;
 
-CREATE TRIGGER IF NOT EXISTS keyword_version_update AFTER UPDATE OF note_id, keyword ON note_keyword
+CREATE TRIGGER keyword_version_update AFTER UPDATE OF note_id, keyword ON note_keyword
 BEGIN
     UPDATE keyword_version SET token = randomblob(16);
 END;
 
-CREATE TRIGGER IF NOT EXISTS study_day_insert AFTER INSERT ON review_log
+CREATE TRIGGER study_day_insert AFTER INSERT ON review_log
 WHEN NEW.card_id IS NOT NULL AND NEW.kind = 0 AND NEW.reviewed_at >= (SELECT since FROM study_day_cache)
 BEGIN
     INSERT INTO study_day_dirty VALUES (NEW.card_id, NEW.reviewed_at) ON CONFLICT DO NOTHING;
 END;
 
-CREATE TRIGGER IF NOT EXISTS study_day_delete AFTER DELETE ON review_log
+CREATE TRIGGER study_day_delete AFTER DELETE ON review_log
 WHEN OLD.card_id IS NOT NULL AND OLD.kind = 0 AND OLD.reviewed_at >= (SELECT since FROM study_day_cache)
 BEGIN
     INSERT INTO study_day_dirty VALUES (OLD.card_id, OLD.reviewed_at) ON CONFLICT DO NOTHING;
 END;
 
-CREATE TRIGGER IF NOT EXISTS study_day_update
+CREATE TRIGGER study_day_update
 AFTER UPDATE OF card_id, reviewed_at, kind, previous_state, recall_duration, rate_duration, id ON review_log
 BEGIN
     INSERT INTO study_day_dirty SELECT OLD.card_id, OLD.reviewed_at WHERE OLD.card_id IS NOT NULL AND OLD.kind = 0
@@ -1019,5 +1087,37 @@ BEGIN
         AND NEW.reviewed_at >= (SELECT since FROM study_day_cache) ON CONFLICT DO NOTHING;
 END;
 
--- A new database's first keyword token (see `keyword_version` above)
-INSERT INTO keyword_version SELECT randomblob(16) WHERE NOT EXISTS (SELECT 1 FROM keyword_version);
+CREATE TRIGGER note_position_note_insert AFTER INSERT ON note
+BEGIN
+    UPDATE note_position_version SET token = randomblob(16);
+END;
+
+CREATE TRIGGER note_position_note_delete AFTER DELETE ON note
+BEGIN
+    UPDATE note_position_version SET token = randomblob(16);
+END;
+
+CREATE TRIGGER note_position_note_created_at AFTER UPDATE OF created_at ON note
+WHEN OLD.created_at IS NOT NEW.created_at
+BEGIN
+    UPDATE note_position_version SET token = randomblob(16);
+END;
+
+CREATE TRIGGER note_position_link_insert AFTER INSERT ON note_link
+BEGIN
+    UPDATE note_position_version SET token = randomblob(16);
+END;
+
+CREATE TRIGGER note_position_link_delete AFTER DELETE ON note_link
+BEGIN
+    UPDATE note_position_version SET token = randomblob(16);
+END;
+
+CREATE TRIGGER note_position_link_update AFTER UPDATE ON note_link
+BEGIN
+    UPDATE note_position_version SET token = randomblob(16);
+END;
+
+-- A new database's first tokens (see `keyword_version` and `note_position_version` above)
+INSERT INTO keyword_version (token) VALUES (randomblob(16));
+INSERT INTO note_position_version (token, built_token, built_with) VALUES (randomblob(16), NULL, '');

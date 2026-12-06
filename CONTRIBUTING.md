@@ -31,7 +31,7 @@ cargo clippy
 
 ### Compatibility
 
-What an older version of spares wrote keeps working in newer ones, so updating never needs a conversion by hand. The oldest version supported is the collection baseline of 2026-11-26 (see `spares_core::collection::migrator`):
+What an older version of spares wrote keeps working in newer ones, so updating never needs a conversion by hand. The oldest version supported is the baseline of 2026-12-06, which the collection and the accounts migrations each start from (see `spares_core::collection::migrator`):
 
 - **Databases.** A change to the schema or to stored data is a new migration in `spares_core/migrations` (or `spares_server/accounts_migrations`) that converts existing rows. Never edit, squash or delete a migration that is on `main`: sqlx checksums applied migrations, and every database since the baseline has to migrate up from wherever it is.
 - **Note files and syntax.** A note that parsed keeps parsing to the same cards, with the same card ids. To change a syntax, accept the old spelling alongside the new one.

@@ -61,12 +61,11 @@ pub const NOTES_REPO_DIR_NAME: &str = "notes.git";
 
 /// The migrations of a collection's database, for a host's collections and a device's copy.
 ///
-/// They start from a baseline (`20261126235900_baseline`) that replaced the migrations before it.
-/// A database those made lists them in `_sqlx_migrations`, so this ignores applied migrations it
-/// doesn't have, which sqlx refuses by default.
+/// They start from a baseline (`20261206000000_baseline`) that replaced every migration before it.
 ///
-/// Every table is STRICT and has no column defaults, so every `INSERT` writes every column: `usn`
-/// as `-1`, and timestamps from the code (`strftime('%s','now')` in tests).
+/// Every table is STRICT, and only the columns `card.flag`, `parser.config` and
+/// `sync_conflict.usn` have defaults, so every other `INSERT` writes every column: `usn` as `-1`,
+/// and timestamps from the code (`strftime('%s','now')` in tests).
 ///
 /// A migration that rebuilds a table copies it through a `TEMP` table, then drops the table and
 /// creates it again under the same name. `ALTER TABLE … RENAME` reloads the whole schema each time,
@@ -82,16 +81,12 @@ pub const NOTES_REPO_DIR_NAME: &str = "notes.git";
 ///
 /// A device's copy migrates only when its web app opens it.
 pub fn migrator() -> sqlx::migrate::Migrator {
-    let mut migrator = sqlx::migrate!("./migrations");
-    migrator.set_ignore_missing(true);
-    migrator
+    sqlx::migrate!("./migrations")
 }
 
 /// Refuses to open a database whose `_sqlx_migrations` table records a successful migration newer
-/// than any migration in `migrator`.
-///
-/// `set_ignore_missing(true)` tolerates pre-1.0 migrations older than the baseline, which would
-/// otherwise also silence opening a database created by a newer spares release.
+/// than any migration in `migrator`, with a message saying to update spares. (sqlx refuses it too,
+/// as a migration it doesn't have, but without saying why.)
 pub async fn reject_newer_migrations(
     db: &SqlitePool,
     migrator: &sqlx::migrate::Migrator,
