@@ -10,7 +10,7 @@ What will be 1.0.0, the initial stable release of Spares — a file-based spaced
 
 ### Core & Parsers
 - File-based plain-text notes with built-in parsers for **Markdown**, **Typst**, **LaTeX**, and **Markdown Language Tools** (Japanese/Chinese furigana/ruby readings and offline dictionary lookups), plus config-driven **custom parser variants** (`parser.config` with `{"base": "..."}`, own template directory, and sync across replicas).
-- Unified cloze card architecture with automatic numbering, nested clozes, hints, typed answers (`t`), card-level tags, **card-level colored flags** (`0..=7`, matching Anki's 7 colors across core, sync, search `c.flag=...`, CLI, web UI, and `.apkg` import/export), custom prefixes/suffixes, and text-to-speech (`tts`).
+- Unified cloze card architecture with automatic numbering, nested clozes, hints, typed answers (`t`), card-level tags, **card-level colored flags** (matching Anki's 7 colors, across core, sync, search `c.flag=...`, CLI, web UI, and `.apkg` import/export), custom prefixes/suffixes, and text-to-speech (`tts`).
 - **Portable `spares-media/` paths** stored in notes for uploaded images, audio clips, and image occlusions (backward-compatible with absolute paths).
 - **Image occlusion** integrated directly as a cloze type, drawn in the web note editor or standalone editor, and interleaved freely with text clozes.
 - **Cross-note keyword linking** with directional relations (`prerequisite`, `dependent`, `related`) across Typst (`#lin(rel: "...")[...]`), Markdown (`[...][li:...]`), and LaTeX (`\li[...]{...}`), plus prerequisite-aware review scheduling and an interactive note graph.

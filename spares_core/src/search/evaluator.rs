@@ -1127,7 +1127,7 @@ pub(crate) const FIELDS: [FieldDoc; 43] = [
     doc("c.scheduler_buried", "c.scheduler_buried", "Whether the card was buried as a sibling"),
     doc("c.waiting_on_links", "c.waiting_on_links", "Whether the card waits for the notes it links to"),
     doc("c.state", "c.state=review", "The card's state, as its scheduler names it: with FSRS, new, learning, review or relearning"),
-    doc("c.flag", "c.flag=red", "The card's colored flag: none, red, orange, green, blue, pink, turquoise or purple (0–7)"),
+    doc("c.flag", "c.flag=red", "The card's colored flag: none, red, orange, green, blue, pink, turquoise or purple"),
     doc("c.custom_data", "c.custom_data.key=1", "A value in the card's custom data"),
     doc("c.rated", "c.rated[>=today-7d]=1", "A rating the card got in a review, from 1 (again) to 4 (easy), in reviews at the time in brackets if there are any"),
     doc("c.postponed", "c.postponed[today]", "Whether the card's due date was moved later without a review, at the time in brackets if there is one"),
@@ -2378,6 +2378,13 @@ fn validate_field_operator_types(
             "`{field_name}` holds a note id, so it can't use `{op}`",
         ));
     }
+    // A flag's colors have no order (theirs is Anki's arbitrary one), so flags are only matched.
+    if matches!(field, Field::Card(CardField::Flag)) && !matches!(op, Op::Equal) {
+        return Err(miette!(
+            help = "Use `=` or `!=`, as in `c.flag=red` or `c.flag!=none`",
+            "`{field_name}` holds a flag, so it can't use `{op}`",
+        ));
+    }
     match (field_type, op) {
         (
             FieldType::String | FieldType::Boolean,
@@ -2882,6 +2889,11 @@ fn evaluate_comparison(
         ));
     }
     let field_type = field.get_field_type();
+    // Before a flag's name is read, so `c.flag>pinkk` reports the operator.
+    if matches!(field, Field::Card(CardField::Flag)) {
+        validate_field_operator_types(field, field_name, &field_type, op)
+            .map_err(|e| label_error(e, comparison_span, "this comparison"))?;
+    }
 
     let mut value_context = context.child();
     value.evaluate(&mut value_context)?;
@@ -3048,7 +3060,7 @@ fn evaluate_comparison(
             .ok_or_else(|| miette!("Missing value"))?;
         let flag = crate::model::CardFlag::from_name(&name).ok_or_else(|| {
             miette!(
-                help = "The flags are none, red, orange, green, blue, pink, turquoise, purple (or 0–7)",
+                help = "The flags are none, red, orange, green, blue, pink, turquoise and purple",
                 "`{name}` is not a card flag",
             )
         })?;
@@ -4601,6 +4613,16 @@ mod tests {
         assert_eq!(
             error("c.stability~2"),
             "`c.stability` holds a number, so it can't use `~`\n\nhelp: Use `=`, `<`, `<=`, `>` or `>=`, as in `c.stability>=30`"
+        );
+        for (query, op) in [("c.flag>red", ">"), ("c.flag<=2", "<=")] {
+            assert!(
+                error(query).starts_with(&format!("`c.flag` holds a flag, so it can't use `{op}`")),
+                "{query}"
+            );
+        }
+        assert_eq!(
+            error("c.flag~pinkk"),
+            "`c.flag` holds a flag, so it can't use `~`\n\nhelp: Use `=` or `!=`, as in `c.flag=red` or `c.flag!=none`"
         );
     }
 

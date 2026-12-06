@@ -222,7 +222,7 @@ impl std::str::FromStr for CardFlag {
         Self::from_name(s).ok_or_else(|| {
             format!(
                 "invalid card flag `{s}`: expected none, red, orange, green, blue, pink, \
-                 turquoise, purple, or 0–7"
+                 turquoise or purple"
             )
         })
     }
