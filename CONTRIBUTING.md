@@ -29,6 +29,8 @@ cargo clippy
 
 `rustfmt.toml` uses options only nightly rustfmt has (`imports_granularity`, `group_imports`): stable `cargo fmt` ignores them and reformats whole crates. `skip_children` keeps rustfmt from following `mod` into other files. It still formats all of each file you give it, so check what it changed besides your edits (with jj: `jj diff --from 'at_operation(<op before>, @)' --to @`).
 
+The web app (`spares_frontend/frontend`) is formatted with oxfmt, pinned in its `package.json`: `bun run fmt` formats it, and `cargo xtask check` fails on what `bun run fmt:check` finds. `.oxfmtrc.jsonc` says why each option is set; like `rustfmt.toml`, they keep each change to as few lines as possible, so that branches rarely conflict. Markdown (the manual) isn't formatted.
+
 ### Compatibility
 
 What an older version of spares wrote keeps working in newer ones, so updating never needs a conversion by hand. The oldest version supported is the baseline of 2026-12-06, which the collection and the accounts migrations each start from (see `spares_core::collection::migrator`):

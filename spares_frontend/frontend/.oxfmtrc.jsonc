@@ -1,0 +1,37 @@
+// oxfmt formats the web app (`bun run fmt`; `cargo xtask check` runs `bun run fmt:check`).
+// Like rustfmt.toml, the options keep each change to as few lines as possible, so that work on two
+// branches rarely touches the same lines:
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  // Adding an item to a multi-line list or call leaves the line before it alone.
+  "trailingComma": "all",
+  // Adding a parameter to `(x) => ...` changes only the parameter list.
+  "arrowParens": "always",
+  // A wrapped condition gets one operand per line with its operator in front, as rustfmt does,
+  // so adding `|| x` at the end is one new line.
+  "experimentalOperatorPosition": "start",
+  // A JSX element that wraps gets one prop per line, like rustfmt.toml's one import per `use`.
+  "singleAttributePerLine": true,
+  // An object written on several lines stays that way, so one more property doesn't reflow it.
+  "objectWrap": "preserve",
+  // Quoting one key never requotes the others.
+  "quoteProps": "as-needed",
+  // Imports in a fixed order, in groups like rustfmt.toml's group_imports (packages, then the
+  // app's own modules), so imports two branches add land in predictable places. Imports for their
+  // side effects (main.tsx's index.css) stay last, after the modules that import their own CSS, so
+  // the cascade keeps its order.
+  "sortImports": {
+    "groups": [
+      "builtin",
+      "external",
+      ["internal", "subpath", "parent", "sibling", "index"],
+      "unknown",
+      "side_effect_style",
+      "side_effect",
+      "style",
+    ],
+  },
+  // svgedit is a git submodule; src/local/pkg is built by `cargo xtask build-wasm`.
+  "ignorePatterns": ["**/*.md", "svgedit/", "src/local/pkg/"],
+}

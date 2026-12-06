@@ -5,7 +5,7 @@
 //!    `spares_core`'s own tests and the server and CLI without the `language-tools` feature,
 //!    which the workspace's tests turn on.
 //! 2. `spares_wasm`, checked for `wasm32-unknown-unknown`.
-//! 3. The web app's unit tests, eslint and `tsc -b`.
+//! 3. The web app's unit tests, eslint, its formatting (oxfmt) and `tsc -b`.
 //! 4. The end-to-end tests, unless `--no-e2e`: `bun run build`, the browser's Markdown rendering
 //!    against the server's (`pandocWasm.test.ts`), then `bun run e2e`, `e2e/language_tools.ts` and
 //!    `e2e/anki_import.ts` in each browser of `--browsers` (Chromium by default;
@@ -172,7 +172,7 @@ fn rust_checks(runner: &Runner) -> Result<()> {
     Ok(())
 }
 
-/// The web app's dependencies, unit tests, lint and types
+/// The web app's dependencies, unit tests, lint, formatting and types
 fn web_checks(runner: &Runner) -> Result<()> {
     runner.run(
         "Web app: install",
@@ -182,6 +182,12 @@ fn web_checks(runner: &Runner) -> Result<()> {
     )?;
     runner.run("Web app: unit tests", FRONTEND, "bun", &["run", "test"])?;
     runner.run("Web app: lint", FRONTEND, "bun", &["run", "lint"])?;
+    runner.run(
+        "Web app: formatting",
+        FRONTEND,
+        "bun",
+        &["run", "fmt:check"],
+    )?;
     runner.run("Web app: tsc", FRONTEND, "npx", &["tsc", "-b"])?;
     Ok(())
 }
