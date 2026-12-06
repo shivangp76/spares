@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { useMediaQuery } from './useMediaQuery';
+import { useCallback, useEffect, useRef } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+
+import { useMediaQuery } from "./useMediaQuery";
 
 /**
  * For pages with a list beside a detail panel. On phones the open detail replaces the list
@@ -11,7 +12,7 @@ import { useMediaQuery } from './useMediaQuery';
  * the detail's Back and close buttons should call instead of `close`.
  */
 export function useDetailView(open: boolean, close: () => void) {
-  const isNarrow = useMediaQuery('(max-width: 768px)');
+  const isNarrow = useMediaQuery("(max-width: 768px)");
   const location = useLocation();
   const navigate = useNavigate();
   const inHistory = (location.state as { detail?: boolean } | null)?.detail === true;
@@ -19,7 +20,9 @@ export function useDetailView(open: boolean, close: () => void) {
   const pushed = useRef(false);
   const listScroll = useRef(0);
   const closeRef = useRef(close);
-  useEffect(() => { closeRef.current = close; });
+  useEffect(() => {
+    closeRef.current = close;
+  });
 
   useEffect(() => {
     if (pushed.current && !inHistory) {

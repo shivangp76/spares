@@ -1,20 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import {
-  ApiError,
-  getQueuePositions,
-  getTagByName,
-  isNetworkError,
-} from "../api/client";
-import SearchInput, { type SearchInputError } from "./SearchInput";
+
+import { ApiError, getQueuePositions, getTagByName, isNetworkError } from "../api/client";
+import { useCardStates } from "../hooks/useCardStates";
 import type {
   NotShownReason,
   QueueCard,
   QueuePositionResponse,
   ReviewFilter,
 } from "../types/spares";
-import { useCardStates } from "../hooks/useCardStates";
 import { errorMessage, formatNoteId, td, th } from "../utils";
+import SearchInput, { type SearchInputError } from "./SearchInput";
 
 /** The start of a note's text, cut to the column like the notes list's Data column. */
 const dataTd: React.CSSProperties = {
@@ -37,12 +33,8 @@ function reasonLabel(reason: NotShownReason): string {
   if (reason === "NotDue") return "Not due";
   if (reason === "WaitingOnLinkedNote") return "Waits on a linked note";
   const [kind, { preset }] =
-    "NewLimit" in reason
-      ? ["New", reason.NewLimit]
-      : ["Review", reason.ReviewLimit];
-  return preset === null
-    ? `${kind} card limit`
-    : `${kind} card limit of ${preset}`;
+    "NewLimit" in reason ? ["New", reason.NewLimit] : ["Review", reason.ReviewLimit];
+  return preset === null ? `${kind} card limit` : `${kind} card limit of ${preset}`;
 }
 
 const time = (iso: string) =>
@@ -89,8 +81,7 @@ export function QueuePositionList({
       })),
     },
     {
-      heading:
-        "Held back by the learn ahead limit, shown once nothing else is left",
+      heading: "Held back by the learn ahead limit, shown once nothing else is left",
       firstHeading: "Shown from",
       rows: response.held_back.map((c) => ({
         key: `h${c.card_id}`,
@@ -113,24 +104,23 @@ export function QueuePositionList({
   const shown = response.positions.length;
   const listed = lookingUp ? response.matching : response.total;
   const summary =
-    `${response.total} card${response.total === 1 ? "" : "s"} in this review` +
-    (lookingUp
-      ? `. ${response.matching} match${response.matching === 1 ? "es" : ""}`
-      : "") +
-    (shown < listed ? `. The first ${shown}:` : ".");
+    `${response.total} card${response.total === 1 ? "" : "s"} in this review`
+    + (lookingUp ? `. ${response.matching} match${response.matching === 1 ? "es" : ""}` : "")
+    + (shown < listed ? `. The first ${shown}:` : ".");
   return (
     <div style={{ fontSize: 14 }}>
       <style>{`
         .queue-row:hover { background-color: var(--hover); }
         .queue-row-current { background-color: var(--selected) !important; }
       `}</style>
-      <div style={{ marginBottom: 8, color: "var(--text-secondary)" }}>
-        {summary}
-      </div>
+      <div style={{ marginBottom: 8, color: "var(--text-secondary)" }}>{summary}</div>
       {sections
         .filter((s) => s.rows.length > 0)
         .map((section) => (
-          <div key={section.firstHeading} style={{ marginBottom: 12 }}>
+          <div
+            key={section.firstHeading}
+            style={{ marginBottom: 12 }}
+          >
             {section.heading && (
               <div
                 style={{
@@ -149,7 +139,10 @@ export function QueuePositionList({
                     <th style={th}>{section.firstHeading}</th>
                     <th style={th}>Note</th>
                     <th style={th}>Data</th>
-                    <th style={th} className="hide-narrow">
+                    <th
+                      style={th}
+                      className="hide-narrow"
+                    >
                       Card
                     </th>
                     <th style={th}>State</th>
@@ -166,11 +159,7 @@ export function QueuePositionList({
                         cursor: "pointer",
                         color: muted ? "var(--text-secondary)" : undefined,
                       }}
-                      title={
-                        card.card_id === currentCardId
-                          ? "The card shown now"
-                          : undefined
-                      }
+                      title={card.card_id === currentCardId ? "The card shown now" : undefined}
                     >
                       <td style={{ ...td, whiteSpace: "nowrap" }}>{first}</td>
                       <td style={td}>{formatNoteId(card.note_id)}</td>
@@ -181,13 +170,14 @@ export function QueuePositionList({
                       >
                         <span>{card.note_preview}</span>
                       </td>
-                      <td style={td} className="hide-narrow">
+                      <td
+                        style={td}
+                        className="hide-narrow"
+                      >
                         {card.card_order}
                       </td>
                       <td style={td}>{stateName(card.card_state)}</td>
-                      <td style={{ ...td, whiteSpace: "nowrap" }}>
-                        {time(card.due)}
-                      </td>
+                      <td style={{ ...td, whiteSpace: "nowrap" }}>{time(card.due)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -197,15 +187,13 @@ export function QueuePositionList({
         ))}
       {response.not_shown_total > response.not_shown.length && (
         <div className="hint">
-          And {response.not_shown_total - response.not_shown.length} more not
-          shown today.
+          And {response.not_shown_total - response.not_shown.length} more not shown today.
         </div>
       )}
       {response.not_in_review > 0 && (
         <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 4 }}>
           {response.not_in_review} matching card
-          {response.not_in_review === 1 ? " is" : "s are"} not in this review's
-          filter.
+          {response.not_in_review === 1 ? " is" : "s are"} not in this review's filter.
         </div>
       )}
       <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 8 }}>
@@ -218,23 +206,18 @@ export function QueuePositionList({
 export type FilterMode = "query" | "tagName" | "tagId";
 
 /** The review filter `input` names in `mode`, as Start Review resolves it, or `null` for all due cards. */
-async function resolveFilter(
-  mode: FilterMode,
-  input: string,
-): Promise<ReviewFilter | null> {
+async function resolveFilter(mode: FilterMode, input: string): Promise<ReviewFilter | null> {
   if (!input) return null;
   // The server looks a query with `limit` up in today's snapshot of it
   if (mode === "query") return { Query: input };
-  if (mode === "tagName")
-    return { FilteredTag: { tag_id: (await getTagByName(input)).id } };
+  if (mode === "tagName") return { FilteredTag: { tag_id: (await getTagByName(input)).id } };
   const id = Number(input);
   if (!Number.isInteger(id)) throw new Error(`Invalid tag id: ${input}`);
   return { FilteredTag: { tag_id: id } };
 }
 
 /** The review to look in: as typed on the landing view, or as a session resolved it. */
-export type QueueFilter =
-  { mode: FilterMode; input: string } | { resolved: ReviewFilter | null };
+export type QueueFilter = { mode: FilterMode; input: string } | { resolved: ReviewFilter | null };
 
 type Lookup =
   | { kind: "idle" }
@@ -273,9 +256,7 @@ export default function FindInQueue({
   const [searchParams, setSearchParams] = useSearchParams();
   const [match, setMatch] = useState(() => searchParams.get("match") ?? "");
   // The match query that was looked up, which the box and `?match=` follow
-  const [submitted, setSubmitted] = useState(
-    () => searchParams.get("match") ?? "",
-  );
+  const [submitted, setSubmitted] = useState(() => searchParams.get("match") ?? "");
   const [lookup, setLookup] = useState<Lookup>({ kind: "loading" });
   const [matchError, setMatchError] = useState<SearchInputError | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -325,9 +306,7 @@ export default function FindInQueue({
         }
         // The filter can be a query too, so only an error in the match query is marked in its box
         const inMatch = e instanceof ApiError && e.queryField === "match_query";
-        setMatchError(
-          inMatch && e.span ? { query: submitted, span: e.span } : null,
-        );
+        setMatchError(inMatch && e.span ? { query: submitted, span: e.span } : null);
         setLookup({ kind: "error", message: errorMessage(e) });
       }
     }, LOOKUP_DELAY_MS);
@@ -396,7 +375,10 @@ export default function FindInQueue({
         </button>
       </div>
       {lookup.kind === "loading" && (
-        <div className="loading-delayed" style={{ fontSize: 13 }}>
+        <div
+          className="loading-delayed"
+          style={{ fontSize: 13 }}
+        >
           Looking up the queue…
         </div>
       )}
@@ -468,17 +450,18 @@ export function QueueOrder({
   }, [query]);
   if (lookup.kind === "loading" || lookup.kind === "idle")
     return <div className="loading-delayed">Loading…</div>;
-  if (lookup.kind === "offline")
-    return <div className="hint">Queue order needs the server.</div>;
+  if (lookup.kind === "offline") return <div className="hint">Queue order needs the server.</div>;
   if (lookup.kind === "error")
     return (
-      <pre
-        style={{ color: "var(--error)", marginTop: 0, whiteSpace: "pre-wrap" }}
-      >
+      <pre style={{ color: "var(--error)", marginTop: 0, whiteSpace: "pre-wrap" }}>
         {lookup.message}
       </pre>
     );
   return (
-    <QueuePositionList response={lookup.response} onOpen={onOpen} lookingUp />
+    <QueuePositionList
+      response={lookup.response}
+      onOpen={onOpen}
+      lookingUp
+    />
   );
 }

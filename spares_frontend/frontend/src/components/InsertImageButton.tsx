@@ -1,5 +1,6 @@
-import { useRef } from "react";
 import type { EditorView } from "@uiw/react-codemirror";
+import { useRef } from "react";
+
 import { insertImageFiles } from "../imageUpload";
 
 /**

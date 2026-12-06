@@ -1,10 +1,6 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState } from "react";
-import {
-  resolveSelection,
-  selectedCount,
-  type IdsOrQuery,
-  type RowSelection,
-} from "../selection";
+
+import { resolveSelection, selectedCount, type IdsOrQuery, type RowSelection } from "../selection";
 import { errorMessage } from "../utils";
 import ActionResult, { type ActionOutcome } from "./ActionResult";
 
@@ -38,11 +34,7 @@ export interface BulkAction {
    * Runs the action on `selector`, which has `count` rows. `value` holds the tags asked for, or the
    * one value typed or chosen.
    */
-  run: (
-    selector: IdsOrQuery,
-    value: string[],
-    count: number,
-  ) => Promise<ActionOutcome>;
+  run: (selector: IdsOrQuery, value: string[], count: number) => Promise<ActionOutcome>;
 }
 
 const input: React.CSSProperties = {
@@ -152,19 +144,23 @@ function TagsInput({
             setText("");
           } else onSubmit(tags);
         }}
-        placeholder={
-          tags.length ? "Another tag, or Enter to apply" : "Tag, then Enter"
-        }
+        placeholder={tags.length ? "Another tag, or Enter to apply" : "Tag, then Enter"}
         style={{ ...input, minWidth: 160 }}
       />
       <datalist id={listId}>
         {suggestions
           .filter((s) => !tags.includes(s))
           .map((s) => (
-            <option key={s} value={s} />
+            <option
+              key={s}
+              value={s}
+            />
           ))}
       </datalist>
-      <button onClick={() => onSubmit(withTyped())} style={small}>
+      <button
+        onClick={() => onSubmit(withTyped())}
+        style={small}
+      >
         Apply
       </button>
     </>
@@ -237,23 +233,17 @@ export default function BulkActionBar({
       void run(action, []);
       return;
     }
-    const text =
-      action.input.kind === "choice" ? (action.input.initial ?? "") : "";
+    const text = action.input.kind === "choice" ? (action.input.initial ?? "") : "";
     setPending({ action, tags: [], text, suggestions: [], options: [] });
     if (action.input.kind === "tags") {
       action.input.suggestions().then(
         (suggestions) =>
-          setPending((prev) =>
-            prev?.action === action ? { ...prev, suggestions } : prev,
-          ),
+          setPending((prev) => (prev?.action === action ? { ...prev, suggestions } : prev)),
         (e: unknown) => setError(errorMessage(e)),
       );
     } else if (action.input.kind === "choice") {
       action.input.options().then(
-        (options) =>
-          setPending((prev) =>
-            prev?.action === action ? { ...prev, options } : prev,
-          ),
+        (options) => setPending((prev) => (prev?.action === action ? { ...prev, options } : prev)),
         (e: unknown) => setError(errorMessage(e)),
       );
     }
@@ -287,8 +277,7 @@ export default function BulkActionBar({
     }
   }
 
-  const wholeSearch =
-    query !== null && selection.all && selection.ids.size === 0;
+  const wholeSearch = query !== null && selection.all && selection.ids.size === 0;
   const disabled = (action: BulkAction) =>
     busy || count === 0 || (action.wholeSearch && !wholeSearch);
 
@@ -326,12 +315,18 @@ export default function BulkActionBar({
       >
         <span style={{ color: "var(--text-secondary)" }}>{scope}</span>
         {query !== null && !wholeSearch && (
-          <button onClick={onSelectAll} style={small}>
+          <button
+            onClick={onSelectAll}
+            style={small}
+          >
             Select all found
           </button>
         )}
         {count > 0 && (
-          <button onClick={onSelectNone} style={small}>
+          <button
+            onClick={onSelectNone}
+            style={small}
+          >
             Select none
           </button>
         )}
@@ -366,9 +361,7 @@ export default function BulkActionBar({
               style={{
                 ...small,
                 ...(action.danger ? { color: "var(--danger)" } : {}),
-                ...(pending?.action === action
-                  ? { background: "var(--selected)" }
-                  : {}),
+                ...(pending?.action === action ? { background: "var(--selected)" } : {}),
               }}
             >
               {action.label}
@@ -404,16 +397,20 @@ export default function BulkActionBar({
               <select
                 value={pending.text}
                 autoFocus
-                onChange={(e) =>
-                  setPending({ ...pending, text: e.target.value })
-                }
+                onChange={(e) => setPending({ ...pending, text: e.target.value })}
                 style={input}
               >
-                <option value="" disabled>
+                <option
+                  value=""
+                  disabled
+                >
                   Choose…
                 </option>
                 {pending.options.map((o) => (
-                  <option key={o.value} value={o.value}>
+                  <option
+                    key={o.value}
+                    value={o.value}
+                  >
                     {o.label}
                   </option>
                 ))}
@@ -438,12 +435,9 @@ export default function BulkActionBar({
                 }
                 value={pending.text}
                 autoFocus
-                onChange={(e) =>
-                  setPending({ ...pending, text: e.target.value })
-                }
+                onChange={(e) => setPending({ ...pending, text: e.target.value })}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter")
-                    void run(pending.action, [pending.text]);
+                  if (e.key === "Enter") void run(pending.action, [pending.text]);
                 }}
                 {...(pending.action.input.kind === "number"
                   ? {
@@ -466,17 +460,16 @@ export default function BulkActionBar({
               </button>
             </>
           )}
-          <button onClick={() => setPending(null)} style={small}>
+          <button
+            onClick={() => setPending(null)}
+            style={small}
+          >
             Cancel
           </button>
         </div>
       )}
 
-      {busy && (
-        <div style={{ marginTop: 8, color: "var(--text-secondary)" }}>
-          Working…
-        </div>
-      )}
+      {busy && <div style={{ marginTop: 8, color: "var(--text-secondary)" }}>Working…</div>}
       {error && (
         <pre
           style={{

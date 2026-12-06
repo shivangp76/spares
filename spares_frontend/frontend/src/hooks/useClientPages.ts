@@ -1,12 +1,17 @@
-import { useState } from 'react';
-import type { PageSize } from '../preferences';
+import { useState } from "react";
+
+import type { PageSize } from "../preferences";
 
 /**
  * Splits rows that are all loaded at once, as tags and keywords are, into pages, giving the rows of
  * the page shown and what `Pagination` takes. The page is kept within the pages there are, so it
  * stays on the last when rows are removed from it.
  */
-export function useClientPages<T>(rows: T[], pageSizeChoice: PageSize, setPageSizeChoice: (size: PageSize) => void) {
+export function useClientPages<T>(
+  rows: T[],
+  pageSizeChoice: PageSize,
+  setPageSizeChoice: (size: PageSize) => void,
+) {
   const [chosenPage, setChosenPage] = useState(1);
   const pageSize = Number(pageSizeChoice);
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+
 import { clearCaches } from "./api/client";
 
 // Bumped by `dataChanged`, so pages that depend on it fetch what they show again

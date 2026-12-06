@@ -20,8 +20,8 @@ const CLOZE_POSITION = 2 / 3;
  */
 export function clozeScrollDelta(clozes: VerticalSpan[], view: VerticalSpan): number | null {
   if (clozes.length === 0) return null;
-  const top = Math.min(...clozes.map(c => c.top));
-  const bottom = Math.max(...clozes.map(c => c.bottom));
+  const top = Math.min(...clozes.map((c) => c.top));
+  const bottom = Math.max(...clozes.map((c) => c.bottom));
   if (top >= view.top && bottom <= view.bottom) return null;
   const viewHeight = view.bottom - view.top;
   const target = bottom - top <= viewHeight ? { top, bottom } : clozes[0];

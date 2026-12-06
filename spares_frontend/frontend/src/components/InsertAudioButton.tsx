@@ -1,4 +1,5 @@
 import { useState } from "react";
+
 import AudioRecorder from "./AudioRecorder";
 
 /** Opens the audio recorder, and hands over the link to the stored clip to insert into a note. */

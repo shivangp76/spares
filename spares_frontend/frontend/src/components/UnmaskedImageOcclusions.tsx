@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+
 import { fetchUnmaskedImageOcclusion } from "../api/client";
 import type { UnmaskedImageOcclusion } from "../types/spares";
 
@@ -79,17 +80,21 @@ export default function UnmaskedImageOcclusions({
             gap: 16,
           }}
         >
-          <h3 id={titleId} style={{ margin: 0 }}>
+          <h3
+            id={titleId}
+            style={{ margin: 0 }}
+          >
             Without masks
           </h3>
-          <button type="button" onClick={() => dialogRef.current?.close()}>
+          <button
+            type="button"
+            onClick={() => dialogRef.current?.close()}
+          >
             Close <span className="key-hint">(m, Esc)</span>
           </button>
         </div>
         {error && (
-          <div style={{ marginTop: 12, color: "var(--danger)", fontSize: 13 }}>
-            {error}
-          </div>
+          <div style={{ marginTop: 12, color: "var(--danger)", fontSize: 13 }}>{error}</div>
         )}
         {occlusions.map(({ order, caption }) => {
           const shown = parts[order];

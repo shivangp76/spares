@@ -11,8 +11,7 @@ import { useSyncExternalStore } from "react";
 
 /** This page's build, from `<meta name="spares-build">` (see build-id.ts), or null in development. */
 export const PAGE_BUILD: string | null =
-  document.querySelector<HTMLMetaElement>('meta[name="spares-build"]')
-    ?.content || null;
+  document.querySelector<HTMLMetaElement>('meta[name="spares-build"]')?.content || null;
 
 /** What `GET /api/version` answers (see `spares_server::version`). */
 export interface ServerVersion {
@@ -56,10 +55,7 @@ export async function checkVersion(): Promise<ServerVersion | null> {
 /** Checks now, whenever the page is shown or back online, and every so often. */
 export function startVersionChecks(): void {
   const checkSoon = () => {
-    if (
-      document.visibilityState === "visible" &&
-      Date.now() - lastCheck >= MIN_CHECK_GAP_MS
-    )
+    if (document.visibilityState === "visible" && Date.now() - lastCheck >= MIN_CHECK_GAP_MS)
       void checkVersion();
   };
   void checkVersion();
@@ -102,15 +98,12 @@ export async function reloadToUpdate(): Promise<void> {
     if (registration) {
       await registration.update().catch(() => {});
       const installing = registration.installing;
-      if (installing)
-        await withTimeout(untilInstalled(installing), INSTALL_WAIT_MS);
+      if (installing) await withTimeout(untilInstalled(installing), INSTALL_WAIT_MS);
       if (registration.waiting) {
         const activated = new Promise<void>((resolve) =>
-          navigator.serviceWorker.addEventListener(
-            "controllerchange",
-            () => resolve(),
-            { once: true },
-          ),
+          navigator.serviceWorker.addEventListener("controllerchange", () => resolve(), {
+            once: true,
+          }),
         );
         registration.waiting.postMessage("skipWaiting");
         await withTimeout(activated, ACTIVATE_WAIT_MS);
@@ -132,8 +125,5 @@ function untilInstalled(worker: ServiceWorker): Promise<void> {
 }
 
 function withTimeout(promise: Promise<void>, ms: number): Promise<void> {
-  return Promise.race([
-    promise,
-    new Promise<void>((resolve) => setTimeout(resolve, ms)),
-  ]);
+  return Promise.race([promise, new Promise<void>((resolve) => setTimeout(resolve, ms))]);
 }

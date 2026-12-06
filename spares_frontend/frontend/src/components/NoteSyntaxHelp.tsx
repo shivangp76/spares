@@ -1,4 +1,5 @@
 import { useState } from "react";
+
 import { useParserSyntax } from "../hooks/useParserSyntax";
 import CodeText from "./CodeText";
 import HelpDialog from "./HelpDialog";
@@ -36,9 +37,8 @@ export default function NoteSyntaxButton({
           wide
           intro={
             <>
-              Each example is followed by the cards it makes, with what each
-              asks for after the arrow. Click Insert to put an example at the
-              cursor.
+              Each example is followed by the cards it makes, with what each asks for after the
+              arrow. Click Insert to put an example at the cursor.
               {tips && tips.length > 0 && (
                 <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
                   {tips.map((t) => (
@@ -53,11 +53,12 @@ export default function NoteSyntaxButton({
           {(close) => (
             <>
               {error && <div className="error-text-small">{error}</div>}
-              {!examples && !error && (
-                <div style={{ fontSize: 13 }}>Loading…</div>
-              )}
+              {!examples && !error && <div style={{ fontSize: 13 }}>Loading…</div>}
               {examples?.map((example) => (
-                <section key={example.title} className="syntax-example">
+                <section
+                  key={example.title}
+                  className="syntax-example"
+                >
                   <div
                     style={{
                       display: "flex",
@@ -85,9 +86,7 @@ export default function NoteSyntaxButton({
                   <ol className="syntax-example-cards">
                     {example.cards.map((card, i) => (
                       <li key={i}>
-                        <span className="syntax-example-front">
-                          {card.front}
-                        </span>
+                        <span className="syntax-example-front">{card.front}</span>
                         {card.answers.length > 0 && (
                           <span className="syntax-example-answer">
                             {" "}

@@ -2,13 +2,7 @@
 // `wasm/pandoc.js` runs it: started once, then each conversion through its `convert` export, which
 // takes the options a defaults file has, as JSON. Its files (stdin, stdout, stderr and the
 // warnings) are in memory.
-import {
-  ConsoleStdout,
-  File,
-  OpenFile,
-  PreopenDirectory,
-  WASI,
-} from "@bjorn3/browser_wasi_shim";
+import { ConsoleStdout, File, OpenFile, PreopenDirectory, WASI } from "@bjorn3/browser_wasi_shim";
 
 /** What pandoc printed for one conversion. `warnings` is pandoc's JSON log of them. */
 export interface Converted {
@@ -100,12 +94,8 @@ export async function startPandoc(module: WebAssembly.Module): Promise<Pandoc> {
     [],
     [
       new OpenFile(new File(new Uint8Array(), { readonly: true })),
-      ConsoleStdout.lineBuffered((message) =>
-        console.log(`[pandoc] ${message}`),
-      ),
-      ConsoleStdout.lineBuffered((message) =>
-        console.warn(`[pandoc] ${message}`),
-      ),
+      ConsoleStdout.lineBuffered((message) => console.log(`[pandoc] ${message}`)),
+      ConsoleStdout.lineBuffered((message) => console.warn(`[pandoc] ${message}`)),
       new PreopenDirectory("/", files),
     ],
     { debug: false },

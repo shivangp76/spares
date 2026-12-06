@@ -1,4 +1,5 @@
 import { useState } from "react";
+
 import ImageOcclusionEditor from "./ImageOcclusionEditor";
 
 /** Opens the image occlusion editor, and hands over the stored image occlusion's block to insert into a note. */

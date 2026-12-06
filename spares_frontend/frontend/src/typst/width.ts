@@ -1,7 +1,7 @@
 // The width a Typst source is shown at is passed to it as `sys.inputs.at("spares-width")`, in CSS
 // pixels, so templates can lay out pages to fit the screen.
-const WIDTH_INPUT = 'spares-width';
-const REVIEW_WIDTH_KEY = 'spares_review_typst_width';
+const WIDTH_INPUT = "spares-width";
+const REVIEW_WIDTH_KEY = "spares_review_typst_width";
 
 /** The inputs for a source shown `width` CSS pixels wide. */
 export function widthInputs(width: number): Record<string, string> {

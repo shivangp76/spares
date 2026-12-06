@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+
 import { explainQuery, getSearchExamples } from "../api/client";
 import type { QueryExample, SearchField } from "../types/spares";
 import { errorMessage } from "../utils";
@@ -6,13 +7,7 @@ import CodeText from "./CodeText";
 import HelpDialog from "./HelpDialog";
 
 /** How the query in the box parses and the SQL it runs, as `spares note search --explain` prints them. */
-function Explain({
-  query,
-  items,
-}: {
-  query: string;
-  items: "Notes" | "Cards";
-}) {
+function Explain({ query, items }: { query: string; items: "Notes" | "Cards" }) {
   const [explanation, setExplanation] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,11 +37,7 @@ function Explain({
         {busy ? "Explaining…" : "Explain this query"}
       </button>{" "}
       <code>{query}</code>
-      {error && (
-        <div style={{ color: "var(--error)", whiteSpace: "pre-wrap" }}>
-          {error}
-        </div>
-      )}
+      {error && <div style={{ color: "var(--error)", whiteSpace: "pre-wrap" }}>{error}</div>}
       {explanation && (
         <pre
           style={{
@@ -98,10 +89,7 @@ export default function SearchHelp({
     else sections.push([example.section, [example]]);
   }
   if (fields.length > 0)
-    sections.push([
-      "Fields",
-      fields.map((f) => ({ query: f.example, about: f.about })),
-    ]);
+    sections.push(["Fields", fields.map((f) => ({ query: f.example, about: f.about }))]);
 
   return (
     <HelpDialog
@@ -109,10 +97,12 @@ export default function SearchHelp({
       wide
       intro={
         <>
-          Tab completes fields and tags. Click a query to put it in the search
-          box.
+          Tab completes fields and tags. Click a query to put it in the search box.
           {error && <div className="error-text">{error}</div>}
-          <Explain query={query} items={items} />
+          <Explain
+            query={query}
+            items={items}
+          />
         </>
       }
       onClose={onClose}

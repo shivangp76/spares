@@ -1,10 +1,6 @@
 import { useState } from "react";
-import {
-  isOutdated,
-  PAGE_BUILD,
-  reloadToUpdate,
-  useServerVersion,
-} from "../version";
+
+import { isOutdated, PAGE_BUILD, reloadToUpdate, useServerVersion } from "../version";
 
 /** Offers a reload once the server serves a newer build of the app than this page's (see src/version.ts). */
 export default function UpdateIndicator() {

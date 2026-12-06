@@ -57,7 +57,10 @@ export default function AudioBar({
         );
       })}
       {items.length > 0 && (
-        <button onClick={() => player.play(items)} style={button}>
+        <button
+          onClick={() => player.play(items)}
+          style={button}
+        >
           Replay <span className="key-hint">(r)</span>
         </button>
       )}

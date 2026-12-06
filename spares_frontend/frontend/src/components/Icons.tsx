@@ -1,16 +1,16 @@
 /** Inline icons sized to the surrounding text and drawn in its color, for placing before a button label. */
 
 const iconProps = {
-  width: '1em',
-  height: '1em',
-  viewBox: '0 0 24 24',
-  fill: 'none',
-  stroke: 'currentColor',
+  width: "1em",
+  height: "1em",
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
   strokeWidth: 2,
-  strokeLinecap: 'round',
-  strokeLinejoin: 'round',
-  'aria-hidden': true,
-  style: { verticalAlign: '-0.125em', marginRight: '0.35em' },
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+  "aria-hidden": true,
+  style: { verticalAlign: "-0.125em", marginRight: "0.35em" },
 } as const;
 
 export function UndoIcon() {

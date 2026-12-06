@@ -1,4 +1,5 @@
 import { useState } from "react";
+
 import type { useSavedSearches } from "../hooks/useSavedSearches";
 import type { SavedSearch } from "../types/spares";
 import { UndoIcon } from "./Icons";
@@ -44,7 +45,10 @@ export default function SavedSearches({
             <UndoIcon />
             Undo
           </button>
-          <button className="button-small" onClick={() => setDeleted(null)}>
+          <button
+            className="button-small"
+            onClick={() => setDeleted(null)}
+          >
             Dismiss
           </button>
         </div>

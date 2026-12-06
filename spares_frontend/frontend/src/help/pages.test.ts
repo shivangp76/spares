@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+
 import {
   LOGIN_DOCS,
   MANUAL_PAGES,
@@ -17,22 +18,18 @@ const MANUAL = join(import.meta.dir, "../manual");
 function anchors(file: string): string[] {
   const text = readFileSync(join(MANUAL, file), "utf8");
   const withoutCode = text.replace(/^```[\s\S]*?^```/gm, "");
-  return [...withoutCode.matchAll(/^#+\s+(.*)$/gm)].map((m) =>
-    headingAnchor(m[1]),
-  );
+  return [...withoutCode.matchAll(/^#+\s+(.*)$/gm)].map((m) => headingAnchor(m[1]));
 }
 
 /** The fields a query can use, from the table the server lists them from. */
 const FIELDS = [
-  ...readFileSync(
-    join(ROOT, "spares_core/src/search/evaluator.rs"),
-    "utf8",
-  ).matchAll(/^\s*doc\("([^"]+)",/gm),
+  ...readFileSync(join(ROOT, "spares_core/src/search/evaluator.rs"), "utf8").matchAll(
+    /^\s*doc\("([^"]+)",/gm,
+  ),
 ].map((m) => m[1]);
 
 /** The code in a text, as written between backticks. */
-const code = (text: string) =>
-  [...text.matchAll(/`([^`]*)`/g)].map((m) => m[1]);
+const code = (text: string) => [...text.matchAll(/`([^`]*)`/g)].map((m) => m[1]);
 
 test("the manual has every linked section", () => {
   const links: [string, DocLink][] = [
@@ -47,9 +44,7 @@ test("the manual has every linked section", () => {
       `${path}: ${link.file}`,
     ).toContain(link.file);
     if (link.heading)
-      expect(anchors(link.file), `${path}: ${link.heading}`).toContain(
-        headingAnchor(link.heading),
-      );
+      expect(anchors(link.file), `${path}: ${link.heading}`).toContain(headingAnchor(link.heading));
   }
 });
 
@@ -99,15 +94,10 @@ test("the queries in the help use fields that exist", () => {
 
 test("the modules the help names exist", () => {
   for (const [path, help] of Object.entries(PAGE_HELP)) {
-    for (const span of help.about
-      .flatMap(code)
-      .filter((s) => s.includes("::"))) {
+    for (const span of help.about.flatMap(code).filter((s) => s.includes("::"))) {
       const [crate, ...modules] = span.split("::");
       const dir = join(ROOT, crate, "src", ...modules);
-      expect(
-        existsSync(dir) || existsSync(`${dir}.rs`),
-        `${path}: ${span}`,
-      ).toBe(true);
+      expect(existsSync(dir) || existsSync(`${dir}.rs`), `${path}: ${span}`).toBe(true);
     }
   }
 });
@@ -151,8 +141,6 @@ test("the environment variables the pages name are ones the server reads", () =>
 });
 
 test("headingAnchor", () => {
-  expect(headingAnchor("Creating a parser (optional)")).toBe(
-    "creating-a-parser-optional",
-  );
+  expect(headingAnchor("Creating a parser (optional)")).toBe("creating-a-parser-optional");
   expect(headingAnchor("Note vs Card")).toBe("note-vs-card");
 });

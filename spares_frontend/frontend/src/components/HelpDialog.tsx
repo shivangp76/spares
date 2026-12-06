@@ -1,11 +1,17 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 /**
  * A modal popup with a title, a Close button and an optional intro, closed by Esc, the button or a
  * click on the backdrop. `children` can be a function, given a `close` that closes the popup (as
  * after a pick).
  */
-export default function HelpDialog({ title, intro, wide, onClose, children }: {
+export default function HelpDialog({
+  title,
+  intro,
+  wide,
+  onClose,
+  children,
+}: {
   title: string;
   intro?: ReactNode;
   /** For tables of examples, which need more room than a list of keys. */
@@ -30,19 +36,38 @@ export default function HelpDialog({ title, intro, wide, onClose, children }: {
   return (
     <dialog
       ref={dialogRef}
-      className={wide ? 'help-dialog wide' : 'help-dialog'}
+      className={wide ? "help-dialog wide" : "help-dialog"}
       aria-labelledby={titleId}
       onClose={onClose}
       // The dialog itself is only hit by a click on the backdrop, as its content fills it
-      onClick={e => { if (e.target === e.currentTarget) close(); }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
     >
       <div className="help-dialog-content">
-        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 16 }}>
-          <h3 id={titleId} style={{ margin: 0 }}>{title}</h3>
-          <button type="button" onClick={close}>Close <span className="key-hint">(Esc)</span></button>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "baseline",
+            justifyContent: "space-between",
+            gap: 16,
+          }}
+        >
+          <h3
+            id={titleId}
+            style={{ margin: 0 }}
+          >
+            {title}
+          </h3>
+          <button
+            type="button"
+            onClick={close}
+          >
+            Close <span className="key-hint">(Esc)</span>
+          </button>
         </div>
         {intro && <div className="help-dialog-intro">{intro}</div>}
-        {typeof children === 'function' ? children(close) : children}
+        {typeof children === "function" ? children(close) : children}
       </div>
     </dialog>
   );

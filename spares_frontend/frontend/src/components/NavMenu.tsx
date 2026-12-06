@@ -61,10 +61,7 @@ export default function NavMenu({
     const width = menu.current?.offsetWidth ?? 0;
     const wanted = align === "right" ? rect.right - width : rect.left;
     // Kept on screen, as a button scrolled partly out of the phone navbar's row would put it off
-    const left = Math.max(
-      8,
-      Math.min(wanted, document.documentElement.clientWidth - width - 8),
-    );
+    const left = Math.max(8, Math.min(wanted, document.documentElement.clientWidth - width - 8));
     setPosition({ top: rect.bottom + 4, left });
   }, [open, align]);
 
@@ -72,8 +69,7 @@ export default function NavMenu({
     if (!open) return;
     function onPointerDown(e: PointerEvent) {
       const target = e.target as Node;
-      if (!menu.current?.contains(target) && !button.current?.contains(target))
-        setOpen(false);
+      if (!menu.current?.contains(target) && !button.current?.contains(target)) setOpen(false);
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
@@ -87,9 +83,7 @@ export default function NavMenu({
     window.addEventListener("keydown", onKeyDown, { capture: true });
     window.addEventListener("resize", close);
     window.addEventListener("scroll", close, { capture: true, passive: true });
-    menu.current
-      ?.querySelector<HTMLElement>(".nav-menu-item:not(:disabled)")
-      ?.focus();
+    menu.current?.querySelector<HTMLElement>(".nav-menu-item:not(:disabled)")?.focus();
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown, { capture: true });
@@ -103,15 +97,11 @@ export default function NavMenu({
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
     const items = [
-      ...(menu.current?.querySelectorAll<HTMLElement>(
-        ".nav-menu-item:not(:disabled)",
-      ) ?? []),
+      ...(menu.current?.querySelectorAll<HTMLElement>(".nav-menu-item:not(:disabled)") ?? []),
     ];
     const at = items.indexOf(document.activeElement as HTMLElement);
     const next =
-      e.key === "ArrowDown"
-        ? (at + 1) % items.length
-        : (at - 1 + items.length) % items.length;
+      e.key === "ArrowDown" ? (at + 1) % items.length : (at - 1 + items.length) % items.length;
     items[next]?.focus();
   }
 
@@ -131,8 +121,8 @@ export default function NavMenu({
         <Caret />
       </button>
       {/* In <body>, not the navbar's row, which focusing an item would scroll (closing the menu) */}
-      {open &&
-        createPortal(
+      {open
+        && createPortal(
           <div
             ref={menu}
             id={id}
@@ -142,8 +132,7 @@ export default function NavMenu({
             onKeyDown={onMenuKeyDown}
             // Picking an item closes the menu; its own click handler runs first
             onClick={(e) => {
-              if ((e.target as HTMLElement).closest(".nav-menu-item"))
-                setOpen(false);
+              if ((e.target as HTMLElement).closest(".nav-menu-item")) setOpen(false);
             }}
           >
             {children}

@@ -57,7 +57,7 @@ export function selectedCount(selection: RowSelection, total: number): number {
 
 /** The ids of `rows` from index `from` to `to`, either way round, for a shift-click. */
 export function rangeIds(rows: { id: number }[], from: number, to: number): number[] {
-  return rows.slice(Math.min(from, to), Math.max(from, to) + 1).map(r => r.id);
+  return rows.slice(Math.min(from, to), Math.max(from, to) + 1).map((r) => r.id);
 }
 
 /**
@@ -70,7 +70,7 @@ export async function resolveSelection(
   search: (query: string) => Promise<number[]>,
 ): Promise<IdsOrQuery> {
   if (!selection.all) return { Ids: [...selection.ids] };
-  if (query === null) throw new Error('Every row is selected, but there is no search');
+  if (query === null) throw new Error("Every row is selected, but there is no search");
   if (selection.ids.size === 0) return { Query: query };
-  return { Ids: (await search(query)).filter(id => !selection.ids.has(id)) };
+  return { Ids: (await search(query)).filter((id) => !selection.ids.has(id)) };
 }

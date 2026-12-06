@@ -1,4 +1,5 @@
 import { useState } from "react";
+
 import {
   ApiError,
   forgetCard,
@@ -23,8 +24,7 @@ type SelectorMode = "query" | "ids";
 /** The boxes a query is typed in. */
 type QueryBox = "unbury" | "forget" | "edit";
 // `''` leaves the special state unchanged, `'None'` clears it
-type SpecialStateChoice =
-  "" | "None" | Exclude<SpecialStateUpdate, "BuriedUntilLaterToday">;
+type SpecialStateChoice = "" | "None" | Exclude<SpecialStateUpdate, "BuriedUntilLaterToday">;
 
 const input: React.CSSProperties = {
   padding: "6px 10px",
@@ -52,8 +52,7 @@ function parseIds(value: string): number[] {
   const parts = value.split(/[\s,]+/).filter(Boolean);
   const ids = parts.map(Number);
   const invalid = parts.filter((_, i) => !Number.isInteger(ids[i]));
-  if (invalid.length)
-    throw new Error(`Invalid card id(s): ${invalid.join(", ")}`);
+  if (invalid.length) throw new Error(`Invalid card id(s): ${invalid.join(", ")}`);
   if (!ids.length) throw new Error("No card ids given");
   return ids;
 }
@@ -112,10 +111,7 @@ function SelectorInput({
 }
 
 /** Resolves a selector to card ids, searching when it is a query. */
-async function resolveCardIds(
-  mode: SelectorMode,
-  value: string,
-): Promise<number[]> {
+async function resolveCardIds(mode: SelectorMode, value: string): Promise<number[]> {
   if (mode === "ids") return parseIds(value);
   if (!value.trim()) throw new Error("No query given");
   return (await searchCards(value.trim())).map((c) => c.id);
@@ -137,9 +133,7 @@ export default function CardTools({
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A query that can't be searched, marked in the box it was typed in
-  const [queryError, setQueryError] = useState<
-    (SearchInputError & { box: QueryBox }) | null
-  >(null);
+  const [queryError, setQueryError] = useState<(SearchInputError & { box: QueryBox }) | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [unburyQuery, setUnburyQuery] = useState("");
@@ -167,12 +161,10 @@ export default function CardTools({
     setQueryError(null);
     try {
       const result = await action();
-      if (result)
-        setOutcome((prev) => ({ seq: (prev?.seq ?? 0) + 1, outcome: result }));
+      if (result) setOutcome((prev) => ({ seq: (prev?.seq ?? 0) + 1, outcome: result }));
     } catch (e) {
       setError(errorMessage(e));
-      if (box && e instanceof ApiError && e.span)
-        setQueryError({ ...box, span: e.span });
+      if (box && e instanceof ApiError && e.span) setQueryError({ ...box, span: e.span });
     } finally {
       setBusy(false);
     }
@@ -185,9 +177,7 @@ export default function CardTools({
         await unburyCards(query);
         // The endpoint doesn't return the event it records, so no Undo is offered
         return {
-          message: query
-            ? `Unburied cards matching \`${query}\`.`
-            : "Unburied all cards.",
+          message: query ? `Unburied cards matching \`${query}\`.` : "Unburied all cards.",
           eventIds: [],
         };
       },
@@ -207,9 +197,7 @@ export default function CardTools({
         }
         return { message: `Forgot ${ids.length} card(s).`, eventIds };
       },
-      forgetMode === "query"
-        ? { box: "forget", query: forgetValue.trim() }
-        : undefined,
+      forgetMode === "query" ? { box: "forget", query: forgetValue.trim() } : undefined,
     );
   }
 
@@ -220,13 +208,10 @@ export default function CardTools({
         if (retention.trim()) {
           const r = Number(retention);
           if (!(r > 0 && r < 1))
-            throw new Error(
-              `Desired retention must be between 0 and 1: ${retention}`,
-            );
+            throw new Error(`Desired retention must be between 0 and 1: ${retention}`);
           req.desired_retention = r;
         }
-        if (specialState)
-          req.special_state = specialState === "None" ? null : specialState;
+        if (specialState) req.special_state = specialState === "None" ? null : specialState;
         if (due) req.due = new Date(due).toISOString();
         const add = splitTags(tagsToAdd);
         const remove = splitTags(tagsToRemove);
@@ -258,9 +243,7 @@ export default function CardTools({
           eventIds: res.event_id === null ? [] : [res.event_id],
         };
       },
-      editMode === "query"
-        ? { box: "edit", query: editValue.trim() }
-        : undefined,
+      editMode === "query" ? { box: "edit", query: editValue.trim() } : undefined,
     );
   }
 
@@ -286,16 +269,17 @@ export default function CardTools({
             style={queryBoxStyle}
             inputStyle={input}
           />
-          <button onClick={unbury} disabled={busy}>
+          <button
+            onClick={unbury}
+            disabled={busy}
+          >
             Unbury
           </button>
         </div>
       </div>
 
       <div style={section}>
-        <div style={sectionLabel}>
-          Forget (reset scheduling, keep review logs)
-        </div>
+        <div style={sectionLabel}>Forget (reset scheduling, keep review logs)</div>
         <div style={row}>
           <SelectorInput
             mode={forgetMode}
@@ -305,7 +289,10 @@ export default function CardTools({
             onEnter={forget}
             error={queryError?.box === "forget" ? queryError : null}
           />
-          <button onClick={forget} disabled={busy}>
+          <button
+            onClick={forget}
+            disabled={busy}
+          >
             Forget
           </button>
         </div>
@@ -341,9 +328,7 @@ export default function CardTools({
             Special state{" "}
             <select
               value={specialState}
-              onChange={(e) =>
-                setSpecialState(e.target.value as SpecialStateChoice)
-              }
+              onChange={(e) => setSpecialState(e.target.value as SpecialStateChoice)}
               style={input}
             >
               <option value="">unchanged</option>
@@ -379,7 +364,10 @@ export default function CardTools({
               style={{ ...input, width: 140 }}
             />
           </label>
-          <button onClick={edit} disabled={busy}>
+          <button
+            onClick={edit}
+            disabled={busy}
+          >
             Apply
           </button>
         </div>
@@ -387,15 +375,16 @@ export default function CardTools({
 
       <div style={section}>
         <div style={{ ...row, justifyContent: "space-between" }}>
-          <div style={{ ...sectionLabel, marginBottom: 0 }}>
-            Leeches (frequently forgotten)
-          </div>
-          <button onClick={loadLeeches} disabled={busy}>
+          <div style={{ ...sectionLabel, marginBottom: 0 }}>Leeches (frequently forgotten)</div>
+          <button
+            onClick={loadLeeches}
+            disabled={busy}
+          >
             {leeches ? "Refresh" : "Load"}
           </button>
         </div>
-        {leeches &&
-          (leeches.length === 0 ? (
+        {leeches
+          && (leeches.length === 0 ? (
             <p
               style={{
                 color: "var(--text-secondary)",
@@ -428,9 +417,7 @@ export default function CardTools({
                   {leeches.map((c, i) => (
                     <tr
                       key={c.id}
-                      onClick={
-                        onOpenCard ? () => onOpenCard(i, leeches) : undefined
-                      }
+                      onClick={onOpenCard ? () => onOpenCard(i, leeches) : undefined}
                       style={onOpenCard ? { cursor: "pointer" } : undefined}
                     >
                       <td style={td}>{c.id}</td>
@@ -458,7 +445,12 @@ export default function CardTools({
           {error}
         </pre>
       )}
-      {outcome && <ActionResult key={outcome.seq} outcome={outcome.outcome} />}
+      {outcome && (
+        <ActionResult
+          key={outcome.seq}
+          outcome={outcome.outcome}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { setColumnWidth, useColumnWidths } from '../preferences';
+import { setColumnWidth, useColumnWidths } from "../preferences";
 
 /** The widths a table's columns were dragged to, kept in this browser, and the styles keeping its
     headers and cells at them. */
@@ -19,9 +19,18 @@ export function useTableWidths(table: string): TableWidths {
       const width = widths[column];
       if (width === undefined) return style;
       // Set on both the header and the cells, as a table widens a column to fit any of them
-      return { ...style, boxSizing: 'border-box', width, minWidth: width, maxWidth: width, overflow: 'hidden', textOverflow: 'ellipsis', overflowWrap: 'anywhere' };
+      return {
+        ...style,
+        boxSizing: "border-box",
+        width,
+        minWidth: width,
+        maxWidth: width,
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        overflowWrap: "anywhere",
+      };
     },
-    width: column => widths[column],
+    width: (column) => widths[column],
     resize: (column, width) => setColumnWidth(table, column, width),
   };
 }

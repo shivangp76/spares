@@ -1,11 +1,8 @@
 import { useEffect, useState } from "react";
-import {
-  getCardReviews,
-  getSchedulerRatings,
-  getSchedulerStates,
-} from "../api/client";
-import type { CardReviewEntry, CardState, Rating } from "../types/spares";
+
+import { getCardReviews, getSchedulerRatings, getSchedulerStates } from "../api/client";
 import { useFieldAbout } from "../hooks/useFieldAbout";
+import type { CardReviewEntry, CardState, Rating } from "../types/spares";
 import { errorMessage, formatDuration, formatInterval, td, th } from "../utils";
 
 const metaLabel: React.CSSProperties = {
@@ -28,12 +25,8 @@ export default function CardInfo({ cardId, version = 0 }: Props) {
     | null
   >(null);
   // Rating and state ids are relative to the scheduler that recorded them
-  const [ratingsByScheduler, setRatingsByScheduler] = useState<
-    Record<string, Rating[]>
-  >({});
-  const [statesByScheduler, setStatesByScheduler] = useState<
-    Record<string, CardState[]>
-  >({});
+  const [ratingsByScheduler, setRatingsByScheduler] = useState<Record<string, Rating[]>>({});
+  const [statesByScheduler, setStatesByScheduler] = useState<Record<string, CardState[]>>({});
   const about = useFieldAbout();
 
   useEffect(() => {
@@ -59,12 +52,10 @@ export default function CardInfo({ cardId, version = 0 }: Props) {
     let cancelled = false;
     for (const name of new Set(entries.map((e) => e.scheduler_name))) {
       getSchedulerRatings(name).then((ratings) => {
-        if (!cancelled)
-          setRatingsByScheduler((prev) => ({ ...prev, [name]: ratings }));
+        if (!cancelled) setRatingsByScheduler((prev) => ({ ...prev, [name]: ratings }));
       }, console.error);
       getSchedulerStates(name).then((states) => {
-        if (!cancelled)
-          setStatesByScheduler((prev) => ({ ...prev, [name]: states }));
+        if (!cancelled) setStatesByScheduler((prev) => ({ ...prev, [name]: states }));
       }, console.error);
     }
     return () => {
@@ -73,35 +64,25 @@ export default function CardInfo({ cardId, version = 0 }: Props) {
   }, [entries]);
 
   if (!current) return <div className="hint">Loading…</div>;
-  if ("error" in current)
-    return <div className="error-text-small">{current.error}</div>;
+  if ("error" in current) return <div className="error-text-small">{current.error}</div>;
   if (current.entries.length === 0)
     return <div className="hint">This card has not been reviewed yet.</div>;
 
   const ratingLabel = (entry: CardReviewEntry) =>
-    ratingsByScheduler[entry.scheduler_name]?.find((r) => r.id === entry.rating)
-      ?.description;
+    ratingsByScheduler[entry.scheduler_name]?.find((r) => r.id === entry.rating)?.description;
   const stateName = (entry: CardReviewEntry) =>
-    statesByScheduler[entry.scheduler_name]?.find(
-      (s) => s.id === entry.previous_state,
-    )?.name ?? entry.previous_state;
+    statesByScheduler[entry.scheduler_name]?.find((s) => s.id === entry.previous_state)?.name
+    ?? entry.previous_state;
   const reviews = current.entries.filter((e) => e.kind === "Review");
   const lapses = reviews.filter((e) => e.lapse).length;
-  const timeTaken = (e: CardReviewEntry) =>
-    (e.recall_duration ?? 0) + (e.rate_duration ?? 0);
+  const timeTaken = (e: CardReviewEntry) => (e.recall_duration ?? 0) + (e.rate_duration ?? 0);
   const totalTime = reviews.reduce((sum, e) => sum + timeTaken(e), 0);
   // Ratings in filtered tags that do not reschedule, counted apart since they left the schedule alone
   const crams = current.entries.filter((e) => e.kind === "Cram");
   const cramTime = crams.reduce((sum, e) => sum + timeTaken(e), 0);
   const date = (iso: string) => new Date(iso).toLocaleString();
   // A postponement or advance, with how far it moved the due date, like `Postpone +3d`
-  const moveLabel = ({
-    previous_due,
-    due,
-  }: {
-    previous_due: number;
-    due: number;
-  }) =>
+  const moveLabel = ({ previous_due, due }: { previous_due: number; due: number }) =>
     due >= previous_due
       ? `Postpone +${formatInterval(due - previous_due)}`
       : `Advance -${formatInterval(previous_due - due)}`;
@@ -162,19 +143,25 @@ export default function CardInfo({ cardId, version = 0 }: Props) {
       </div>
 
       <div style={{ overflowX: "auto" }}>
-        <table
-          style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}
-        >
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead>
             <tr>
               <th style={th}>Date</th>
               <th style={th}>Type</th>
               <th style={th}>Rating</th>
-              <th style={th} className="explained" title={about("c.interval")}>
+              <th
+                style={th}
+                className="explained"
+                title={about("c.interval")}
+              >
                 Interval
               </th>
               <th style={th}>Time</th>
-              <th style={th} className="explained" title={about("c.stability")}>
+              <th
+                style={th}
+                className="explained"
+                title={about("c.stability")}
+              >
                 Stability
               </th>
               <th
@@ -202,33 +189,24 @@ export default function CardInfo({ cardId, version = 0 }: Props) {
                           ? "Filtered"
                           : stateName(e)}
                 </td>
+                <td style={td}>{e.rating === null ? "—" : (ratingLabel(e) ?? e.rating)}</td>
                 <td style={td}>
-                  {e.rating === null ? "—" : (ratingLabel(e) ?? e.rating)}
-                </td>
-                <td style={td}>
-                  {e.scheduled_time === null
-                    ? "—"
-                    : formatInterval(e.scheduled_time)}
+                  {e.scheduled_time === null ? "—" : formatInterval(e.scheduled_time)}
                 </td>
                 <td style={td}>
                   {e.kind === "Forget" || e.kind === "Reschedule"
                     ? "—"
                     : formatDuration(timeTaken(e))}
                 </td>
-                <td style={td}>
-                  {e.stability === null ? "—" : e.stability.toFixed(2)}
-                </td>
-                <td style={td}>
-                  {e.difficulty === null ? "—" : e.difficulty.toFixed(2)}
-                </td>
+                <td style={td}>{e.stability === null ? "—" : e.stability.toFixed(2)}</td>
+                <td style={td}>{e.difficulty === null ? "—" : e.difficulty.toFixed(2)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
-        Stability and difficulty are replayed with the scheduler's current
-        parameters.
+        Stability and difficulty are replayed with the scheduler's current parameters.
       </div>
     </div>
   );

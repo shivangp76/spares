@@ -1,8 +1,9 @@
 import { useState } from "react";
+
 import { describeReverted, redoEvent, undoEvent } from "../api/client";
 import type { EventSummary } from "../types/spares";
-import { RedoIcon, UndoIcon } from "./Icons";
 import { errorMessage } from "../utils";
+import { RedoIcon, UndoIcon } from "./Icons";
 
 export interface ActionOutcome {
   message: string;
@@ -65,18 +66,19 @@ export default function ActionResult({
     }
   }
 
-  const label = undone
-    ? busy
-      ? "Redoing…"
-      : "Redo"
-    : busy
-      ? "Undoing…"
-      : "Undo";
+  const label = undone ? (busy ? "Redoing…" : "Redo") : busy ? "Undoing…" : "Undo";
   return (
-    <div className="status-line" style={{ marginTop: 8 }}>
+    <div
+      className="status-line"
+      style={{ marginTop: 8 }}
+    >
       <span>{outcome.message}</span>
       {eventIds.length > 0 && (
-        <button onClick={revert} disabled={busy} className="button-small">
+        <button
+          onClick={revert}
+          disabled={busy}
+          className="button-small"
+        >
           {undone ? <RedoIcon /> : <UndoIcon />}
           {label}
         </button>

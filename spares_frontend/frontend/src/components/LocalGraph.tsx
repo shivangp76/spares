@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+
 import { getNoteGraph } from "../api/client";
 import { setLocalGraphOpen, useLocalGraphOpen } from "../preferences";
 import type { NoteGraphResponse } from "../types/spares";
@@ -91,7 +92,10 @@ export default function LocalGraph({
                 style={{ fontSize: 13 }}
               >
                 {DEPTHS.map((d) => (
-                  <option key={d} value={d}>
+                  <option
+                    key={d}
+                    value={d}
+                  >
                     {d}
                   </option>
                 ))}
