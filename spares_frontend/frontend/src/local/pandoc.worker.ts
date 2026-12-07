@@ -7,7 +7,7 @@
 import { parse } from "yaml";
 
 import { cardOptions, startPandoc } from "./pandocWasm";
-import { startWeavon } from "./weavonWasm";
+import { startWeavon, unsupported } from "./weavonWasm";
 
 export interface PandocRequest {
   id: number;
@@ -54,9 +54,18 @@ async function load({
   if (converter === "weavon") {
     const weavon = await startWeavon(module);
     version = `Weavon ${weavon.version()}`;
+    let warned = false;
     result = {
-      convert: (options, source) =>
-        weavon.convert(source, options.metadata as Record<string, unknown>),
+      convert(options, source) {
+        const left = unsupported(options);
+        if (left.length > 0 && !warned) {
+          warned = true;
+          console.warn(
+            `Weavon leaves out these options of the web defaults file: ${left.join(", ")}`,
+          );
+        }
+        return weavon.convert(options, source);
+      },
     };
   } else {
     const pandoc = await startPandoc(module);

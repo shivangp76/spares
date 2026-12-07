@@ -71,8 +71,7 @@ const result = {
   }),
   weavon: await bench(readFileSync(versions.wasm), async (module) => {
     const weavon = await startWeavon(module);
-    const metadata = options.metadata as Record<string, unknown>;
-    return (text) => weavon.convert(text, metadata);
+    return (text) => weavon.convert(options, text);
   }),
 };
 writeFileSync(join(EVAL, "wasm-bench.json"), JSON.stringify(result, null, 1));
