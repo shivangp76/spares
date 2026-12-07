@@ -1,28 +1,30 @@
 # Weavon as a replacement for pandoc: to revisit
 
-[Weavon](https://github.com/weavon/weavon) is a Rust rewrite of pandoc 3.13, with a CLI that acts as
+[Weavon](https://github.com/weavon/weavon) is a Rust rewrite of pandoc 3.14, with a CLI that acts as
 `pandoc` and a WebAssembly build. These scripts compare it with pandoc the way spares uses pandoc,
 and write a page to review the differences on.
 
-## Status (2026-12-04, Weavon v0.2.0)
+## Status (2026-12-07, Weavon v0.3.0)
 
-Not a replacement yet. `findings.html` has the details, and the review page shows it with the data.
+It can replace pandoc for spares' renders, against pandoc 3.14. `findings.html` has the details,
+and the review page shows it with the data.
 
-- **Host (PDF and HTML renders):** pandoc stays. PDFs would be identical, but Weavon's `--log` JSON
-  differs from pandoc's in the fields that `render_web_command` reads
-  (`spares_core/src/parsers/impls/markdown/mod.rs`). Cards whose log has any raw block, which
-  includes every note from the default template, or math Weavon can't convert would show their PDF
-  instead of HTML: [weavon#3](https://github.com/weavon/weavon/issues/3).
-- **Math:** 98% of MathML is identical. Open: `<mi>` for operators after `|x|^{n}`
-  ([weavon#4](https://github.com/weavon/weavon/issues/4)), `\mathds`
-  ([weavon#5](https://github.com/weavon/weavon/issues/5)), and `\tag*` (Weavon's own I-MATH-01).
-- **Browser (cards changed on a device):** this is where it pays off. Its module is a ninth of
-  pandoc.wasm's size (1.7 MB against 11.2 MB brotli), and it starts in about 120 ms against 320 ms
-  in Bun. A build with `SPARES_WEAVON_WASM` uses it (see below). Not yet timed on an iPhone.
+- **Host (PDF and HTML renders):** [weavon#3](https://github.com/weavon/weavon/issues/3) is fixed,
+  so `render_web_command` (`spares_core/src/parsers/impls/markdown/mod.rs`) reads its `--log` as
+  pandoc's: the "Breaks spares" tab is empty (53 documents with v0.2.0). The collection's notes give
+  pixel-identical PDFs with the laptop's xelatex defaults file, and spares_core's Markdown tests
+  pass with it as `pandoc`. To use it, put a link named `pandoc` to it first on the server's `PATH`
+  (`compat/pandoc` does this). Neither the laptop nor the VPS does yet. The VPS's pandoc is 3.12.1,
+  so it would also move to 3.14's output.
+- **Math:** 99.2% of MathML is identical. weavon#4, weavon#5 and `\tag*` are fixed. Left, all in
+  OCR'd books: full-width punctuation in math, `\upbeta`, `\fint` and `\underbar`, which pandoc
+  converts and Weavon leaves as TeX (on a host, a card with one shows its PDF).
+- **Browser (cards changed on a device):** its module is a sixth of pandoc.wasm's size (2.2 MB
+  against 13.3 MB brotli), and converts a card about 8 times faster in Bun. Since v0.3.0 its
+  request takes the web defaults file's metadata, variables and writer options. A build with
+  `SPARES_WEAVON_WASM` uses it (see below). Not yet timed on an iPhone.
 
-Revisit when weavon#3–#5 are closed or a new Weavon release is out. Re-run the comparison (below);
-once the review page's "Breaks spares" tab is empty and the math regressions are gone, try it on a
-host by putting `compat/pandoc` first on the `PATH` of a scratch host. Then update this status and
+Re-run the comparison (below) on each Weavon release, and update this status and
 `findings.html`.
 
 ## Running the comparison
@@ -63,10 +65,11 @@ A build with `SPARES_WEAVON_WASM` set to `setup.sh`'s module
 of pandoc.wasm (`pandoc-wasm.ts`, `src/local/weavonWasm.ts`). A device that keeps a copy then
 downloads and uses it. Its worker logs how long the module took to compile and start, and each
 card, at the console's debug level. On an iPhone, Safari's Web Inspector shows them. To compare,
-build without the variable and read the same lines for pandoc.
+build without the variable and read the same lines for pandoc. The module needs Weavon v0.3.0 or
+later, whose request takes `metadata` and the writer options.
 
 `src/local/weavonWasm.test.ts` checks the module against the server's pandoc on the test cards of
-`pandocCards.test.ts`. It runs only with `SPARES_WEAVON_WASM`, comparing with
+`pandocCards.test.ts`, and with a web defaults file. It runs only with `SPARES_WEAVON_WASM`, comparing with
 `SPARES_WEAVON_PANDOC` (best `$WEAVON_EVAL_DIR/base`):
 
 ```sh
