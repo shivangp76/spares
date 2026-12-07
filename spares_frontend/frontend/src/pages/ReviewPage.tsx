@@ -1826,7 +1826,7 @@ export default function ReviewPage() {
       available: cardShown,
     },
     {
-      keys: ["f"],
+      keys: ["t"],
       description: `Tag note to modify later${config ? ` (${config.marked_tag_name})` : ""}`,
       available: cardShown && config !== null,
     },
@@ -1964,7 +1964,7 @@ export default function ReviewPage() {
       n: toggleNewNote,
       N: () => void notesBefore(),
       R: reloadCard,
-      f: markNote,
+      t: markNote,
       a: toggleAutoAdvance,
       q: switchQuery,
       Q: () => setShowFindInQueue((v) => !v),
@@ -3150,7 +3150,7 @@ export default function ReviewPage() {
                   >
                     Tag note
                     {config ? ` (${config.marked_tag_name})` : ""}{" "}
-                    <span className="key-hint">(f)</span>
+                    <span className="key-hint">(t)</span>
                   </button>
                   <span
                     className="row"

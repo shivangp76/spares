@@ -1219,10 +1219,9 @@ pub struct SparesExternalConfig {
     /// but not the time capped off answers logged while it was set.
     #[serde_as(as = "Option<serde_with::DurationSeconds<i64>>")]
     pub maximum_answer_time: Option<Duration>,
-    /// The tag that review's "Tag note" action (`f`) puts on a note to come back to later, like
+    /// The tag that review's "Tag note" action (`t`) puts on a note to come back to later, like
     /// Anki's marked notes. It is a note tag, unlike a card's colored flag (`c.flag`). Defaults to
-    /// `"marked"`. `flagged_tag_name`, its old name, is read as this too.
-    #[serde(alias = "flagged_tag_name")]
+    /// `"marked"`.
     pub marked_tag_name: String,
     /// The tag of notes that are never shared: `spares note export --share` leaves out the notes
     /// with it or a tag under it, such as `private:health`. Defaults to `"private"`.
@@ -2714,16 +2713,6 @@ mod tests {
             NaiveDate::from_ymd_opt(2026, 1, 31)
         );
         assert_eq!(parse("").fsrs_optimizer_ignore_reviews_before, None);
-    }
-
-    /// `flagged_tag_name`, the old name of `marked_tag_name`, is still read.
-    #[test]
-    fn flagged_tag_name_is_read_as_marked_tag_name() {
-        assert_eq!(parse("").marked_tag_name, "marked");
-        assert_eq!(
-            parse("flagged_tag_name = \"todo\"\n").marked_tag_name,
-            "todo"
-        );
     }
 
     #[test]
