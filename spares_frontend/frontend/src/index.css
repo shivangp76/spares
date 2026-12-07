@@ -308,6 +308,37 @@ button[aria-pressed="true"] {
   color: var(--accent);
 }
 
+/* The review page's card flags: one bar cut into a segment per colour, each with a flag of that
+   colour. The flag that is set gets a tint of its colour behind it. */
+.flag-bar {
+  display: inline-flex;
+  align-self: stretch;
+  border: 1px solid var(--button-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.flag-bar > button,
+.flag-bar > button[aria-pressed="true"] {
+  padding: 0 8px;
+  border: none;
+  border-radius: 0;
+  background: var(--button-bg);
+  color: var(--flag);
+}
+
+.flag-bar > button + button {
+  border-left: 1px solid var(--button-border);
+}
+
+.flag-bar > button:hover {
+  background: var(--button-hover-bg);
+}
+
+.flag-bar > button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--flag) 20%, var(--bg));
+}
+
 button:disabled {
   opacity: 0.5;
   cursor: default !important;

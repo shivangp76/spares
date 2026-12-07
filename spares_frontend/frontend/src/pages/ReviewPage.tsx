@@ -3153,8 +3153,7 @@ export default function ReviewPage() {
                     <span className="key-hint">(t)</span>
                   </button>
                   <span
-                    className="row"
-                    style={{ gap: 4, alignItems: "center" }}
+                    className="flag-bar"
                     role="group"
                     aria-label="Card flag"
                   >
@@ -3176,14 +3175,9 @@ export default function ReviewPage() {
                           type="button"
                           onClick={() => void setCardFlag(color)}
                           aria-pressed={active}
+                          aria-label={active ? `Clear ${color} card flag` : `Flag card ${color}`}
                           title={active ? `Clear ${color} card flag` : `Flag card ${color}`}
-                          style={{
-                            padding: "4px 7px",
-                            borderColor: active ? hex : undefined,
-                            background: active ? `${hex}22` : undefined,
-                            color: hex,
-                            fontWeight: active ? 700 : 500,
-                          }}
+                          style={{ "--flag": hex } as React.CSSProperties}
                         >
                           ⚑
                         </button>
