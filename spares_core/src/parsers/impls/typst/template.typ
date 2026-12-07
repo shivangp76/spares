@@ -59,19 +59,27 @@
   }
   none
 }
-#let _reveal-box = box.with(fill: aqua, outset: (y: .2em))
+// A box on aqua as tall as a `highlight` (the font's ascender to descender, given by an invisible
+// character), and taller where `body` goes past it: an inline equation's frame or a
+// sub/superscript's line otherwise ends at the text's edges, so their scripts would stick out.
+#let _reveal-box(body) = box(fill: aqua, {
+  text(top-edge: "ascender", bottom-edge: "descender", sym.zwj)
+  set text(top-edge: "bounds", bottom-edge: "bounds")
+  body
+})
 // A cloze that is all math (see `cloze-reveal`) in display style in display math. A show rule,
 // unlike a `state`, costs no extra layout pass.
 #show math.equation.where(block: true): it => {
-  show <spares-math-cloze>: b => _reveal-box(math.equation(math.display(b.body.body)))
+  show <spares-math-cloze>: e => math.equation(math.display(e.children.last().body))
   it
 }
 // A revealed cloze is highlighted inline when it fits in a line of text, so the clozes of a group
 // stay in their sentence. A block holds what can't sit in a paragraph (display math, lists,
 // paragraphs, environments).
-// `highlight` colours only text, so math gets a box. A cloze that is all math, as clozes in an
-// equation are, is one box, laid out in display style in display math: its own `$...$` would
-// otherwise be inline, with small fractions and sums.
+// `highlight` colours only text, at the text's own size and baseline, so math and sub/superscripts
+// (smaller, raised or lowered text when the font has no glyphs for them) get a box. A cloze that
+// is all math, as clozes in an equation are, is one box, laid out in display style in display
+// math: its own `$...$` would otherwise be inline, with small fractions and sums.
 // The invisible `id` is what the web app scrolls to. Inline, it takes no width and keeps the space
 // before the cloze.
 #let cloze-reveal(id: none, markup) = {
@@ -85,8 +93,8 @@
   } else {
     if id != none { box(width: 0pt, id-mark) }
     let equation = _only-equation(markup)
-    if equation != none [#_reveal-box(equation)<spares-math-cloze>] else {
-      show math.equation: _reveal-box
+    if equation != none { _reveal-box([#[#metadata(none)#equation]<spares-math-cloze>]) } else {
+      show selector.or(math.equation, sub, super): _reveal-box
       highlight(fill: aqua, markup)
     }
   }
