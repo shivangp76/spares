@@ -6,8 +6,9 @@
 // - The rendered files and render assets, which come in one file (`bundle.bin`), go in the copy's
 //   caches (`COPY_FILES_CACHE`, `COPY_RENDER_ASSETS_CACHE`), under the URLs the API client looks
 //   them up by, as copy.ts keeps what it downloads.
-// - pandoc.wasm isn't kept: at 16 MB compressed, it would be most of what the demo downloads, so the
-//   Markdown cards of notes changed here are shown from their source with `marked` (see pandoc.ts).
+// - The Markdown converter's module isn't kept (pandoc.wasm, at 13 MB compressed, would have been
+//   most of what the demo downloads), so the Markdown cards of notes changed here are shown from
+//   their source with `marked` (see pandoc.ts).
 //
 // The demo is rebuilt now and then, with its reviews dated from then. A browser that has an older
 // build's collection replaces it with the new one (`DEMO_BUILT_KEY`), changes and all.

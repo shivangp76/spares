@@ -1,9 +1,9 @@
 /// <reference types="vite/client" />
 
-/** Where the build has pandoc.wasm (see pandoc-wasm.ts), e.g. `/pandoc/pandoc-3.12.1.wasm` */
+/** Where the build has the Markdown converter's module (see pandoc-wasm.ts), e.g. `/pandoc/weavon-<hash>.wasm` or `/pandoc/pandoc-3.12.1.wasm` */
 declare const __PANDOC_WASM__: string;
 
-/** What `__PANDOC_WASM__` is: pandoc's module, or Weavon's in a build with `SPARES_WEAVON_WASM` (see pandoc-wasm.ts) */
+/** What `__PANDOC_WASM__` is: Weavon's module, or pandoc's in a build with `SPARES_MARKDOWN_CONVERTER=pandoc` (see pandoc-wasm.ts) */
 declare const __MARKDOWN_CONVERTER__: "pandoc" | "weavon";
 
 /** Where the demo loads the Typst compiler's WebAssembly module from, or null to load the build's (see vite.config.ts) */

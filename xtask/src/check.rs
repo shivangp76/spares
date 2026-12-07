@@ -6,10 +6,11 @@
 //!    which the workspace's tests turn on.
 //! 2. `spares_wasm`, checked for `wasm32-unknown-unknown`.
 //! 3. The web app's unit tests, eslint, its formatting (oxfmt) and `tsc -b`.
-//! 4. The end-to-end tests, unless `--no-e2e`: `bun run build`, the browser's Markdown rendering
-//!    against the server's (`pandocWasm.test.ts`), then `bun run e2e`, `e2e/language_tools.ts` and
-//!    `e2e/anki_import.ts` in each browser of `--browsers` (Chromium by default;
-//!    `SPARES_CI_BROWSERS` sets it too).
+//! 4. The end-to-end tests, unless `--no-e2e`: `bun run build`, pandoc.wasm's Markdown rendering
+//!    against the server's (`pandocWasm.test.ts`; the build ships Weavon's module, whose test is
+//!    among the unit tests, so pandoc.wasm is downloaded for it), then `bun run e2e`,
+//!    `e2e/language_tools.ts` and `e2e/anki_import.ts` in each browser of `--browsers` (Chromium
+//!    by default; `SPARES_CI_BROWSERS` sets it too).
 //!
 //! It stops at the first failure. To check a commit rather than the working copy, and for the push
 //! gate, use `cargo xtask check-rev`, which runs this in a workspace of its own
@@ -194,7 +195,8 @@ fn web_checks(runner: &Runner) -> Result<()> {
 
 /// The end-to-end tests, in each of `browsers`
 fn e2e_checks(mut runner: Runner, browsers: &[String]) -> Result<()> {
-    // pandoc-wasm.ts asks GitHub's API for a release, which allows few requests without a token
+    // pandoc-wasm.ts asks GitHub's API for pandoc.wasm's release, which allows few requests without
+    // a token
     if env::var_os("GITHUB_TOKEN").is_none()
         && let Ok(output) = Command::new("gh").args(["auth", "token"]).output()
         && output.status.success()
@@ -216,8 +218,19 @@ fn e2e_checks(mut runner: Runner, browsers: &[String]) -> Result<()> {
         ],
     )?;
     runner.run("bun run build", FRONTEND, "bun", &["run", "build"])?;
+    // Builds ship Weavon's module unless `SPARES_MARKDOWN_CONVERTER=pandoc`, so pandoc.wasm, which
+    // such a build would ship, is downloaded here for its test
     runner.run(
-        "Browser and server Markdown rendering",
+        "pandoc.wasm, for builds that ship it",
+        FRONTEND,
+        "bun",
+        &[
+            "-e",
+            "await (await import('./pandoc-wasm.ts')).pandocWasm()",
+        ],
+    )?;
+    runner.run(
+        "Browser (pandoc.wasm) and server Markdown rendering",
         FRONTEND,
         "bun",
         &["test", "./src/local/pandocWasm.test.ts"],

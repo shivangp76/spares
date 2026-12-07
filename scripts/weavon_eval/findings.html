@@ -153,9 +153,10 @@
     <code>\underbar</code> in math, and the code fence after a nested list (sections 3 and 4).
   </li>
   <li>
-    A build with <code>SPARES_WEAVON_WASM</code> ships Weavon's module in place of pandoc.wasm
-    (<code>src/local/weavonWasm.ts</code>), and the worker logs start and conversion times at the
-    debug level. Left to do: measure it on an iPhone.
+    The web app ships Weavon's module (the <code>weavon</code> npm package's) in place of
+    pandoc.wasm since 2026-12-07 (<code>src/local/weavonWasm.ts</code>), and
+    <code>SPARES_MARKDOWN_CONVERTER=pandoc</code> goes back. The worker logs start and conversion
+    times at the debug level. Left to do: measure it on an iPhone.
   </li>
   <li>Re-run this comparison on each Weavon release (<code>README.md</code>).</li>
 </ol>

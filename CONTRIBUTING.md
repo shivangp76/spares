@@ -231,9 +231,9 @@ Without the Simulator app, `xcrun simctl` (with `DEVELOPER_DIR=/Applications/Xco
 - To go offline, stop the proxy the device reaches the host through: Safari never fires `online` afterwards. `simctl privacy grant` kills Safari.
 - The device's copy is under the simulator's `…/FileSystem/spares/.opaque/`, as SQLite after a 4096-byte header.
 
-### Weavon, a possible replacement for pandoc
+### Weavon, pandoc in the browser
 
-[Weavon](https://github.com/weavon/weavon) rewrites pandoc in Rust, with a WebAssembly build a sixth of pandoc.wasm's size. Since v0.3.0 it can replace pandoc 3.14 for spares' renders, as a `pandoc` first on the server's `PATH`, though no host uses it yet. `scripts/weavon_eval/README.md` has the status, what still differs, and the scripts that compare it with pandoc on a corpus and make a page to review the differences. A build with `SPARES_WEAVON_WASM` uses it in the browser instead of pandoc.wasm, to time it on a phone.
+[Weavon](https://github.com/weavon/weavon) rewrites pandoc in Rust, with a WebAssembly build a sixth of pandoc.wasm's size. Devices that keep a copy convert Markdown cards with it, from the `weavon` package pinned in the web app's `package.json`; a build with `SPARES_MARKDOWN_CONVERTER=pandoc` ships pandoc.wasm of the server's version instead, as before. Since v0.3.0 it could also replace pandoc 3.14 for the server's renders, as a `pandoc` first on its `PATH`, though no host does. `scripts/weavon_eval/README.md` has the status, what still differs, and the scripts that compare it with pandoc on a corpus and make a page to review the differences.
 
 ## Documentation
 

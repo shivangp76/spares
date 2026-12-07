@@ -34,8 +34,9 @@ import {
 // **Files.** The server renders notes, and the device keeps every rendered file and every file
 // Typst cards read (`render_asset`) in Cache Storage, where the API client looks first. They are
 // downloaded again when they change, after each sync, which lists only the server's files that
-// changed since the last time (`listFiles`). So is pandoc.wasm, from the app's own
-// build, which converts the Markdown cards of notes changed here (see pandoc.ts).
+// changed since the last time (`listFiles`). So is the Markdown converter's module (Weavon's, or
+// pandoc.wasm), from the app's own build, which converts the cards of notes changed here (see
+// pandoc.ts).
 //
 // **Logging in and out.** Everything the copy sends goes to its own server, with the session's CSRF
 // token only when the credentials are for that server. On every change of credentials, the copy pauses: no
@@ -146,7 +147,8 @@ function megabytes(bytes: number): string {
 
 /**
  * What the copy is downloading, as the app shows it, or `null`. Counted in bytes as well as files,
- * so that on a slow link it is seen to go on, through a large file such as pandoc.wasm too.
+ * so that on a slow link it is seen to go on, through a large file such as the Markdown converter's
+ * module too.
  */
 export function describeDownload(local: LocalStatus): string | null {
   const { collection, downloading } = local;
@@ -633,8 +635,8 @@ let downloading: Promise<void> | null = null;
 
 /**
  * Downloads the rendered files and render assets that changed since the last time, and drops the
- * ones that are gone, and pandoc.wasm if it isn't here. Typst packages are fetched too, which the
- * service worker keeps.
+ * ones that are gone, and the Markdown converter's module if it isn't here. Typst packages are
+ * fetched too, which the service worker keeps.
  */
 export function refreshFiles(): Promise<void> {
   return inCopyTab("refreshFiles");
@@ -758,8 +760,9 @@ async function refreshFromCheckpoint(
   };
 
   const tasks: (() => Promise<void>)[] = [];
-  // The build's, which names its version. An earlier build's goes once this one's is here. First,
-  // since it is the largest by far (about 11 MB), so the other files come meanwhile.
+  // The build's, whose URL names its version or hash. An earlier build's goes once this one's is
+  // here. First, since it is large (about 2 MB for Weavon, 13 MB for pandoc.wasm), so the other
+  // files come meanwhile.
   const pandocWasms = await pandocCache.keys();
   if (!pandocWasms.some((request) => request.url === PANDOC_WASM_URL)) {
     tasks.push(async () => {

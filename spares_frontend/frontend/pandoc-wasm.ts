@@ -1,12 +1,17 @@
 import { execFileSync } from "node:child_process";
-// The pandoc.wasm a device that keeps a copy converts Markdown cards with (see src/local/pandoc.ts):
-// pandoc's own WebAssembly build, of the version the server runs (`PANDOC_VERSION` in
-// scripts/setup_vps.sh, which `spares deploy` installs). It is downloaded once from pandoc's
-// releases into the cache, with its brotli and gzip copies, since compressing it takes a while.
+// The WebAssembly module a device that keeps a copy converts Markdown cards with (see
+// src/local/pandoc.ts). `markdownConverter` picks it:
 //
-// A build with `SPARES_WEAVON_WASM=<path to weavon_wasm.wasm>` puts Weavon's WebAssembly build in
-// its place (see src/local/weavonWasm.ts), an experiment that `scripts/weavon_eval/README.md`
-// describes, with how to build the module.
+// - Weavon's (the default; src/local/weavonWasm.ts), a Rust rewrite of pandoc a sixth of
+//   pandoc.wasm's size, from the `weavon` package pinned in package.json. `SPARES_WEAVON_WASM=<path
+//   to weavon_wasm.wasm>` ships another build of it instead, such as one
+//   `scripts/weavon_eval/setup.sh` made.
+// - pandoc.wasm, with `SPARES_MARKDOWN_CONVERTER=pandoc`: pandoc's own WebAssembly build, of the
+//   version the server runs (`PANDOC_VERSION` in scripts/setup_vps.sh, which `spares deploy`
+//   installs). It is downloaded once from pandoc's releases into the cache, with its brotli and
+//   gzip copies, since compressing it takes a while. Its output matches the server's exactly,
+//   where Weavon follows a pandoc version of its own (`scripts/weavon_eval/README.md` has how
+//   they differ).
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -17,8 +22,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
@@ -38,11 +44,24 @@ export function cachedPandocWasm(version: string): string {
   return join(cache, "spares-deploy", `pandoc-${version}.wasm`);
 }
 
-/** Weavon's module that the build ships instead of pandoc.wasm, if `SPARES_WEAVON_WASM` names one, and a hash of it for its URL. */
-export function weavonWasm(): { path: string; hash: string } | null {
-  const path = process.env.SPARES_WEAVON_WASM;
-  if (!path) return null;
-  if (!existsSync(path)) throw new Error(`SPARES_WEAVON_WASM: ${path} doesn't exist`);
+/** The module the build ships for Markdown cards: Weavon's, unless `SPARES_MARKDOWN_CONVERTER` is `pandoc`. */
+export function markdownConverter(): "weavon" | "pandoc" {
+  const converter = process.env.SPARES_MARKDOWN_CONVERTER || "weavon";
+  if (converter !== "weavon" && converter !== "pandoc")
+    throw new Error(`SPARES_MARKDOWN_CONVERTER: ${converter} is neither weavon nor pandoc`);
+  return converter;
+}
+
+/** Weavon's module, `SPARES_WEAVON_WASM`'s or else the `weavon` package's, and a hash of it for its URL. */
+export function weavonWasm(): { path: string; hash: string } {
+  let path = process.env.SPARES_WEAVON_WASM;
+  if (path) {
+    if (!existsSync(path)) throw new Error(`SPARES_WEAVON_WASM: ${path} doesn't exist`);
+  } else {
+    // The package exports no path to it, but has it next to its package.json
+    const manifest = createRequire(import.meta.url).resolve("weavon/package.json");
+    path = join(dirname(manifest), "weavon_wasm.wasm");
+  }
   const hash = createHash("sha256").update(readFileSync(path)).digest("hex").slice(0, 12);
   return { path, hash };
 }

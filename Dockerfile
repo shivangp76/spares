@@ -13,7 +13,7 @@ ARG DEBIAN=trixie
 # --- The server and the web app ---------------------------------------------------------------
 FROM rust:1-${DEBIAN} AS build
 # clang and llvm-ar compile SQLite's C for the copy of the collection browsers keep (spares_wasm);
-# unzip unpacks pandoc.wasm for the web app
+# unzip unpacks pandoc.wasm for a web app built with SPARES_MARKDOWN_CONVERTER=pandoc
 RUN apt-get update -q \
     && apt-get install -y -q --no-install-recommends clang llvm unzip \
     && rm -rf /var/lib/apt/lists/*

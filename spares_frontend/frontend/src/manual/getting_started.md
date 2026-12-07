@@ -59,7 +59,7 @@ spares runs as a *host*: one `spares_server` with a root directory (`SPARES_ROOT
 spares host init --user your-name
 ```
 
-For the web app, either extract `spares-frontend-dist.tar.gz` from a release, or build its files in your clone of the repository (which requires Bun, `unzip`, and LLVM with WebAssembly support — Homebrew LLVM on macOS; `clang` and `llvm` on Linux):
+For the web app, either extract `spares-frontend-dist.tar.gz` from a release, or build its files in your clone of the repository (which requires Bun, and LLVM with WebAssembly support — Homebrew LLVM on macOS; `clang` and `llvm` on Linux):
 
 ```sh
 (cd spares_frontend/frontend && bun install --frozen-lockfile && bun run build)
@@ -122,12 +122,12 @@ A browser can keep the whole collection, so the web app works without a connecti
 Each account keeps its own offline database and downloaded files in this browser. Logging out keeps unsynced edits for the next time that account logs in. Stopping a copy removes only the current account’s copy.
 
 1. On an iPhone or iPad, add the web app to the Home Screen and open it from there: Safari deletes a website's storage after 7 days without a visit, but not a Home Screen app's.
-2. In **Settings → This Device**, choose **Keep a Copy on This Device**. The device registers with the server under the name shown (up to 37 devices), downloads the collection, and then the rendered cards, the files Typst cards read, and pandoc for Markdown cards (about 11 MB to download and 62 MB of storage, shared across accounts on this host).
+2. In **Settings → This Device**, choose **Keep a Copy on This Device**. The device registers with the server under the name shown (up to 37 devices), downloads the collection, and then the rendered cards, the files Typst cards read, and [Weavon](https://github.com/weavon/weavon), a rewrite of pandoc, for Markdown cards (about 2 MB to download and 6 MB of storage, shared across accounts on this host).
 3. From then on, every page uses the copy, online or not. The navbar shows **Offline** when the server can't be reached, and how many changes haven't been synced.
 
 The copy syncs when the app opens, when it is hidden or closed, when the connection comes back, 30 seconds after the last change (and every 15 minutes while the app stays open), and with the **Sync** button.
 
-- Typst cards compile on the device. Other notes changed there are rendered by the server after the next sync. Until then, Markdown cards show from their own text, with their clozes hidden and their image occlusions drawn by the device, converted by pandoc on the device as the server does, though without the Lua filters, stylesheets, templates and includes the web defaults file names. LaTeX cards show as they were last rendered, or as their note's text.
+- Typst cards compile on the device. Other notes changed there are rendered by the server after the next sync. Until then, Markdown cards show from their own text, with their clozes hidden and their image occlusions drawn by the device, converted on the device by Weavon as the server does with pandoc, though without the Lua filters, stylesheets, templates and includes the web defaults file names, or its options Weavon doesn't take. Weavon follows pandoc 3.14, so a card can differ slightly from the server's render until it replaces it. LaTeX cards show as they were last rendered, or as their note's text.
 - Images, audio and image occlusions can be added offline too: the device keeps them, and sends them to the server at the next sync. Until then, Typst and Markdown cards and audio play them from the device. It also keeps the server's image occlusions, so they can be edited offline.
 - Insert image occlusions from a note's editor: the device sends one to the server along with a note that has it, so the Image Occlusion page, for notes written elsewhere, isn't available on the device.
 - Images dragged from a web page by their address, and the notes repository need the server, so they work only online.

@@ -22,7 +22,7 @@ import { defineConfig, type Plugin } from "vite";
 import wasm from "vite-plugin-wasm";
 
 import { buildId, outDirOf } from "./build-id.ts";
-import { pandocWasm, weavonWasm } from "./pandoc-wasm.ts";
+import { markdownConverter, pandocWasm, weavonWasm } from "./pandoc-wasm.ts";
 
 const SVGEDIT_EDITOR_DIR = fileURLToPath(new URL("./svgedit/src/editor", import.meta.url));
 
@@ -338,11 +338,12 @@ function serviceWorker(): Plugin {
   };
 }
 
-/** Puts pandoc.wasm of the server's version (see pandoc-wasm.ts) in the build, with its compressed
-    copies, at a path naming the version, which the app gets as `__PANDOC_WASM__`. Only devices
-    that keep a copy download it (see src/local/copy.ts), so it isn't precached, and the service
-    worker leaves it to them. With `SPARES_WEAVON_WASM`, Weavon's module takes its place, at a path
-    naming its hash, and `__MARKDOWN_CONVERTER__` is "weavon"; `precompress` compresses it. */
+/** Puts the module that converts Markdown cards on a device (see pandoc-wasm.ts) in the build, at
+    a path that the app gets as `__PANDOC_WASM__`, and which it is as `__MARKDOWN_CONVERTER__`.
+    Only devices that keep a copy download it (see src/local/copy.ts), so it isn't precached, and
+    the service worker leaves it to them. Weavon's module is at a path naming its hash, and
+    `precompress` compresses it. pandoc.wasm (`SPARES_MARKDOWN_CONVERTER=pandoc`) is at a path
+    naming its version, with the compressed copies it comes with. */
 function pandocWasmFile(): Plugin {
   let wasm: { path: string; suffixes: string[] };
   let url: string;
@@ -350,8 +351,9 @@ function pandocWasmFile(): Plugin {
   return {
     name: "pandoc-wasm",
     async config() {
-      const weavon = weavonWasm();
-      if (weavon) {
+      const converter = markdownConverter();
+      if (converter === "weavon") {
+        const weavon = weavonWasm();
         wasm = { path: weavon.path, suffixes: [""] };
         url = `/pandoc/weavon-${weavon.hash}.wasm`;
       } else {
@@ -362,7 +364,7 @@ function pandocWasmFile(): Plugin {
       return {
         define: {
           __PANDOC_WASM__: JSON.stringify(url),
-          __MARKDOWN_CONVERTER__: JSON.stringify(weavon ? "weavon" : "pandoc"),
+          __MARKDOWN_CONVERTER__: JSON.stringify(converter),
         },
       };
     },

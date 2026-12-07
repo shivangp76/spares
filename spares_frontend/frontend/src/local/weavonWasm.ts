@@ -1,6 +1,6 @@
-// Weavon's WebAssembly build (https://github.com/weavon/weavon, `crates/weavon-wasm`), an
-// experimental stand-in for pandoc.wasm that a build opts into with `SPARES_WEAVON_WASM` (see
-// pandoc-wasm.ts). It is a Rust rewrite of pandoc 3.14: a ninth of pandoc.wasm's size, it starts
+// Weavon's WebAssembly build (https://github.com/weavon/weavon, `crates/weavon-wasm`), which
+// devices convert Markdown cards with unless a build ships pandoc.wasm instead (see
+// pandoc-wasm.ts). It is a Rust rewrite of pandoc 3.14: a sixth of pandoc.wasm's size, it starts
 // in milliseconds instead of seconds. `scripts/weavon_eval/README.md` has how it compares.
 //
 // Its `convert` export takes a request of its own rather than a defaults file. The options
@@ -99,8 +99,8 @@ interface Exports {
 export interface Weavon {
   /** Converts a card's Markdown `source` with `options`, as a defaults file has them, leaving out those `unsupported` names. */
   convert(options: Record<string, unknown>, source: string): string;
-  /** Weavon's version and the pandoc version it follows, e.g. `0.3.0 (pandoc 3.14)`. */
-  version(): string;
+  /** Weavon's version, e.g. `0.3.0`, and the pandoc version it follows, e.g. `3.14`. */
+  version(): { weavon: string; pandoc: string };
 }
 
 const encoder = new TextEncoder();
@@ -163,8 +163,8 @@ export async function startWeavon(module: WebAssembly.Module): Promise<Weavon> {
     version() {
       const { version, pandoc_version } = JSON.parse(
         call(() => exports.weavon_wasm_version(), new Uint8Array()),
-      ) as { version?: string; pandoc_version?: string };
-      return `${version} (pandoc ${pandoc_version})`;
+      ) as { version: string; pandoc_version: string };
+      return { weavon: version, pandoc: pandoc_version };
     },
   };
 }

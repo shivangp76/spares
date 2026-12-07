@@ -1,9 +1,9 @@
-// Converts the Markdown cards of notes changed on this device with pandoc (pandocWasm.ts), for
-// pandoc.ts. A worker of its own: a card takes 20–150 ms, which would make the page jank, and the
-// copy's worker answers the database calls a review waits on. pandoc starts once, at the first
-// card, and answers every card after it. A build with `SPARES_WEAVON_WASM` converts with Weavon
-// instead (weavonWasm.ts). Each start and conversion is timed at the `debug` console level, to
-// compare the two on a phone through Safari's Web Inspector.
+// Converts the Markdown cards of notes changed on this device, for pandoc.ts, with Weavon
+// (weavonWasm.ts), or with pandoc (pandocWasm.ts) in a build that ships pandoc.wasm instead (see
+// pandoc-wasm.ts). A worker of its own: with pandoc a card takes 20–150 ms, which would make the
+// page jank, and the copy's worker answers the database calls a review waits on. The converter
+// starts once, at the first card, and answers every card after it. Each start and conversion is
+// timed at the `debug` console level, to compare the two on a phone through Safari's Web Inspector.
 import { parse } from "yaml";
 
 import { cardOptions, startPandoc } from "./pandocWasm";
@@ -12,7 +12,7 @@ import { startWeavon, unsupported } from "./weavonWasm";
 export interface PandocRequest {
   id: number;
   source: string;
-  /** pandoc.wasm, as the copy keeps it in `cache` */
+  /** The converter's module, as the copy keeps it in `cache` */
   wasmUrl: string;
   cache: string;
   /** The server's pandoc version and web defaults file (`pandoc_config` in spares_wasm) */
@@ -50,10 +50,14 @@ async function load({
   );
   const compiled = performance.now();
   let result: Converter;
+  // What the device converts with, and the pandoc version that follows
   let version: string;
+  let pandocVersion: string;
   if (converter === "weavon") {
     const weavon = await startWeavon(module);
-    version = `Weavon ${weavon.version()}`;
+    const versions = weavon.version();
+    version = `Weavon ${versions.weavon}, which follows pandoc ${versions.pandoc},`;
+    pandocVersion = versions.pandoc;
     let warned = false;
     result = {
       convert(options, source) {
@@ -69,7 +73,8 @@ async function load({
     };
   } else {
     const pandoc = await startPandoc(module);
-    version = `pandoc ${pandoc.version()}`;
+    pandocVersion = pandoc.version();
+    version = `pandoc ${pandocVersion}`;
     result = {
       convert(options, source) {
         const converted = pandoc.convert(options, source);
@@ -83,7 +88,7 @@ async function load({
     `[${converter}] compiled in ${Math.round(compiled - started)} ms, started in ${Math.round(performance.now() - compiled)} ms`,
   );
   // Still used: the server's render replaces its HTML after the next sync
-  if (serverVersion !== null && version !== `pandoc ${serverVersion}`) {
+  if (serverVersion !== null && pandocVersion !== serverVersion) {
     console.warn(
       `This device converts Markdown cards with ${version}, and the server renders them with pandoc ${serverVersion}.`,
     );

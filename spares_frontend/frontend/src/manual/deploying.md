@@ -17,7 +17,7 @@ On the laptop (macOS, Linux, or Windows via WSL2):
    - Linux: `curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`, then open the link it prints.
    - Windows (WSL2): install Tailscale on Windows (with WSL2 mirrored networking) or inside WSL2, logged in to the same tailnet, so `ssh root@spares` works from WSL2.
 2. **The cross-compiling tools:** `zig` (`brew install zig` on macOS, or from <https://ziglang.org/download/> / your Linux package manager) and `cargo install --locked cargo-zigbuild`. `spares deploy` adds the Rust target itself and pins glibc 2.31 so builds from newer Linux distros run on Debian/Ubuntu VPSs too.
-3. **Web app build tools:** `bun` (already needed for development), `unzip`, and LLVM with WebAssembly support (`brew install llvm` on macOS; `sudo apt install clang llvm unzip` on Debian/Ubuntu).
+3. **Web app build tools:** `bun` (already needed for development), and LLVM with WebAssembly support (`brew install llvm` on macOS; `sudo apt install clang llvm` on Debian/Ubuntu). A build with `SPARES_MARKDOWN_CONVERTER=pandoc`, which ships pandoc.wasm to devices instead of Weavon, also needs `unzip`.
 4. **SSH and rsync:** `ssh` and `rsync` (`sudo apt install openssh-client rsync` on Debian/Ubuntu if missing).
 
 On the phone: the Tailscale app, logged in to the same account.

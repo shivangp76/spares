@@ -6,8 +6,9 @@ and write a page to review the differences on.
 
 ## Status (2026-12-07, Weavon v0.3.0)
 
-It can replace pandoc for spares' renders, against pandoc 3.14. `findings.html` has the details,
-and the review page shows it with the data.
+It can replace pandoc for spares' renders, against pandoc 3.14. Devices use it since 2026-12-07;
+hosts still run pandoc. `findings.html` has the details, and the review page shows it with the
+data.
 
 - **Host (PDF and HTML renders):** [weavon#3](https://github.com/weavon/weavon/issues/3) is fixed,
   so `render_web_command` (`spares_core/src/parsers/impls/markdown/mod.rs`) reads its `--log` as
@@ -19,10 +20,11 @@ and the review page shows it with the data.
 - **Math:** 99.2% of MathML is identical. weavon#4, weavon#5 and `\tag*` are fixed. Left, all in
   OCR'd books: full-width punctuation in math, `\upbeta`, `\fint` and `\underbar`, which pandoc
   converts and Weavon leaves as TeX (on a host, a card with one shows its PDF).
-- **Browser (cards changed on a device):** its module is a sixth of pandoc.wasm's size (2.2 MB
-  against 13.3 MB brotli), and converts a card about 8 times faster in Bun. Since v0.3.0 its
-  request takes the web defaults file's metadata, variables and writer options. A build with
-  `SPARES_WEAVON_WASM` uses it (see below). Not yet timed on an iPhone.
+- **Browser (cards changed on a device):** devices use it, from the `weavon` package pinned in
+  `spares_frontend/frontend/package.json` (see below). Its module is a sixth of pandoc.wasm's size
+  (2.1 MB against 13.3 MB brotli), and converts a card about 8 times faster in Bun. Since v0.3.0
+  its request takes the web defaults file's metadata, variables and writer options. Not yet timed
+  on an iPhone.
 
 Re-run the comparison (below) on each Weavon release, and update this status and
 `findings.html`.
@@ -60,19 +62,30 @@ bun scripts/weavon_eval/shoot.ts /tmp   # after changing the page: screenshots, 
 
 ## Weavon in the web app
 
-A build with `SPARES_WEAVON_WASM` set to `setup.sh`'s module
-(`$WEAVON_EVAL_DIR/target-wasm/wasm32-unknown-unknown/release/weavon_wasm.wasm`) ships it in place
-of pandoc.wasm (`pandoc-wasm.ts`, `src/local/weavonWasm.ts`). A device that keeps a copy then
-downloads and uses it. Its worker logs how long the module took to compile and start, and each
-card, at the console's debug level. On an iPhone, Safari's Web Inspector shows them. To compare,
-build without the variable and read the same lines for pandoc. The module needs Weavon v0.3.0 or
-later, whose request takes `metadata` and the writer options.
+The web app's build ships Weavon's module (`pandoc-wasm.ts`, `src/local/weavonWasm.ts`), the
+`weavon_wasm.wasm` of the `weavon` npm package, which is pinned in
+`spares_frontend/frontend/package.json`. A device that keeps a copy downloads it and converts the
+Markdown cards of notes changed there with it. It needs Weavon v0.3.0 or later, whose request takes
+`metadata` and the writer options. To update it, bump the package (`bun add -d -E weavon@<version>`),
+re-run the comparison, and run the test below.
 
-`src/local/weavonWasm.test.ts` checks the module against the server's pandoc on the test cards of
-`pandocCards.test.ts`, and with a web defaults file. It runs only with `SPARES_WEAVON_WASM`, comparing with
-`SPARES_WEAVON_PANDOC` (best `$WEAVON_EVAL_DIR/base`):
+- `SPARES_WEAVON_WASM=<path>` ships another build of the module instead, such as `setup.sh`'s
+  (`$WEAVON_EVAL_DIR/target-wasm/wasm32-unknown-unknown/release/weavon_wasm.wasm`).
+- `SPARES_MARKDOWN_CONVERTER=pandoc` goes back to pandoc.wasm of the server's version, as before
+  Weavon: for a build (`bun run build`) and for `spares deploy`, which builds the web app (it then
+  needs `unzip`). A device downloads the module of its build, so the next sync after a deploy
+  switches it.
+
+The worker logs how long the module took to compile and start, and each card, at the console's
+debug level. On an iPhone, Safari's Web Inspector shows them. To compare, build with
+`SPARES_MARKDOWN_CONVERTER=pandoc` and read the same lines for pandoc.
+
+`src/local/weavonWasm.test.ts`, among the web app's unit tests, checks the module against pandoc on
+the test cards of `pandocCards.test.ts`, with and without a web defaults file. It compares with
+`SPARES_WEAVON_PANDOC`, or `pandoc`, and runs only if that is the pandoc version Weavon follows
+(3.14 for v0.3.0):
 
 ```sh
 cd spares_frontend/frontend
-SPARES_WEAVON_WASM=… SPARES_WEAVON_PANDOC=~/.cache/weavon-eval/base bun test src/local/weavonWasm.test.ts
+SPARES_WEAVON_PANDOC=~/.cache/weavon-eval/base bun test src/local/weavonWasm.test.ts
 ```

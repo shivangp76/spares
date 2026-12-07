@@ -1,25 +1,24 @@
 // The Markdown cards of notes changed on this device, converted as the server renders them, with
-// pandoc's WebAssembly build (pandocWasm.ts), until the server renders them after the next sync.
-// `DeviceSource` in CardRenderer shows a card with `marked` first, and swaps in pandoc's HTML when
-// it comes. Until the copy has downloaded pandoc.wasm (copy.ts), and if pandoc fails, the `marked`
-// HTML stays.
+// Weavon's WebAssembly build (weavonWasm.ts), or pandoc's (pandocWasm.ts) in a build that ships it
+// instead (see pandoc-wasm.ts), until the server renders them after the next sync. `DeviceSource`
+// in CardRenderer shows a card with `marked` first, and swaps in the converter's HTML when it
+// comes. Until the copy has downloaded the converter's module (copy.ts), and if it fails, the
+// `marked` HTML stays.
 //
-// pandoc runs in a worker of its own (pandoc.worker.ts), started when a card is first asked for
-// and stopped after `IDLE_MS` without one, which frees its memory. Browsers without a copy, cards
-// the server has rendered, and Typst and LaTeX cards never start it. Starting it takes 2–2.7 s in
-// iOS Safari (0.2 s of it compiling pandoc.wasm, the rest starting pandoc), and a card after that
-// 0.3–0.4 s, so a review asks for its cards ahead (src/nextCard.ts): the first while the review's
-// filter is picked, and each next one while the one before is shown.
-//
-// A build with `SPARES_WEAVON_WASM` ships Weavon's module in place of pandoc.wasm (see
-// pandoc-wasm.ts and weavonWasm.ts), at its own URL, so the copy downloads it instead.
+// The converter runs in a worker of its own (pandoc.worker.ts), started when a card is first asked
+// for and stopped after `IDLE_MS` without one, which frees its memory. Browsers without a copy,
+// cards the server has rendered, and Typst and LaTeX cards never start it. pandoc takes 2–2.7 s
+// to start in iOS Safari (0.2 s of it compiling pandoc.wasm, the rest starting pandoc), and a
+// card after that 0.3–0.4 s. Weavon starts in about 0.13 s and converts a card in about 30 ms in
+// Bun, not yet timed in iOS Safari. A review asks for its cards ahead (src/nextCard.ts): the first
+// while the review's filter is picked, and each next one while the one before is shown.
 import { useEffect, useState } from "react";
 
 import { appPath } from "../demo";
 import type { PandocRequest, PandocResponse } from "./pandoc.worker";
 import { call } from "./transport";
 
-/** pandoc.wasm of the server's version (see pandoc-wasm.ts), which the copy keeps in `COPY_PANDOC_CACHE` */
+/** The converter's module the build ships (see pandoc-wasm.ts), which the copy keeps in `COPY_PANDOC_CACHE` */
 export const PANDOC_WASM_URL = new URL(appPath(__PANDOC_WASM__), location.origin).href;
 export const COPY_PANDOC_CACHE = "spares-copy-pandoc";
 

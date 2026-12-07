@@ -125,7 +125,14 @@ impl Bundle {
         connect: impl FnOnce() -> Result<Server, Error> + Send,
     ) -> Result<Self, Error> {
         progress.step("Building", &format!("spares for {server}"));
-        for command in ["zig", "cargo-zigbuild", "bun", "rustup", "unzip"] {
+        // unzip unpacks pandoc.wasm, which the web app ships for Markdown cards on devices only
+        // with `SPARES_MARKDOWN_CONVERTER=pandoc` (Weavon's module otherwise; see pandoc-wasm.ts)
+        let pandoc_wasm = std::env::var("SPARES_MARKDOWN_CONVERTER").is_ok_and(|c| c == "pandoc");
+        let unzip = pandoc_wasm.then_some("unzip");
+        for command in ["zig", "cargo-zigbuild", "bun", "rustup"]
+            .into_iter()
+            .chain(unzip)
+        {
             if !command_exists(command) {
                 return Err(miette!("{}", missing_tool_hint(command)));
             }
