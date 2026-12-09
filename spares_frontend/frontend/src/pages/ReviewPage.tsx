@@ -74,7 +74,7 @@ import {
   useBuryUntilDate,
 } from "../hooks/useBuryUntilDate";
 import { useCardStates } from "../hooks/useCardStates";
-import { useGoalSearches } from "../hooks/useGoalSearches";
+import { goalNameOf, useGoalSearches } from "../hooks/useGoalSearches";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRecentSearches } from "../hooks/useRecentSearches";
 import { useSavedSearches } from "../hooks/useSavedSearches";
@@ -2385,6 +2385,7 @@ export default function ReviewPage() {
           <RecentSearches
             recent={recentFilters.recent}
             label={(f) => `${RECENT_FILTER_PREFIX[f.mode]}${f.input}`}
+            name={(f) => (f.mode === "query" ? goalNameOf(goals, f.input) : undefined)}
             onSelect={(f) => {
               setFilterMode(f.mode);
               setFilterInput(f.input);

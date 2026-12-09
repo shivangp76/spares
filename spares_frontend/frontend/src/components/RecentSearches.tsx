@@ -5,6 +5,8 @@ interface RecentSearchesProps<T> {
   label?: (item: T) => string;
   /** The tooltip of an item's button, `selectTitle` if it has none. */
   itemTitle?: (item: T) => string;
+  /** A name to show in bold instead of the label, like the goal whose search the item is. */
+  name?: (item: T) => string | undefined;
   onSelect: (item: T) => void;
   onRemove: (item: T) => void;
   selectTitle?: string;
@@ -17,6 +19,7 @@ export default function RecentSearches<T>({
   heading = "Recent",
   label = String,
   itemTitle,
+  name,
   onSelect,
   onRemove,
   selectTitle = "Search this again",
@@ -36,27 +39,33 @@ export default function RecentSearches<T>({
       }}
     >
       <span style={{ color: "var(--text-muted)" }}>{heading}:</span>
-      {recent.map((item) => (
-        <span
-          key={label(item)}
-          className="search-chip"
-        >
-          <button
-            onClick={() => onSelect(item)}
-            title={itemTitle?.(item) ?? selectTitle}
+      {recent.map((item) => {
+        const text = label(item);
+        const named = name?.(item);
+        const title = itemTitle?.(item) ?? selectTitle;
+        return (
+          <span
+            key={text}
+            className="search-chip"
           >
-            {label(item)}
-          </button>
-          <button
-            onClick={() => onRemove(item)}
-            title={`Remove from ${heading.toLowerCase()}`}
-            aria-label={`Remove ${label(item)} from ${heading.toLowerCase()}`}
-            className="search-chip-remove"
-          >
-            ×
-          </button>
-        </span>
-      ))}
+            <button
+              onClick={() => onSelect(item)}
+              title={named ? `${title}: ${text}` : title}
+              style={named ? { fontWeight: 600 } : undefined}
+            >
+              {named ?? text}
+            </button>
+            <button
+              onClick={() => onRemove(item)}
+              title={`Remove from ${heading.toLowerCase()}`}
+              aria-label={`Remove ${named ?? text} from ${heading.toLowerCase()}`}
+              className="search-chip-remove"
+            >
+              ×
+            </button>
+          </span>
+        );
+      })}
     </div>
   );
 }
