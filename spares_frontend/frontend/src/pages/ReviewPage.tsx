@@ -2317,7 +2317,6 @@ export default function ReviewPage() {
               </p>
             )}
           </div>
-          {!emptyCollection && <GoalProgress />}
           {emptyCollection && !newNotePanel && (
             <Onboarding
               busy={openingFirst}
@@ -2483,6 +2482,11 @@ export default function ReviewPage() {
                 cramCounts={history.cram_count_by_date}
                 today={history.today}
               />
+            </div>
+          )}
+          {!emptyCollection && (
+            <div style={{ marginTop: 16 }}>
+              <GoalProgress />
             </div>
           )}
         </div>

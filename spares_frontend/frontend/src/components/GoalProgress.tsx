@@ -24,7 +24,7 @@ const NOTE_DAYS = 7;
 const muted: React.CSSProperties = { color: "var(--text-secondary)", fontSize: 13, margin: 0 };
 
 /**
- * How the goals of the settings still to come are going, at the top of the Review page: today's
+ * How the goals of the settings still to come are going, under the Review page's heatmap: today's
  * new cards, the next milestone and the pace it needs, and the burndown of new cards left. It
  * loads after the page, since working it out takes a moment, and shows nothing if it can't.
  */
@@ -98,6 +98,12 @@ function GoalCard({ goal }: { goal: GoalStatus }) {
   const limit = goal.presets.reduce((sum, preset) => sum + preset.new_limit, 0);
   const pace = whole.learned_recently / 14;
   const projected = next?.projected_new_left;
+  // The steady pace that meets every milestone still to come and learns the rest by `learned_by`
+  const rates = [
+    whole.new_per_day_needed,
+    ...whole.milestones.map((m) => m.new_per_day_needed),
+  ].filter((rate): rate is number => rate !== null);
+  const needed = rates.length > 0 ? Math.max(...rates) : null;
   return (
     <div className="goal-card">
       <div className="goal-card-text">
@@ -131,13 +137,19 @@ function GoalCard({ goal }: { goal: GoalStatus }) {
             )}
             {next.note && next.days_left <= NOTE_DAYS && <> · then: {next.note}</>}
           </p>
-        ) : (
-          whole.new_per_day_needed !== null && (
-            <p style={muted}>
-              All learned by {shortDay(goal.learned_by)}: need {whole.new_per_day_needed.toFixed(1)}
-              /day, last 14 days {pace.toFixed(1)}/day
-            </p>
-          )
+        ) : null}
+        {needed !== null && (
+          <p style={muted}>
+            {next ? "Every milestone and all" : "All"} learned by {shortDay(goal.learned_by)}: need{" "}
+            <strong style={{ color: "var(--text)" }}>{needed.toFixed(1)}</strong>/day
+            {limit > 0 && (
+              <span style={needed > limit ? { color: "var(--error)" } : undefined}>
+                {" "}
+                · today's limits {limit}/day
+              </span>
+            )}
+            {!next && <>, last 14 days {pace.toFixed(1)}/day</>}
+          </p>
         )}
         {goal.notes && <GoalNotes notes={goal.notes} />}
       </div>
