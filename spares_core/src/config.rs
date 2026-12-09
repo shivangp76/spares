@@ -1371,14 +1371,17 @@ pub struct SparesExternalConfig {
 /// learned_by = "2027-04-01"
 /// retention = 0.95
 /// query = 'tag="probability:grad" or tag=spdes or prerequisite_of=(tag=spdes via=(tag=functional-analysis))'
-/// milestones = [{ date = 2027-01-07, new_left = 452 }]
+/// milestones = [{ date = 2027-01-07, new_left = 452, note = "Re-optimize FSRS" }]
+/// notes = """
+/// Study the exam first each day, and finish the day's learning cards.
+/// """
 ///
 /// [goals.may-exam.parts]
 /// probability = 'tag="probability:grad"'
 /// spdes = "tag=spdes"
 /// ```
 ///
-/// A goal does two things:
+/// A goal does three things:
 ///
 /// - `spares goal` (and the web app's statistics) report on it: for the goal and each of
 ///   its [`Self::parts`], how many cards are new, learning and learned, how many new cards a day
@@ -1386,6 +1389,7 @@ pub struct SparesExternalConfig {
 ///   learned and reviewed week by week, how many cards would be below the
 ///   [`Self::retention`] on the day if not reviewed again, and how each of its
 ///   [`Self::milestones`] is going.
+/// - Searches find its cards by name, as in `goal=may-exam` or `goal="may-exam/prob 1"` for a part.
 /// - With a [`Self::retention`], rating one of its cards before [`Self::date`] keeps the card
 ///   from being due after it with less than that recall on the day. See [`Self::retention`].
 ///
@@ -1438,6 +1442,10 @@ pub struct Goal {
     /// easier from one to the next.
     #[serde(default)]
     pub milestones: Vec<GoalMilestone>,
+    /// The plan for the goal, in Markdown, as in what to study each day and what to do when:
+    /// `spares goal --notes` prints it, and the web app shows it with the goal. Unset by default.
+    #[serde(default)]
+    pub notes: Option<String>,
     /// [`Self::query`] compiled to the SQL of its card ids, by [`SparesExternalConfig::validate`].
     #[serde(skip)]
     pub(crate) query_sql: String,
@@ -1457,6 +1465,9 @@ pub struct GoalMilestone {
     /// The most cards of the goal that should still be new then, suspended ones not counted. For
     /// 70% of 1507 new cards learned, `452`.
     pub new_left: u32,
+    /// What to do on the day, as in `note = "Re-optimize FSRS"`, shown with the milestone.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// A date in the settings written either as a TOML date, `2027-05-01`, or as a string,

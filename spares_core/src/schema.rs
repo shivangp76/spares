@@ -2142,6 +2142,9 @@ pub mod goal {
         /// no reviews to go on.
         #[serde(default)]
         pub minutes_per_day: Option<f64>,
+        /// The goal's [`notes`](crate::config::Goal::notes), Markdown, if it has any
+        #[serde(default)]
+        pub notes: Option<String>,
     }
 
     /// How much of a preset's daily limit of new cards a goal's cards would use, by its
@@ -2195,6 +2198,17 @@ pub mod goal {
         pub suspended: u32,
         /// Cards first studied in the last [`PACE_DAYS`](crate::api::goal::PACE_DAYS) days
         pub learned_recently: u32,
+        /// Cards first studied today
+        #[serde(default)]
+        pub learned_today: u32,
+        /// Cards in their learning or relearning steps, not suspended, not reviewed in the last
+        /// [`STALE_DAYS`](crate::api::goal::STALE_DAYS) days: steps left half done, which fade
+        /// fastest and hold back the notes that build on theirs
+        #[serde(default)]
+        pub stale_learning: u32,
+        /// The presets its new cards use, by name, in the order of the settings
+        #[serde(default)]
+        pub presets: Vec<String>,
         /// New cards a day that learn the rest by `learned_by`, or `None` once it has come
         pub new_per_day_needed: Option<f64>,
         /// When the new cards would all be learned at the pace of the last
@@ -2217,6 +2231,21 @@ pub mod goal {
         /// [`crate::api::goal::projection`])
         #[serde(default)]
         pub projection: Option<GoalPartProjection>,
+        /// The new cards the [projection](GoalPartStatus::projection) leaves at the start of
+        /// tomorrow, when `weeks` ends, and of each week after it until `learned_by` (and on
+        /// `learned_by` itself), to set against the weeks so far
+        #[serde(default)]
+        pub projected_weeks: Vec<GoalProjectedWeek>,
+    }
+
+    /// How many new cards the [projection](GoalPartStatus::projection) leaves at the start of a
+    /// day. See [`GoalPartStatus::projected_weeks`].
+    #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+    pub struct GoalProjectedWeek {
+        /// The day
+        pub date: NaiveDate,
+        /// The new cards left when it starts: the fewest and the most of the runs
+        pub new_left: [u32; 2],
     }
 
     /// How one of a goal's [milestones](crate::config::Goal::milestones) is going, for the whole
@@ -2245,6 +2274,9 @@ pub mod goal {
         /// leaves when it starts: the fewest and the most of its runs
         #[serde(default)]
         pub projected_new_left: Option<[u32; 2]>,
+        /// The milestone's [`note`](crate::config::GoalMilestone::note), what to do on the day
+        #[serde(default)]
+        pub note: Option<String>,
     }
 
     /// A [goal](crate::config::Goal)'s search and its parts', to review them with, from
@@ -2267,6 +2299,10 @@ pub mod goal {
         pub learned: u32,
         /// Reviews of the cards during the week, crams left out
         pub reviews: u32,
+        /// Cards new when the week ended (added, not studied, not suspended now), so the last
+        /// week's are those new now
+        #[serde(default)]
+        pub new_left: u32,
         /// Minutes spent on the cards during the week, crams included, each answer capped as
         /// [`maximum_answer_time`](crate::config::SparesExternalConfig::maximum_answer_time) says
         #[serde(default)]

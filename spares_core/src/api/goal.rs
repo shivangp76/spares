@@ -34,6 +34,7 @@ use crate::schema::goal::GoalMilestoneStatus;
 use crate::schema::goal::GoalPartProjection;
 use crate::schema::goal::GoalPartStatus;
 use crate::schema::goal::GoalPresetUse;
+use crate::schema::goal::GoalProjectedWeek;
 use crate::schema::goal::GoalSearch;
 use crate::schema::goal::GoalStatus;
 use crate::schema::goal::GoalWeek;
@@ -44,6 +45,10 @@ pub const PACE_DAYS: i64 = 14;
 
 /// The weeks [`GoalPartStatus::weeks`] goes back.
 const WEEKS: i64 = 8;
+
+/// The days without a review after which [`GoalPartStatus::stale_learning`] counts a card in its
+/// steps.
+pub const STALE_DAYS: i64 = 7;
 
 /// The recall [`GoalPartStatus::below_retention_on_date`] counts against when a goal sets none.
 const DEFAULT_RETENTION: f64 = 0.9;
@@ -153,6 +158,7 @@ pub async fn goal_status(
             parts,
             presets,
             minutes_per_day,
+            notes: goal.notes.clone(),
         });
     }
     Ok(statuses)
@@ -199,6 +205,9 @@ async fn part_status(
         review: 0,
         suspended: 0,
         learned_recently: 0,
+        learned_today: 0,
+        stale_learning: 0,
+        presets: Vec::new(),
         new_per_day_needed: None,
         projected_learned_by: None,
         mean_recall_on_date: None,
@@ -206,9 +215,12 @@ async fn part_status(
         weeks: Vec::new(),
         milestones: Vec::new(),
         projection: None,
+        projected_weeks: Vec::new(),
     };
     let mut history = Vec::new();
     let pace_start = (now - Duration::days(PACE_DAYS)).timestamp();
+    let today_start = zone.start_of(today).timestamp();
+    let stale_before = (now - Duration::days(STALE_DAYS)).timestamp();
     let on_date = zone.start_of(goal.date).timestamp();
     let retention = goal.retention.unwrap_or(DEFAULT_RETENTION);
     let mut recall_sum = 0.0;
@@ -217,6 +229,9 @@ async fn part_status(
         status.cards += 1;
         if card.first_review.is_some_and(|first| first >= pace_start) {
             status.learned_recently += 1;
+        }
+        if card.first_review.is_some_and(|first| first >= today_start) {
+            status.learned_today += 1;
         }
         if card.special_state == Some(suspended) {
             status.suspended += 1;
@@ -228,7 +243,12 @@ async fn part_status(
         });
         match state_role(card.state) {
             Some(StateRole::New) | None => status.new += 1,
-            Some(StateRole::Learning | StateRole::Relearning) => status.learning += 1,
+            Some(StateRole::Learning | StateRole::Relearning) => {
+                status.learning += 1;
+                if card.last_review.is_none_or(|last| last < stale_before) {
+                    status.stale_learning += 1;
+                }
+            }
             Some(StateRole::Review) => status.review += 1,
         }
         if let (Some(recall), Some(last_review)) = (recall, card.last_review)
@@ -255,6 +275,14 @@ async fn part_status(
     if recall_count > 0 {
         status.mean_recall_on_date = Some(recall_sum / f64::from(recall_count));
     }
+    add_paces(&mut status, goal, today);
+    status.weeks = weeks(db, config, cards_sql, &cards, today).await?;
+    Ok((status, history))
+}
+
+/// Fills in [`GoalPartStatus::new_per_day_needed`] and
+/// [`GoalPartStatus::projected_learned_by`] of `status`, from its counts.
+fn add_paces(status: &mut GoalPartStatus, goal: &Goal, today: NaiveDate) {
     let days_left = (goal.learned_by() - today).num_days();
     if days_left > 0 {
         #[expect(clippy::cast_precision_loss, reason = "a number of days")]
@@ -271,8 +299,6 @@ async fn part_status(
         let days = (f64::from(status.new) / pace).ceil() as i64;
         status.projected_learned_by = Some(today + Duration::days(days));
     }
-    status.weeks = weeks(db, config, cards_sql, &cards, today).await?;
-    Ok((status, history))
 }
 
 /// Fills in [`GoalPartStatus::milestones`] of `parts`, the whole goal first, whose cards that
@@ -306,6 +332,7 @@ fn add_milestones(
                     new_on_day: Some(new),
                     met: Some(new <= target),
                     projected_new_left: None,
+                    note: milestone.note.clone(),
                 }
             } else {
                 let target = share(milestone.new_left, part.new, goal_new_now);
@@ -323,6 +350,7 @@ fn add_milestones(
                     new_on_day: None,
                     met: None,
                     projected_new_left: None,
+                    note: milestone.note.clone(),
                 }
             };
             part.milestones.push(status);
@@ -400,6 +428,8 @@ async fn add_projection(
                 milestone.projected_new_left = Some(new_left(days_until(milestone.date)));
             }
         }
+        part.projected_weeks = projected_weeks(&new_left, days_until(goal.learned_by()), today);
+        part.presets = presets_of(&input, &new);
     }
     let minutes = estimate_minutes(db, config, &goal.query_sql, &input, &output, today).await?;
     let presets = input
@@ -433,6 +463,39 @@ async fn add_projection(
         })
         .collect();
     Ok((presets, minutes))
+}
+
+/// [`GoalPartStatus::projected_weeks`]: the new cards `new_left` leaves when each day starts, from
+/// tomorrow, when the weeks so far end, a week at a time, and on `learned_by`, `last` days on.
+fn projected_weeks(
+    new_left: &dyn Fn(u32) -> [u32; 2],
+    last: u32,
+    today: NaiveDate,
+) -> Vec<GoalProjectedWeek> {
+    let mut days = (1..last).step_by(7).collect::<Vec<_>>();
+    if last > 0 {
+        days.push(last);
+    }
+    days.into_iter()
+        .map(|day| GoalProjectedWeek {
+            date: today + Duration::days(i64::from(day)),
+            new_left: new_left(day),
+        })
+        .collect()
+}
+
+/// [`GoalPartStatus::presets`]: the presets of `input` the cards at `new` use, in its order.
+fn presets_of(input: &projection::SimInput, new: &[usize]) -> Vec<String> {
+    input
+        .presets
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            new.iter()
+                .any(|&card| input.cards[card].preset == Some(*index))
+        })
+        .map(|(_, preset)| preset.name.clone())
+        .collect()
 }
 
 /// The days [`GoalStatus::minutes_per_day`] averages over.
@@ -599,6 +662,19 @@ async fn weeks(
                     .filter(|first| *first < to),
             ),
             reviews: count(&mut reviews.iter().copied().filter(|at| (from..to).contains(at))),
+            new_left: count(
+                &mut cards
+                    .iter()
+                    .filter(|card| card.special_state != Some(SpecialState::Suspended as u8))
+                    .filter(|card| {
+                        CardHistory {
+                            created_at: card.created_at,
+                            first_review: card.first_review,
+                        }
+                        .new_at(to)
+                    })
+                    .map(|card| card.created_at),
+            ),
             #[expect(clippy::cast_precision_loss, reason = "seconds of study")]
             minutes: logs
                 .iter()
@@ -695,6 +771,7 @@ mod tests {
     use super::*;
     use crate::api::queue::preset_tests::parse;
     use crate::api::queue::preset_tests::tagged_cards;
+    use crate::api::queue::tests::LEARNING;
     use crate::api::queue::tests::NEW;
     use crate::api::queue::tests::REVIEW;
     use crate::api::queue::tests::add_review;
@@ -815,7 +892,7 @@ mod tests {
         let day = |days: i64| today + Duration::days(days);
         let milestones = format!(
             "milestones = [{{ date = {}, new_left = 9 }}, {{ date = {}, new_left = 6 }}, \
-             {{ date = {}, new_left = 2 }}]",
+             {{ date = {}, new_left = 2, note = \"Re-optimize\" }}]\nnotes = \"Study daily\"",
             day(-10),
             day(-1),
             day(10)
@@ -832,6 +909,10 @@ mod tests {
         let [exam, prob, spdes] = statuses[0].parts.as_slice() else {
             panic!("the goal and 2 parts: {statuses:?}")
         };
+        assert_eq!(statuses[0].notes.as_deref(), Some("Study daily"));
+        assert_eq!(exam.milestones[2].note.as_deref(), Some("Re-optimize"));
+        assert_eq!(spdes.milestones[2].note.as_deref(), Some("Re-optimize"));
+        assert_eq!(exam.milestones[0].note, None);
         assert_eq!(exam.query, "goal=exam");
         let searches = goal_searches(&config(day(60), ""));
         assert_eq!(searches[0].query, "goal=exam");
@@ -995,6 +1076,15 @@ mod tests {
         let statuses = goal_status(&pool, &config(""), now).await.unwrap();
         assert_eq!(projection(&statuses).learned_latest, Some(today));
         assert_eq!(projection(&statuses).new_left_at_learned_by, [0, 0]);
+        assert_eq!(statuses[0].parts[0].presets, ["exam"]);
+        // From tomorrow a week at a time, and the last day
+        let weeks = &statuses[0].parts[0].projected_weeks;
+        let days = weeks
+            .iter()
+            .map(|week| (week.date - today).num_days())
+            .collect::<Vec<_>>();
+        assert_eq!(days, [1, 8, 15, 22, 29, 30]);
+        assert!(weeks.iter().all(|week| week.new_left == [0, 0]));
         let [preset] = statuses[0].presets.as_slice() else {
             panic!("the exam preset: {:?}", statuses[0].presets)
         };
@@ -1019,6 +1109,8 @@ mod tests {
             statuses[0].parts[0].milestones[0].projected_new_left,
             Some([1, 1])
         );
+        let weeks = &statuses[0].parts[0].projected_weeks;
+        assert_eq!((weeks[0].new_left, weeks[1].new_left), ([1, 1], [0, 0]));
         // Of 10 slots over the 2 days with new cards, today's 4 free ones lose the card waiting on
         // its link.
         let lost = statuses[0].presets[0].lost_to_links;
@@ -1156,6 +1248,52 @@ mod tests {
             .unwrap(),
             exam_card.due
         );
+    }
+
+    /// Cards first studied today, cards left in their steps for a week, and the cards new at the
+    /// end of each week.
+    #[sqlx::test]
+    async fn reports_today_stale_steps_and_new_by_week(pool: SqlitePool) {
+        let now = Utc::now();
+        let ids = tagged_cards(
+            &pool,
+            &[
+                &["exam:prob"],
+                &["exam:prob"],
+                &["exam:prob"],
+                &["exam:prob"],
+            ],
+            now - Duration::days(30),
+        )
+        .await;
+        let zone = SparesExternalConfig::default().zone();
+        let today = zone.date(now);
+        // First studied today and still in its steps; 10 days ago and left in its steps; 20 days
+        // ago and learned. The last card is new.
+        let studied = [
+            (ids[0], zone.start_of(today), LEARNING),
+            (ids[1], now - Duration::days(10), LEARNING),
+            (ids[2], now - Duration::days(20), REVIEW),
+        ];
+        for (card, at, state) in studied {
+            add_review(&pool, card, at, NEW).await;
+            set_card(&pool, card, state, now + Duration::days(1), 1.0, 5.0).await;
+        }
+        let statuses = goal_status(&pool, &config(today + Duration::days(60), ""), now)
+            .await
+            .unwrap();
+        let exam = &statuses[0].parts[0];
+        assert_eq!(
+            (exam.learning, exam.learned_today, exam.stale_learning),
+            (2, 1, 1)
+        );
+        let new_left = exam
+            .weeks
+            .iter()
+            .map(|week| week.new_left)
+            .collect::<Vec<_>>();
+        // Added 30 days ago, then studied one at a time
+        assert_eq!(new_left, [0, 0, 0, 4, 4, 3, 2, 1]);
     }
 
     /// `goal=` finds a goal's cards, or a part's, by the goal's compiled query.

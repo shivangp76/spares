@@ -117,6 +117,14 @@ pub(crate) async fn handle(args: GoalArgs, base_url: &str, client: &Client) -> R
             println!();
         }
         print!("{}", render(status));
+        match &status.notes {
+            Some(notes) if args.notes => println!("\nNotes:\n{}", notes.trim_end()),
+            Some(_) => println!(
+                "\nIt has notes: `spares goal {} --notes`",
+                shell_word(&status.name)
+            ),
+            None => {}
+        }
     }
     Ok(())
 }
@@ -175,13 +183,15 @@ fn render(status: &GoalStatus) -> String {
         });
     let _ = writeln!(
         out,
-        "{:<width$}  {:>6} {:>6} {:>6} {:>6} {:>5}  {:>9} {:>8}{next_header}  {:<12}  {:<13}  {:>6} {:>7}",
+        "{:<width$}  {:>6} {:>6} {:>6} {:>5} {:>6} {:>5}  {:>5} {:>9} {:>8}{next_header}  {:<12}  {:<13}  {:>6} {:>7}  presets",
         "part",
         "cards",
         "new",
         "learn",
+        "stale",
         "review",
         "susp",
+        "today",
         "learned14",
         "need/day",
         "at this pace",
@@ -214,6 +224,62 @@ fn render(status: &GoalStatus) -> String {
         );
     }
     out.push_str(&weeks_table(status, width));
+    out.push_str(&new_left_table(status, width));
+    out
+}
+
+/// The weeks ahead [`new_left_table`] shows.
+const WEEKS_AHEAD: usize = 8;
+
+/// The new cards of each part at the end of each week so far, then as the projection has them
+/// for the weeks ahead, with names `width` wide.
+fn new_left_table(status: &GoalStatus, width: usize) -> String {
+    let mut out = String::new();
+    let Some(first) = status.parts.first() else {
+        return out;
+    };
+    let _ = writeln!(
+        out,
+        "\nNew cards left when each day starts, so far | projected at these limits:"
+    );
+    let ahead = first.projected_weeks.len().min(WEEKS_AHEAD);
+    // The weeks so far end when tomorrow starts, the first projected day, so it is left out.
+    let past = first
+        .weeks
+        .iter()
+        .map(|week| week.start + chrono::Duration::days(7));
+    let future = first
+        .projected_weeks
+        .iter()
+        .skip(1)
+        .take(ahead.saturating_sub(1))
+        .map(|week| week.date);
+    let dates = past.chain(future).collect::<Vec<_>>();
+    let past_count = first.weeks.len();
+    let mut header = String::new();
+    for (i, date) in dates.iter().enumerate() {
+        let separator = if i == past_count { " |" } else { "" };
+        let _ = write!(header, "{separator}{:>9}", date.format("%b %d"));
+    }
+    let _ = writeln!(out, "{:<width$}{header}", "");
+    for part in &status.parts {
+        let mut row = String::new();
+        for week in &part.weeks {
+            let _ = write!(row, "{:>9}", week.new_left);
+        }
+        for (i, week) in part
+            .projected_weeks
+            .iter()
+            .skip(1)
+            .take(ahead.saturating_sub(1))
+            .enumerate()
+        {
+            let separator = if i == 0 { " |" } else { "" };
+            let [fewest, most] = week.new_left;
+            let _ = write!(row, "{separator}{:>9}", range(fewest, most));
+        }
+        let _ = writeln!(out, "{:<width$}{row}", part.name);
+    }
     out
 }
 
@@ -253,7 +319,7 @@ fn milestone_line(goal: &GoalPartStatus, milestone: &GoalMilestoneStatus) -> Str
             milestone.date,
             if met { "met" } else { "missed" },
             milestone.new_left,
-        );
+        ) + &milestone_note(milestone);
     }
     #[expect(clippy::cast_precision_loss, reason = "a number of days")]
     let pace = f64::from(goal.learned_recently) / PACE_DAYS as f64;
@@ -274,6 +340,28 @@ fn milestone_line(goal: &GoalPartStatus, milestone: &GoalMilestoneStatus) -> Str
         .map_or_else(String::new, |[fewest, most]| {
             format!("; projected {} new left then", range(fewest, most))
         })
+        + &milestone_note(milestone)
+}
+
+/// The note of `milestone`, if it has one, to end its line with.
+fn milestone_note(milestone: &GoalMilestoneStatus) -> String {
+    milestone
+        .note
+        .as_ref()
+        .map_or_else(String::new, |note| format!("; on the day: {}", note.trim()))
+}
+
+/// `word` as one word of a shell command: quoted if it needs to be.
+fn shell_word(word: &str) -> String {
+    if !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+    {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
 }
 
 /// `minutes` as `2 h 10 min` or `25 min`.
@@ -349,20 +437,25 @@ fn row(part: &GoalPartStatus, width: usize, next: Option<usize>) -> String {
         format!("  {:<13}", milestone_need(part, next))
     });
     format!(
-        "{:<width$}  {:>6} {:>6} {:>6} {:>6} {:>5}  {:>9} {:>8}{next}  {:<12}  {:<13}  {:>6} {:>7}",
+        "{:<width$}  {:>6} {:>6} {:>6} {:>5} {:>6} {:>5}  {:>5} {:>9} {:>8}{next}  {:<12}  {:<13}  {:>6} {:>7}  {}",
         part.name,
         part.cards,
         part.new,
         part.learning,
+        part.stale_learning,
         part.review,
         part.suspended,
+        part.learned_today,
         part.learned_recently,
         need,
         pace,
         projected(part),
         recall,
         part.below_retention_on_date,
+        part.presets.join(", "),
     )
+    .trim_end()
+    .to_string()
 }
 
 #[cfg(test)]

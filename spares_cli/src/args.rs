@@ -103,9 +103,11 @@ pub(crate) enum Commands {
     /// Show how the goals of the settings (`[goals.<name>]`) are going
     ///
     /// For each goal, and each of its parts: how many cards are new, learning and learned, how many
-    /// new cards a day learn the rest by its `learned_by` date, when the pace of the last two weeks
-    /// would, how well its cards would be recalled on the day without another review, and the cards
-    /// learned and reviewed in each of the last 8 weeks.
+    /// were first studied today and how many were left in their steps for a week, how many new
+    /// cards a day learn the rest by its `learned_by` date, when the pace of the last two weeks
+    /// would and when today's limits would, how well its cards would be recalled on the day without
+    /// another review, the cards learned and reviewed in each of the last 8 weeks, and the new cards
+    /// left week by week, so far and projected. `--notes` adds the goal's plan, its `notes`.
     Goal(GoalArgs),
     /// Deploy spares to a VPS as a host, the root of your collection's sync chain, and make this
     /// machine's host sync with it
@@ -943,6 +945,9 @@ pub(crate) struct RedoArgs {
 pub(crate) struct GoalArgs {
     /// Only the goal with this name
     pub(crate) name: Option<String>,
+    /// Print each goal's `notes` too, its plan, after its report
+    #[arg(long)]
+    pub(crate) notes: bool,
     /// Print the status as JSON
     #[arg(long)]
     pub(crate) json: bool,
