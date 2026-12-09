@@ -2181,7 +2181,7 @@ pub mod goal {
     pub struct GoalPartStatus {
         pub name: String,
         /// The search of its cards, to review them with (see
-        /// [`Goal::part_query`](crate::config::Goal::part_query))
+        /// [`goal_search`](crate::config::goal_search), as in `goal=may-exam`)
         #[serde(default)]
         pub query: String,
         /// Cards, suspended ones included

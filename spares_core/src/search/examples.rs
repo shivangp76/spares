@@ -152,7 +152,14 @@ mod tests {
         let queries = examples()
             .iter()
             .map(|e| e.query)
-            .chain(fields().into_iter().map(|f| f.example));
+            // `goal` needs a goal of the settings, which this test's have none of (see
+            // `api::goal`'s tests).
+            .chain(
+                fields()
+                    .into_iter()
+                    .filter(|f| f.name != "goal")
+                    .map(|f| f.example),
+            );
         for query in queries {
             Evaluator::new(query)
                 .get_note_ids(&pool)

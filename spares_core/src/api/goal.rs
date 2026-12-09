@@ -19,6 +19,7 @@ use crate::api::statistics::local_time::Zone;
 use crate::api::study_pace::capped_answer_seconds;
 use crate::config::Goal;
 use crate::config::SparesExternalConfig;
+use crate::config::goal_search;
 use crate::model::Card;
 use crate::model::CardId;
 use crate::model::ReviewLogKind;
@@ -50,11 +51,8 @@ const DEFAULT_RETENTION: f64 = 0.9;
 /// The SQL of the ids of the cards of `goal`, or of its part at `part` (an index into
 /// [`Goal::parts`]).
 fn cards_sql(goal: &Goal, part: Option<usize>) -> String {
-    match part.and_then(|index| goal.part_sqls.get(index)) {
-        Some(part_sql) => format!(
-            "SELECT id FROM card WHERE id IN ({}) AND id IN ({part_sql})",
-            goal.query_sql
-        ),
+    match part {
+        Some(index) => goal.part_sql(index),
         None => goal.query_sql.clone(),
     }
 }
@@ -98,11 +96,11 @@ pub fn goal_searches(config: &SparesExternalConfig) -> Vec<GoalSearch> {
         .iter()
         .map(|(name, goal)| GoalSearch {
             name: name.clone(),
-            query: goal.query.clone(),
+            query: goal_search(name, None),
             parts: goal
                 .parts
                 .keys()
-                .map(|part| (part.clone(), goal.part_query(Some(part))))
+                .map(|part| (part.clone(), goal_search(name, Some(part))))
                 .collect(),
         })
         .collect()
@@ -134,7 +132,7 @@ pub async fn goal_status(
                 config,
                 goal,
                 part_name,
-                part,
+                goal_search(name, part),
                 &sql,
                 now,
                 recall.as_ref(),
@@ -160,8 +158,9 @@ pub async fn goal_status(
     Ok(statuses)
 }
 
-/// [`GoalPartStatus`] of the cards `cards_sql` selects, named `name`, of `goal` or of its part
-/// `part`, without its milestones, and the history of those of its cards that aren't suspended.
+/// [`GoalPartStatus`] of the cards `cards_sql` selects, named `name`, of `goal` or of one of its
+/// parts, whose search is `query`, without its milestones, and the history of those of its cards
+/// that aren't suspended.
 #[expect(
     clippy::too_many_arguments,
     reason = "the part and what it is measured against"
@@ -171,7 +170,7 @@ async fn part_status(
     config: &SparesExternalConfig,
     goal: &Goal,
     name: &str,
-    part: Option<&str>,
+    query: String,
     cards_sql: &str,
     now: DateTime<Utc>,
     recall: Option<&RetrievabilityFn>,
@@ -193,7 +192,7 @@ async fn part_status(
     let suspended = SpecialState::Suspended as u8;
     let mut status = GoalPartStatus {
         name: name.to_string(),
-        query: goal.part_query(part),
+        query,
         cards: 0,
         new: 0,
         learning: 0,
@@ -833,12 +832,12 @@ mod tests {
         let [exam, prob, spdes] = statuses[0].parts.as_slice() else {
             panic!("the goal and 2 parts: {statuses:?}")
         };
-        assert_eq!(exam.query, "tag=exam");
+        assert_eq!(exam.query, "goal=exam");
         let searches = goal_searches(&config(day(60), ""));
-        assert_eq!(searches[0].query, "tag=exam");
+        assert_eq!(searches[0].query, "goal=exam");
         assert_eq!(searches[0].parts[1].0, "spdes");
         assert_eq!(searches[0].parts[1].1, spdes.query);
-        assert_eq!(prob.query, "(tag=exam) (tag=\"exam:prob\")");
+        assert_eq!(prob.query, "goal=\"exam/prob\"");
         // 10 days ago, 9 were new (the prob card was learned before): met. Yesterday 7 were new,
         // more than 6: missed. 7 new now to 2 in 10 days needs 0.5 a day, and 2 a fortnight
         // learns only 1.4 in 10 days.
@@ -1157,6 +1156,70 @@ mod tests {
             .unwrap(),
             exam_card.due
         );
+    }
+
+    /// `goal=` finds a goal's cards, or a part's, by the goal's compiled query.
+    #[sqlx::test]
+    async fn searches_find_a_goals_cards_by_name(pool: SqlitePool) {
+        let now = Utc::now();
+        let ids = tagged_cards(
+            &pool,
+            &[&["exam:prob"], &["exam:spdes"], &["other"]],
+            now - Duration::days(1),
+        )
+        .await;
+        let date = SparesExternalConfig::default().zone().date(now) + Duration::days(30);
+        let config = config(date, "");
+        let search = async |query: &str| {
+            let sql = crate::search::evaluator::Evaluator::new(query).card_ids_sql(&config)?;
+            let mut found: Vec<CardId> = sqlx::query_scalar(AssertSqlSafe(sql))
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            found.sort_unstable();
+            Ok::<_, String>(found)
+        };
+        assert_eq!(search("goal=exam").await.unwrap(), [ids[0], ids[1]]);
+        assert_eq!(search("goal=\"exam/prob\"").await.unwrap(), [ids[0]]);
+        assert_eq!(search("-goal=exam").await.unwrap(), [ids[2]]);
+        assert_eq!(
+            search("goal=\"exam/spdes\" or tag=other").await.unwrap(),
+            [ids[1], ids[2]]
+        );
+        // The searches the report gives are these.
+        let searches = goal_searches(&config);
+        assert_eq!(search(&searches[0].query).await.unwrap(), [ids[0], ids[1]]);
+        assert_eq!(search(&searches[0].parts[1].1).await.unwrap(), [ids[1]]);
+        let error = search("goal=nope").await.unwrap_err();
+        assert!(
+            error.contains("No goal is named") && error.contains("exam"),
+            "{error}"
+        );
+        let error = search("goal=\"exam/nope\"").await.unwrap_err();
+        assert!(
+            error.contains("no part") && error.contains("prob"),
+            "{error}"
+        );
+        let error = search("goal~exam").await.unwrap_err();
+        assert!(error.contains("`=`"), "{error}");
+        // The settings' own queries are compiled before the goals, so can't use them.
+        let mut with_preset: SparesExternalConfig = toml_edit::de::from_str(&format!(
+            "[queue.presets.p]\nquery = 'goal=exam'\n[goals.exam]\ndate = \"{date}\"\nquery = 'tag=exam'\n"
+        ))
+        .unwrap();
+        let error = with_preset.validate().unwrap_err();
+        assert!(error.contains("settings' own queries"), "{error}");
+    }
+
+    #[test]
+    fn goal_searches_quote_names_that_need_it() {
+        assert_eq!(goal_search("may-exam", None), "goal=may-exam");
+        assert_eq!(
+            goal_search("may-exam", Some("prob 1")),
+            "goal=\"may-exam/prob 1\""
+        );
+        assert_eq!(goal_search("2027", None), "goal=\"2027\"");
+        assert_eq!(goal_search("a\"b", None), "goal=\"a\\\"b\"");
     }
 
     /// A TOML date works as well as a quoted one.

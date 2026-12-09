@@ -52,6 +52,7 @@
 //! | c.retrievability    | f64      |
 //! | c.count             | u32      |
 //! | c.cloze             | String   |
+//! | goal                | String   |
 //!
 //! `c.waiting_on_links` matches the cards that `new_after_linked_notes` and
 //! `reviews_after_linked_notes` (see `QueueConfig` in `spares_core::config`) hold back today, so
@@ -113,6 +114,15 @@
 //!
 //! Sorting by `c.reviewed`, `c.interval` or `c.retrievability` puts the cards without one last,
 //! so `sort_by_asc=c.retrievability limit=20` is the 20 cards you are least likely to recall.
+//!
+//! ### Goals
+//!
+//! `goal=may-exam` matches the cards of the goal `[goals.may-exam]` of the settings (see `Goal` in
+//! `spares_core::config`), and `goal="may-exam/prob 1"` those of its part `prob 1`, always by the
+//! goal's search of the moment. So `goal=may-exam c.retrievability[2027-05-01]<0.95` stays right
+//! when the goal's search changes. Only `=` compares it, the names are matched exactly, and
+//! `-goal=may-exam` is every card outside the goal. The settings' own queries (presets' and goals')
+//! can't use it.
 //!
 //! ## Types
 //!

@@ -1555,14 +1555,38 @@ impl Goal {
         self.learned_by.unwrap_or(self.date)
     }
 
-    /// The search of the cards of the part `part` of [`Self::parts`]: the goal's cards that the
-    /// part's search also finds. [`Self::query`] for the whole goal (`None`) or a part it doesn't
-    /// have.
-    pub fn part_query(&self, part: Option<&str>) -> String {
-        match part.and_then(|part| self.parts.get(part)) {
-            Some(part_query) => format!("({}) ({part_query})", self.query),
-            None => self.query.clone(),
+    /// The SQL of the ids of the cards of the part at `index` of [`Self::parts`]: the goal's
+    /// cards that the part's search also finds. The whole goal's for an index it doesn't have.
+    /// Empty until the settings are validated.
+    pub(crate) fn part_sql(&self, index: usize) -> String {
+        match self.part_sqls.get(index) {
+            Some(part_sql) if !self.query_sql.is_empty() => format!(
+                "SELECT id FROM card WHERE id IN ({}) AND id IN ({part_sql})",
+                self.query_sql
+            ),
+            _ => self.query_sql.clone(),
         }
+    }
+}
+
+/// The search of the cards of the goal `name`, or of its part `part`, as in `goal=may-exam` or
+/// `goal="may-exam/prob 1"`: short, and always the goal's settings of the moment.
+pub fn goal_search(name: &str, part: Option<&str>) -> String {
+    let value = match part {
+        Some(part) => format!("{name}/{part}"),
+        None => name.to_string(),
+    };
+    let plain = value.chars().next().is_some_and(char::is_alphabetic)
+        && value
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if plain {
+        format!("goal={value}")
+    } else {
+        format!(
+            "goal=\"{}\"",
+            value.replace('\\', "\\\\").replace('"', "\\\"")
+        )
     }
 }
 

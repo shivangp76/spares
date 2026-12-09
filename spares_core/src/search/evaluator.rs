@@ -1078,6 +1078,9 @@ enum CardField {
     ReviewedAt,
     Count,
     Cloze,
+    /// Whether the card is one of a goal's (`[goals.<name>]`), or of one of its parts, as in
+    /// `goal=may-exam` or `goal="may-exam/prob 1"`. See [`goal_condition`].
+    Goal,
 }
 
 /// A field as written in a query, with an example and what it matches. Every field is here, so
@@ -1098,7 +1101,7 @@ const fn doc(name: &'static str, example: &'static str, about: &'static str) -> 
 }
 
 #[rustfmt::skip]
-pub(crate) const FIELDS: [FieldDoc; 43] = [
+pub(crate) const FIELDS: [FieldDoc; 44] = [
     doc("id", "id=gir", "The note's id"),
     doc("data", "data~verb", "The note's text, which a word on its own searches"),
     doc("created_at", "created_at>=today-7d", "When the note was created"),
@@ -1139,6 +1142,7 @@ pub(crate) const FIELDS: [FieldDoc; 43] = [
     doc("c.retrievability", "c.retrievability<0.8", "How likely you are to recall the card now, or at a time in brackets as in `c.retrievability[2027-05-01]`, from 0 to 1, as its scheduler predicts"),
     doc("c.count", "c.count>=2", "How many cards the note has"),
     doc("c.cloze", "c.cloze~Paris", "The text of the card's cloze"),
+    doc("goal", "goal=\"may-exam/prob 1\"", "A card of the goal of the settings with this name, or of one of its parts, written after a `/`"),
     doc("sort_by_asc", "sort_by_asc=c.due", "Sorts by a field, smallest first"),
     doc("sort_by_desc", "sort_by_desc=created_at", "Sorts by a field, largest first"),
     doc("limit", "limit=10", "Returns at most this many results"),
@@ -1409,6 +1413,7 @@ impl Field {
             "c.retrievability" => Ok(Field::Card(CardField::Retrievability(None))),
             "c.count" => Ok(Field::Card(CardField::Count)),
             "c.cloze" => Ok(Field::Card(CardField::Cloze)),
+            "goal" => Ok(Field::Card(CardField::Goal)),
             "sort_by_asc" => Ok(Field::SortAsc(String::new())),
             "sort_by_desc" => Ok(Field::SortDesc(String::new())),
             "limit" => Ok(Field::Limit),
@@ -1508,6 +1513,7 @@ impl Field {
                     unreachable!("needs the config, see `evaluate_comparison`")
                 }
                 CardField::Leech => unreachable!("needs the config, see `leech_sql`"),
+                CardField::Goal => unreachable!("needs the config, see `goal_condition`"),
                 CardField::State => with_op("c.state"),
                 CardField::Flag => with_op("c.flag"),
                 CardField::CustomData(json_path) => {
@@ -1610,7 +1616,7 @@ impl Field {
                 | CardField::Leech
                 | CardField::Postponed(_) => FieldType::Boolean,
                 CardField::CustomData(_) => FieldType::Json,
-                CardField::Cloze => FieldType::String,
+                CardField::Cloze | CardField::Goal => FieldType::String,
             },
             Field::SortAsc(_) | Field::SortDesc(_) | Field::Limit => FieldType::Integer,
         }
@@ -1744,7 +1750,8 @@ impl Field {
                 | CardField::Leech
                 | CardField::Postponed(_)
                 | CardField::CustomData(_)
-                | CardField::Cloze => Err(miette!("it can't be sorted")),
+                | CardField::Cloze
+                | CardField::Goal => Err(miette!("it can't be sorted")),
             },
             Field::SortAsc(_) | Field::SortDesc(_) | Field::Limit => {
                 Err(miette!("it isn't a field of notes or cards"))
@@ -3178,6 +3185,29 @@ fn evaluate_comparison(
         return Ok(());
     }
 
+    // A goal's cards are its compiled query's, so they are matched by name, with `=` alone.
+    if matches!(field, Field::Card(CardField::Goal)) {
+        if !matches!(op, Op::Equal) || matches!(value_type, FieldType::Regex) {
+            return Err(label_error(
+                miette!(
+                    help =
+                        "As in `goal=may-exam`, or `goal=\"may-exam/prob 1\"` for one of its parts",
+                    "`goal` is compared with `=` and a goal's name"
+                ),
+                comparison_span,
+                "this comparison",
+            ));
+        }
+        let name = value_context
+            .params
+            .pop()
+            .ok_or_else(|| miette!("Missing goal name"))?;
+        let condition = goal_condition(context.config()?, &name)
+            .map_err(|e| label_error(e, value.span(), "this goal"))?;
+        context.add_where_clause(condition);
+        return Ok(());
+    }
+
     // Ensure field and operator have valid type before generating SQL (so e.g. `created_at~...`
     // or `c.stability~2` reports the operator mismatch cleanly).
     validate_field_operator_types(field, field_name, &field_type, op)
@@ -3332,6 +3362,59 @@ pub(crate) fn lapses_sql() -> String {
 /// The SQL of `c.leech` compared with `value_str`: whether the card lapsed at least
 /// [`crate::config::LeechConfig::lapses_threshold`] times, the cards
 /// [`crate::schedulers::SrsScheduler::get_leeches`] lists, and the suspended and buried ones too.
+/// The condition that the card is one of the goal `name` of `config`'s, or of its part, as in
+/// `may-exam/prob 1`: a goal's name, then `/` and one of its parts' names. Names are matched
+/// exactly, but a goal's name is tried whole first, so a goal named with a `/` is found too.
+///
+/// The goal's query is the one the settings compiled, so a query of the settings can't use
+/// `goal`: they are compiled before the goals are.
+fn goal_condition(config: &SparesExternalConfig, name: &str) -> Result<String, Error> {
+    let names = || config.goals.keys().map(String::as_str).collect::<Vec<_>>();
+    let found = config
+        .goals
+        .get_key_value(name)
+        .map(|(goal_name, goal)| (goal_name, goal, None))
+        .or_else(|| {
+            let (goal, part) = name.rsplit_once('/')?;
+            let (goal_name, found) = config.goals.get_key_value(goal)?;
+            Some((goal_name, found, Some(part)))
+        });
+    let (goal_name, goal, part) = found.ok_or_else(|| {
+        miette!(
+            help = if config.goals.is_empty() {
+                "Goals are `[goals.<name>]` tables of the settings (`spares config edit`)"
+                    .to_string()
+            } else {
+                format!("The goals are {}", or_list(&names()))
+            },
+            "No goal is named `{name}`"
+        )
+    })?;
+    let sql = match part {
+        None => goal.query_sql.clone(),
+        Some(part) => {
+            let index = goal.parts.get_index_of(part).ok_or_else(|| {
+                let parts = goal.parts.keys().map(String::as_str).collect::<Vec<_>>();
+                miette!(
+                    help = if parts.is_empty() {
+                        format!("`{goal_name}` has no parts")
+                    } else {
+                        format!("The parts of `{goal_name}` are {}", or_list(&parts))
+                    },
+                    "Goal `{goal_name}` has no part `{part}`"
+                )
+            })?;
+            goal.part_sql(index)
+        }
+    };
+    if sql.is_empty() {
+        return Err(miette!(
+            "`goal` can't be used in the settings' own queries, which are read before the goals"
+        ));
+    }
+    Ok(format!("c.id IN ({sql})"))
+}
+
 fn leech_sql(config: &SparesExternalConfig, value_str: &str) -> String {
     let threshold = config.leech.lapses_threshold;
     let leech = format!("{} >= {threshold}", lapses_sql());
@@ -4075,11 +4158,32 @@ async fn ensure_positions_if_read(
     extra_sort: Option<&str>,
     db: &SqlitePool,
 ) -> Result<(), crate::Error> {
-    if !reads_positions(tree) && !extra_sort.is_some_and(field_reads_positions) {
+    let reads = reads_positions(tree) || extra_sort.is_some_and(field_reads_positions);
+    if !reads && !has_goal_field(tree) {
         return Ok(());
     }
     let config = read_external_config()?;
+    // A goal's compiled query reads them if its own search does, as with `c.waiting_on_links`.
+    if !reads
+        && !config.goals.values().any(|goal| {
+            std::iter::once(&goal.query_sql)
+                .chain(&goal.part_sqls)
+                .any(|sql| sql.contains("note_position"))
+        })
+    {
+        return Ok(());
+    }
     crate::api::note_position::ensure_note_positions_in(db, &config.queue).await
+}
+
+fn has_goal_field(tree: &TokenTree) -> bool {
+    match tree {
+        TokenTree::Atom(Atom::Field(f), _) => {
+            Field::from_str(f).is_ok_and(|f| matches!(f, Field::Card(CardField::Goal)))
+        }
+        TokenTree::Cons(_, children) => children.iter().any(has_goal_field),
+        TokenTree::Atom(_, _) => false,
+    }
 }
 
 fn has_cloze_field(tree: &TokenTree) -> bool {
