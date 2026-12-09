@@ -1170,6 +1170,8 @@ export interface GoalWeek {
   learned: number;
   /** Reviews of the cards during the week, crams left out */
   reviews: number;
+  /** Cards new when the week ended (added, not studied, not suspended now) */
+  new_left: number;
   /** Minutes spent on the cards during the week, crams included */
   minutes: number;
 }
@@ -1195,6 +1197,16 @@ export interface GoalMilestoneStatus {
   met: boolean | null;
   /** While the day is to come, the new cards the projection leaves then: fewest and most */
   projected_new_left: [number, number] | null;
+  /** What to do on the day, the milestone's `note` */
+  note: string | null;
+}
+
+/** The new cards the projection leaves when a day starts, a week apart from tomorrow on. */
+export interface GoalProjectedWeek {
+  /** `YYYY-MM-DD` */
+  date: string;
+  /** Fewest and most of the projection's runs */
+  new_left: [number, number];
 }
 
 /**
@@ -1231,6 +1243,12 @@ export interface GoalPartStatus {
   suspended: number;
   /** Cards first studied in the last 14 days */
   learned_recently: number;
+  /** Cards first studied today */
+  learned_today: number;
+  /** Cards in their steps that weren't reviewed for a week or more */
+  stale_learning: number;
+  /** The presets its new cards use */
+  presets: string[];
   /** New cards a day that learn the rest by `learned_by`; `null` once it has come */
   new_per_day_needed: number | null;
   /** When the new cards would all be learned at the last 14 days' pace */
@@ -1245,6 +1263,8 @@ export interface GoalPartStatus {
   milestones: GoalMilestoneStatus[];
   /** When its new cards would be learned with today's settings, unlike `projected_learned_by` */
   projection: GoalPartProjection | null;
+  /** The projection's new cards left from tomorrow, when `weeks` ends, a week at a time */
+  projected_weeks: GoalProjectedWeek[];
 }
 
 /** A goal's search and its parts', to review them with (`GET /api/goals`). */
@@ -1272,6 +1292,8 @@ export interface GoalStatus {
    * reviews; `null` with no reviews to go on
    */
   minutes_per_day: number | null;
+  /** The goal's plan, its `notes`, in Markdown */
+  notes: string | null;
 }
 
 /** `GET /api/settings`: the collection's settings (see `spares_core::settings`). */

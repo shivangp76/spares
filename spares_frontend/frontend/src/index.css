@@ -534,6 +534,58 @@ button.navbar-link-current {
   font-size: var(--font-sm);
 }
 
+/* How the goals are going, at the top of the Review page (`GoalProgress`) */
+.goal-progress {
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.goal-progress p + p {
+  margin-top: 2px;
+}
+
+/* A goal in it: what it says on the left, its burndown on the right, or under it when narrow */
+.goal-card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  margin-top: 10px;
+}
+
+.goal-card-text {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.goal-card-chart {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+/* A goal's plan, its `notes` (`GoalNotes`) */
+.goal-notes {
+  font-size: var(--font-sm);
+  line-height: 1.5;
+  max-width: 72ch;
+}
+
+.goal-notes :is(h1, h2, h3, h4) {
+  font-size: 1em;
+  margin: 0.8em 0 0.3em;
+}
+
+.goal-notes :is(ul, ol) {
+  padding-left: 1.3em;
+  margin: 0.3em 0;
+}
+
+.goal-notes p {
+  margin: 0.4em 0;
+}
+
 /* A recent or saved search (`RecentSearches`): one button-like chip, its × inside it on the right */
 .search-chip {
   display: inline-flex;

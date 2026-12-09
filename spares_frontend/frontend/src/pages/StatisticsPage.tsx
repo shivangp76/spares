@@ -27,7 +27,9 @@ import {
   toSeries,
   type Series,
 } from "../components/charts/chartData";
+import GoalBurndown from "../components/charts/GoalBurndown";
 import Histogram from "../components/charts/Histogram";
+import { GoalNotes } from "../components/GoalProgress";
 import OptimizeNudge from "../components/OptimizeNudge";
 import PageTitle from "../components/PageTitle";
 import RecentSearches from "../components/RecentSearches";
@@ -486,6 +488,8 @@ function GoalsSection({ goals }: { goals: GoalStatus[] }) {
 
 function GoalTable({ goal }: { goal: GoalStatus }) {
   const navigate = useNavigate();
+  // The part the burndown shows, by name, the whole goal at first
+  const [burndownPart, setBurndownPart] = useState(goal.name);
   const target = goal.retention ?? 0.9;
   const whole = goal.parts[0];
   const labels = whole?.weeks.map((week) => formatDay(week.start)) ?? [];
@@ -569,7 +573,8 @@ function GoalTable({ goal }: { goal: GoalStatus }) {
               <span style={milestone.met ? undefined : { color: "var(--error)" }}>
                 {milestone.met ? "met" : "missed"}
               </span>{" "}
-              ({milestone.new_on_day} new, at most {milestone.new_left}) ·{" "}
+              ({milestone.new_on_day} new, at most {milestone.new_left})
+              {milestone.note && `, ${milestone.note}`} ·{" "}
             </span>
           ))}
           {next && (
@@ -594,10 +599,12 @@ function GoalTable({ goal }: { goal: GoalStatus }) {
                   </span>
                 </>
               )}
+              {next.note && ` · then: ${next.note}`}
             </>
           )}
         </p>
       )}
+      {goal.notes && <GoalNotes notes={goal.notes} />}
       <div style={{ overflowX: "auto" }}>
         <table style={{ borderCollapse: "collapse", fontSize: 14 }}>
           <thead>
@@ -606,6 +613,18 @@ function GoalTable({ goal }: { goal: GoalStatus }) {
               <th style={goalTh}>Learned</th>
               <th style={{ ...goalTh, textAlign: "right" }}>New</th>
               <th style={{ ...goalTh, textAlign: "right" }}>Learning</th>
+              <th
+                style={{ ...goalTh, textAlign: "right" }}
+                title="Cards left in their learning steps for a week or more: they fade fastest, and hold back the notes that build on theirs"
+              >
+                Stuck
+              </th>
+              <th
+                style={{ ...goalTh, textAlign: "right" }}
+                title="Cards first studied today"
+              >
+                Today
+              </th>
               <th
                 style={{ ...goalTh, textAlign: "right" }}
                 title="New cards a day that learn the rest in time"
@@ -655,6 +674,12 @@ function GoalTable({ goal }: { goal: GoalStatus }) {
               >
                 Below {Math.round(target * 100)}%
               </th>
+              <th
+                style={goalTh}
+                title="The presets of the settings its new cards use, with their new cards a day"
+              >
+                Presets
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -685,6 +710,8 @@ function GoalTable({ goal }: { goal: GoalStatus }) {
                 </td>
                 <td style={goalNumeric}>{part.new}</td>
                 <td style={goalNumeric}>{part.learning}</td>
+                <td style={goalNumeric}>{part.stale_learning}</td>
+                <td style={goalNumeric}>{part.learned_today}</td>
                 <td style={goalNumeric}>
                   {part.new_per_day_needed === null ? "–" : part.new_per_day_needed.toFixed(1)}
                 </td>
@@ -698,6 +725,14 @@ function GoalTable({ goal }: { goal: GoalStatus }) {
                     : `${Math.round(part.mean_recall_on_date * 100)}%`}
                 </td>
                 <td style={goalNumeric}>{part.below_retention_on_date}</td>
+                <td style={{ ...goalTd, whiteSpace: "nowrap", color: "var(--text-secondary)" }}>
+                  {part.presets
+                    .map((name) => {
+                      const limit = goal.presets.find((p) => p.name === name)?.new_limit;
+                      return limit === undefined ? name : `${name} ${limit}/day`;
+                    })
+                    .join(", ")}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -713,6 +748,32 @@ function GoalTable({ goal }: { goal: GoalStatus }) {
             )
             .join(", ")}
         </p>
+      )}
+      {whole && whole.weeks.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          {goal.parts.length > 1 && (
+            <div
+              className="saved-filters"
+              style={{ marginBottom: 4 }}
+            >
+              <span style={{ color: "var(--text-muted)" }}>New cards left:</span>
+              {goal.parts.map((part) => (
+                <button
+                  key={part.name}
+                  aria-pressed={burndownPart === part.name}
+                  onClick={() => setBurndownPart(part.name)}
+                  style={{ padding: "2px 10px" }}
+                >
+                  {part.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <GoalBurndown
+            goal={goal}
+            part={goal.parts.find((part) => part.name === burndownPart) ?? whole}
+          />
+        </div>
       )}
       {whole && whole.weeks.length > 0 && (
         <div style={{ marginTop: 12 }}>

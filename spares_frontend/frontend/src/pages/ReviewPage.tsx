@@ -48,6 +48,7 @@ import AudioBar from "../components/AudioBar";
 import CardInfo from "../components/CardInfo";
 import CardRenderer from "../components/CardRenderer";
 import CodeText from "../components/CodeText";
+import GoalProgress from "../components/GoalProgress";
 import { RedoIcon, UndoIcon } from "../components/Icons";
 import LinkRelationMark from "../components/LinkRelationMark";
 import { NavbarHelp } from "../components/Navbar";
@@ -2316,6 +2317,7 @@ export default function ReviewPage() {
               </p>
             )}
           </div>
+          {!emptyCollection && <GoalProgress />}
           {emptyCollection && !newNotePanel && (
             <Onboarding
               busy={openingFirst}
