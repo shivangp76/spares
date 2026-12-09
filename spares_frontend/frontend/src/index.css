@@ -561,6 +561,53 @@ button.navbar-link-current {
   padding: 6px 4px 6px 10px;
 }
 
+/* Shows the search behind a name, like a goal's in a review session's header */
+.search-reveal {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+  color: var(--text-muted);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.search-reveal:hover {
+  color: var(--text);
+}
+
+/* A long search is cut short; its button's tooltip has all of it */
+.search-chip-text {
+  display: inline-block;
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+/* All of it, wrapping within the row */
+.search-chip-text-expanded {
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.search-chip:has(.search-chip-text-expanded) {
+  max-width: 100%;
+}
+
+.search-chip .search-chip-expand {
+  padding: 6px 2px;
+  color: var(--text-faint);
+  line-height: 1;
+}
+
+.search-chip .search-chip-expand:hover {
+  color: var(--text);
+}
+
 .search-chip .search-chip-remove {
   padding: 6px 8px 6px 2px;
   color: var(--text-faint);

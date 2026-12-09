@@ -28,7 +28,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useDetailView } from "../hooks/useDetailView";
 import { useGoalName } from "../hooks/useGoalSearches";
 import { usePageKeys } from "../hooks/usePageKeys";
-import { useRecentSearches } from "../hooks/useRecentSearches";
+import { sameQuery, useRecentSearches } from "../hooks/useRecentSearches";
 import { useSavedSearches } from "../hooks/useSavedSearches";
 import { loginPath } from "../login";
 import { readGraphSettings, storeGraphSettings } from "../preferences";
@@ -348,7 +348,7 @@ export default function GraphPage() {
     save: saveRecent,
     remove: removeRecent,
   } = useRecentSearches("spares_graph_recent_searches");
-  // Recent searches that are a goal's show its name
+  // Recent searches that are a goal's show its name; a saved search's are in the Saved row
   const goalName = useGoalName();
   const savedSearches = useSavedSearches();
   // Fetch again after an undo, redo or sync elsewhere changed what is shown
@@ -614,6 +614,7 @@ export default function GraphPage() {
           <RecentSearches
             recent={recent}
             name={goalName}
+            hide={(q) => savedSearches.saved.some((s) => sameQuery(s.query, q))}
             onSelect={search}
             onRemove={removeRecent}
             style={{ marginBottom: 8 }}

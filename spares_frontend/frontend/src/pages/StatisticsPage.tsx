@@ -40,7 +40,7 @@ import { formatMinutes, reviewQueryPath } from "../goals";
 import { useAuth } from "../hooks/useAuth";
 import { useCardStates } from "../hooks/useCardStates";
 import { useGoalName } from "../hooks/useGoalSearches";
-import { useRecentSearches } from "../hooks/useRecentSearches";
+import { sameQuery, useRecentSearches } from "../hooks/useRecentSearches";
 import { useSavedSearches } from "../hooks/useSavedSearches";
 import { runOnServer, useLocalStatus } from "../local/copy";
 import { loginPath } from "../login";
@@ -1831,7 +1831,7 @@ export default function StatisticsPage() {
     save: saveRecent,
     remove: removeRecent,
   } = useRecentSearches("spares_statistics_recent_searches");
-  // Recent searches that are a goal's show its name
+  // Recent searches that are a goal's show its name; a saved search's are in the Saved row
   const goalName = useGoalName();
   const savedSearches = useSavedSearches();
 
@@ -1959,6 +1959,7 @@ export default function StatisticsPage() {
       <RecentSearches
         recent={recent}
         name={goalName}
+        hide={(q) => savedSearches.saved.some((s) => sameQuery(s.query, q))}
         onSelect={applyQuery}
         onRemove={removeRecent}
       />

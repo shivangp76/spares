@@ -76,7 +76,7 @@ import {
 import { useCardStates } from "../hooks/useCardStates";
 import { goalNameOf, useGoalSearches } from "../hooks/useGoalSearches";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { useRecentSearches } from "../hooks/useRecentSearches";
+import { sameQuery, useRecentSearches } from "../hooks/useRecentSearches";
 import { useSavedSearches } from "../hooks/useSavedSearches";
 import type { LookupHandle } from "../languageTools/LookupLayer";
 import { usePendingRender } from "../local/copy";
@@ -556,11 +556,21 @@ export default function ReviewPage() {
   const [filterInput, setFilterInput] = useState(() => initialFilter(searchParams).input);
   const [activeFilter, setActiveFilter] = useState<ReviewFilter | undefined>(undefined);
   const [sessionInfo, setSessionInfo] = useState<string | null>(null);
+  // The search of a session `sessionInfo` names by its goal or saved search, and whether it's shown
+  const [sessionSearch, setSessionSearch] = useState<string | null>(null);
+  const [showSessionSearch, setShowSessionSearch] = useState(false);
   // The searches saved on the Notes and Cards pages, to review the cards they find in one click
   const savedSearches = useSavedSearches();
   // The goals of the settings and their parts, likewise
   const goals = useGoalSearches();
   const recentFilters = useRecentSearches<RecentFilter>("spares_review_recent_filters", sameFilter);
+  /** What a query is called when it is a goal's (or part's) or a saved search. */
+  const searchName = (query: string): string | undefined => {
+    const goal = goalNameOf(goals, query);
+    if (goal) return `goal “${goal}”`;
+    const saved = savedSearches.saved.find((s) => sameQuery(s.query, query));
+    return saved && `saved search “${saved.name}”`;
+  };
   const filterInputRef = useRef<HTMLInputElement>(null);
   // Find in queue, for the filter typed. Open when its query is in the URL, e.g. from a bookmark.
   const [showQueue, setShowQueue] = useState(() => searchParams.has("match"));
@@ -898,7 +908,11 @@ export default function ReviewPage() {
     setError(null);
     setQueryError(null);
     setSessionInfo(null);
+    setShowSessionSearch(false);
     const input = rawInput.trim();
+    // A goal's or saved search is called by its name, with the search one click away
+    const named = mode === "query" ? searchName(input) : undefined;
+    const subject = named ?? `\`${input}\``;
     let filter: ReviewFilter | undefined;
     let info: string | null = null;
     try {
@@ -906,7 +920,7 @@ export default function ReviewPage() {
         if (queryHasLimit(input)) {
           const snapshot = await createReviewSnapshot(input);
           filter = { FilteredTag: { tag_id: snapshot.tag_id } };
-          info = `Reviewing \`${input}\` as filtered tag \`${snapshot.tag_name}\` (${snapshot.rebuilt ? "built for today" : "resumed from earlier today"}, ${snapshot.card_count} cards left)`;
+          info = `Reviewing ${subject} as filtered tag \`${snapshot.tag_name}\` (${snapshot.rebuilt ? "built for today" : "resumed from earlier today"}, ${snapshot.card_count} cards left)`;
         } else {
           filter = { Query: input };
         }
@@ -929,7 +943,8 @@ export default function ReviewPage() {
       setPhase("error");
       return;
     }
-    setSessionInfo(info ?? describeFilter(mode, input));
+    setSessionInfo(info ?? (named ? `Reviewing ${named}` : describeFilter(mode, input)));
+    setSessionSearch(named ? input : null);
     setSessionKey(filterKey(mode, input));
     if (input) recentFilters.save({ mode, input });
     setSearchParams(
@@ -2385,7 +2400,8 @@ export default function ReviewPage() {
           <RecentSearches
             recent={recentFilters.recent}
             label={(f) => `${RECENT_FILTER_PREFIX[f.mode]}${f.input}`}
-            name={(f) => (f.mode === "query" ? goalNameOf(goals, f.input) : undefined)}
+            // A goal's or saved search is in its own row below
+            hide={(f) => f.mode === "query" && searchName(f.input) !== undefined}
             onSelect={(f) => {
               setFilterMode(f.mode);
               setFilterInput(f.input);
@@ -2429,8 +2445,8 @@ export default function ReviewPage() {
                   style={i === 0 ? { fontWeight: 600 } : undefined}
                   title={
                     i === 0
-                      ? `Review the cards of ${goal.name} due today`
-                      : `Review the cards of ${goal.name}'s part ${name} due today`
+                      ? `Review the cards of ${goal.name} due today: ${query}`
+                      : `Review the cards of ${goal.name}'s part ${name} due today: ${query}`
                   }
                 >
                   {name}
@@ -2438,7 +2454,7 @@ export default function ReviewPage() {
               ))}
             </div>
           ))}
-          {filterMode === "query" && (
+          {filterMode === "query" && queryHasLimit(filterInput) && (
             <p style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>
               Queries using <code>limit</code> are saved to a filtered tag once per day, so running
               the same query again later that day resumes it.
@@ -2685,6 +2701,24 @@ export default function ReviewPage() {
               }}
             >
               <CodeText text={sessionInfo} />
+              {sessionSearch !== null && (
+                <>
+                  {" "}
+                  <button
+                    className="search-reveal"
+                    onClick={() => setShowSessionSearch((shown) => !shown)}
+                    aria-expanded={showSessionSearch}
+                    title={showSessionSearch ? "Hide the search" : sessionSearch}
+                  >
+                    {showSessionSearch ? "hide search" : "show search"}
+                  </button>
+                  {showSessionSearch && (
+                    <div>
+                      <code>{sessionSearch}</code>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
           <div

@@ -2,7 +2,8 @@ import { useCallback, useState } from "react";
 
 import { accountKey } from "../local/copyScope";
 
-const RECENT_MAX = 8;
+// More than `RecentSearches` shows, so the ones it hides don't leave it short
+const RECENT_MAX = 16;
 const sameValue = (a: unknown, b: unknown) => a === b;
 
 function load<T>(storageKey: string): T[] {
@@ -22,6 +23,9 @@ function store<T>(storageKey: string, items: T[]): T[] {
   }
   return items;
 }
+
+/** Whether two searches are the same, ignoring surrounding whitespace. */
+export const sameQuery = (a: string, b: string) => a.trim() === b.trim();
 
 /**
  * Recent searches remembered in `localStorage` under `storageKey` (scoped per account), most recent

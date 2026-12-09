@@ -40,7 +40,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useDetailView } from "../hooks/useDetailView";
 import { useGoalName } from "../hooks/useGoalSearches";
 import { useListKeys } from "../hooks/useListKeys";
-import { useRecentSearches } from "../hooks/useRecentSearches";
+import { sameQuery, useRecentSearches } from "../hooks/useRecentSearches";
 import { useRowSelection } from "../hooks/useRowSelection";
 import { useSavedSearches } from "../hooks/useSavedSearches";
 import { useTableSort } from "../hooks/useTableSort";
@@ -386,7 +386,7 @@ export default function NotesPage() {
     save: saveRecentSearch,
     remove: removeRecentSearch,
   } = useRecentSearches("spares_notes_recent_searches");
-  // Recent searches that are a goal's show its name
+  // Recent searches that are a goal's show its name; a saved search's are in the Saved row
   const goalName = useGoalName();
   // Bumped by each search so searching the same query again refetches it
   const [searchCount, setSearchCount] = useState(0);
@@ -878,6 +878,7 @@ export default function NotesPage() {
           <RecentSearches
             recent={recentSearches}
             name={goalName}
+            hide={(q) => savedSearches.saved.some((s) => sameQuery(s.query, q))}
             onSelect={handleSearch}
             onRemove={removeRecentSearch}
             style={{ marginBottom: 16 }}

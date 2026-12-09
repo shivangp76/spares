@@ -30,3 +30,29 @@ export function RedoIcon() {
     </svg>
   );
 }
+
+/** Shows all of a text that was cut short: arrows pointing apart. */
+export function ExpandIcon() {
+  return (
+    <svg
+      {...iconProps}
+      style={{ verticalAlign: "-0.125em" }}
+    >
+      <path d="m7 15 5 5 5-5" />
+      <path d="m7 9 5-5 5 5" />
+    </svg>
+  );
+}
+
+/** Cuts a text short again: arrows pointing together. */
+export function CollapseIcon() {
+  return (
+    <svg
+      {...iconProps}
+      style={{ verticalAlign: "-0.125em" }}
+    >
+      <path d="m7 20 5-5 5 5" />
+      <path d="m7 4 5 5 5-5" />
+    </svg>
+  );
+}
