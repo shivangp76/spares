@@ -62,6 +62,7 @@ use utils::spawn_cli_exec;
 use utils::submit_rating;
 use utils::suspend_cards;
 use utils::suspend_note;
+use utils::tag_card;
 use utils::tag_note;
 
 use crate::card_info::print_card_info;
@@ -142,6 +143,9 @@ impl FilterArgs {
     }
 }
 
+/// The scheduler that rates read-only cards (`read_only` on a preset), whatever the session's is.
+const READ_SCHEDULER: &str = "read";
+
 #[derive(Clone, Debug, Display, EnumIter, EnumString, PartialEq)]
 enum ReviewAction {
     // Used to avoid accidentally pressing <Enter> twice and submitting a rating of 1 by accident
@@ -175,6 +179,12 @@ enum ReviewAction {
     PreviousCardInfo,
     #[strum(serialize = "Tag to modify later")]
     TagNote,
+    /// Asks for a tag for the card, offering the last one given, e.g. to make it read-only
+    #[strum(serialize = "Tag Card…")]
+    TagCard,
+    /// Asks for a tag for the card's note, offering the last one given
+    #[strum(serialize = "Tag Note…")]
+    TagNoteAs,
     #[strum(serialize = "Forget Card")]
     ForgetCard,
     #[strum(serialize = "Set Card Due Date")]
@@ -625,11 +635,14 @@ async fn setup_cli_card_state(
     Ok((rating, recall_duration))
 }
 
+/// The actions to offer: `all_options` as they apply to the card, with `read_ratings`, the `read`
+/// scheduler's Seen, in place of the session's ratings for a read-only card.
 fn build_action_menu(
     all_options: &[ReviewAction],
     card_flipped: bool,
     cli_rating: Option<Rating>,
     has_audio: bool,
+    read_ratings: Option<&[ReviewAction]>,
 ) -> Vec<ReviewAction> {
     let is_cli = cli_rating.is_some();
     let mut options: Vec<ReviewAction> = all_options
@@ -650,6 +663,14 @@ fn build_action_menu(
         })
         .cloned()
         .collect();
+    if let Some(read_ratings) = read_ratings
+        && let Some(first) = options
+            .iter()
+            .position(|x| matches!(x, ReviewAction::Rate { .. }))
+    {
+        options.retain(|x| !matches!(x, ReviewAction::Rate { .. }));
+        options.splice(first..first, read_ratings.iter().cloned());
+    }
     if let Some(rating) = cli_rating {
         options.insert(
             0,
@@ -793,6 +814,11 @@ pub(crate) async fn review_cards(
             )
         });
     }
+
+    // A read-only card is rated Seen, with the `read` scheduler, whatever the session's is
+    let read_ratings = get_scheduler_ratings(READ_SCHEDULER, base_url, client).await?;
+    // What Tag Card and Tag Note offer
+    let mut last_tag = String::new();
 
     // Spawn background task to fetch day statistics
     let mut stats_rx = spawn_stats_fetch(scheduler_name, base_url, client);
@@ -970,6 +996,9 @@ pub(crate) async fn review_cards(
             card_flipped,
             pending_cli_rating.clone(),
             review_card_response.audio.is_some(),
+            review_card_response
+                .read_only
+                .then_some(read_ratings.as_slice()),
         );
         let mut select = Select::new("Action:", options);
         select.vim_mode = true;
@@ -1038,8 +1067,13 @@ pub(crate) async fn review_cards(
                         .expect("rate_duration_local fits chrono::Duration"),
                     tag_id,
                 };
+                let rating_scheduler = if review_card_response.read_only {
+                    READ_SCHEDULER
+                } else {
+                    scheduler_name
+                };
                 last_action_event_id =
-                    submit_rating(scheduler_name, rating_submission, base_url, client).await?;
+                    submit_rating(rating_scheduler, rating_submission, base_url, client).await?;
                 last_action_was_rating = true;
                 previous_card_id = Some(review_card_response.card_id);
 
@@ -1312,6 +1346,53 @@ pub(crate) async fn review_cards(
                 )
                 .await?;
                 last_action_was_rating = false;
+            }
+            ReviewAction::TagCard | ReviewAction::TagNoteAs => {
+                let on_card = matches!(chosen_action, ReviewAction::TagCard);
+                let Ok(tag) = inquire::Text::new(if on_card {
+                    "Tag for the card:"
+                } else {
+                    "Tag for the note:"
+                })
+                .with_initial_value(&last_tag)
+                .prompt() else {
+                    continue;
+                };
+                let tag = tag.trim().to_string();
+                if tag.is_empty() {
+                    continue;
+                }
+                last_action_event_id = if on_card {
+                    tag_card(review_card_response.card_id, &tag, base_url, client).await?
+                } else {
+                    tag_note(review_card_response.note_id, &tag, base_url, client).await?
+                };
+                last_action_was_rating = false;
+                println!("{} tagged `{tag}`.", if on_card { "Card" } else { "Note" });
+                last_tag = tag;
+                // The tag may have made the card read-only, or no longer
+                let filter = filter_args_to_filter(&review_args.filter_args, base_url, client)
+                    .await
+                    .ok()
+                    .flatten();
+                if let Ok(Some(refreshed)) =
+                    get_review_card_by_id(review_card_response.card_id, filter, base_url, client)
+                        .await
+                {
+                    if refreshed.read_only != review_card_response.read_only {
+                        println!(
+                            "The card is {} now.",
+                            if refreshed.read_only {
+                                "read-only: rated Seen"
+                            } else {
+                                "no longer read-only"
+                            }
+                        );
+                    }
+                    review_card_response.read_only = refreshed.read_only;
+                    review_card_response.tags = refreshed.tags;
+                    review_card_response.card_tags = refreshed.card_tags;
+                }
             }
             ReviewAction::SyncNote => {
                 println!("Syncing note...");

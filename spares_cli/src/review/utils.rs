@@ -223,6 +223,41 @@ pub(crate) async fn tag_note(
     Ok(update_response.event_id)
 }
 
+/// Adds `tag_name` to the card's own tags, which its note doesn't have.
+pub(crate) async fn tag_card(
+    card_id: CardId,
+    tag_name: &str,
+    base_url: &str,
+    client: &Client,
+) -> Result<Option<i64>, String> {
+    let body = UpdateCardsRequest {
+        selector: CardsSelector::Ids(vec![card_id]),
+        desired_retention: None,
+        special_state: None,
+        due: None,
+        flag: None,
+        tags: UpdateTags::ModifyTags {
+            tags_to_remove: None,
+            tags_to_add: Some(vec![tag_name.to_string()]),
+        },
+    };
+    let response = client
+        .patch(format!("{base_url}/api/cards"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("{e}"))?;
+    if response.status() != StatusCode::OK {
+        let response_json: Value = response.json().await.map_err(|e| format!("{e}"))?;
+        return Err(format!(
+            "Failed to add tag to card: {:?}",
+            response_json.get("message")
+        ));
+    }
+    let update_response: UpdateCardsResponse = response.json().await.map_err(|e| format!("{e}"))?;
+    Ok(update_response.event_id)
+}
+
 pub(crate) async fn note_id_to_cards(
     note_id: NoteId,
     base_url: &str,

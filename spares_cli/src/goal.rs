@@ -181,9 +181,15 @@ fn render(status: &GoalStatus) -> String {
                 format!("need by {}", milestone.date.format("%b %d"))
             )
         });
+    // Only a goal with read-only cards has their column
+    let read_header = if status.parts.iter().any(|part| part.read_only > 0) {
+        format!(" {:>5}", "read")
+    } else {
+        String::new()
+    };
     let _ = writeln!(
         out,
-        "{:<width$}  {:>6} {:>6} {:>6} {:>5} {:>6} {:>5}  {:>5} {:>9} {:>8}{next_header}  {:<12}  {:<13}  {:>6} {:>7}  presets",
+        "{:<width$}  {:>6} {:>6} {:>6} {:>5} {:>6} {:>5}{read_header}  {:>5} {:>9} {:>8}{next_header}  {:<12}  {:<13}  {:>6} {:>7}  presets",
         "part",
         "cards",
         "new",
@@ -200,7 +206,7 @@ fn render(status: &GoalStatus) -> String {
         format!("<{retention}"),
     );
     for part in &status.parts {
-        let _ = writeln!(out, "{}", row(part, width, next));
+        let _ = writeln!(out, "{}", row(part, width, next, !read_header.is_empty()));
     }
     let held_back = status
         .presets
@@ -420,7 +426,8 @@ fn milestone_need(part: &GoalPartStatus, next: usize) -> String {
         .unwrap_or_else(|| "-".to_string())
 }
 
-fn row(part: &GoalPartStatus, width: usize, next: Option<usize>) -> String {
+/// One part's row of the table, with a column of its read-only cards if `read`.
+fn row(part: &GoalPartStatus, width: usize, next: Option<usize>, read: bool) -> String {
     let need = part
         .new_per_day_needed
         .map_or_else(|| "-".to_string(), |need| format!("{need:.1}"));
@@ -436,8 +443,13 @@ fn row(part: &GoalPartStatus, width: usize, next: Option<usize>) -> String {
     let next = next.map_or_else(String::new, |next| {
         format!("  {:<13}", milestone_need(part, next))
     });
+    let read = if read {
+        format!(" {:>5}", part.read_only)
+    } else {
+        String::new()
+    };
     format!(
-        "{:<width$}  {:>6} {:>6} {:>6} {:>5} {:>6} {:>5}  {:>5} {:>9} {:>8}{next}  {:<12}  {:<13}  {:>6} {:>7}  {}",
+        "{:<width$}  {:>6} {:>6} {:>6} {:>5} {:>6} {:>5}{read}  {:>5} {:>9} {:>8}{next}  {:<12}  {:<13}  {:>6} {:>7}  {}",
         part.name,
         part.cards,
         part.new,
