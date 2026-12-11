@@ -33,9 +33,9 @@ const JJ_ALIASES_BEGIN: &str =
     "# BEGIN spares aliases (rewritten by `spares vcs init --repair-hooks`)";
 const JJ_ALIASES_END: &str = "# END spares aliases";
 
-/// Aliases and merge tools added to the clone's jj config, running `spares` as `spares`. See the
-/// workflow docs.
-fn jj_aliases(spares: &SparesCommand) -> String {
+/// Aliases, merge tools and fix tools added to the clone's jj config, running `spares` as `spares`
+/// and typstyle as `typstyle` (its fix tool disabled when it is `None`). See the workflow docs.
+fn jj_aliases(spares: &SparesCommand, typstyle: Option<&Path>) -> String {
     let aliases = r#"[aliases]
 # Show changed notes as source diff, old render and new render in the browser. Takes `jj diff`'s
 # arguments: `jj rd`, `jj rd -r 'main..@'`, `jj rd --from X --to Y <paths>`
@@ -44,8 +44,9 @@ rd = ["diff", "--tool", "spares-render-diff"]
 spares-pull = ["util", "exec", "--", "sh", "-c", '''
   jj git fetch && jj rebase -b "${1:-@}" -d main@origin
 ''', "spares-pull"]
-# Push a revision (default: @, or @- when @ is empty and not a merge) to spares, then fetch the
-# commits spares made on top of it and move @ onto them
+# Push a revision (default: @, or @- when @ is empty and not a merge) to spares, after running
+# `jj fix` on its unpushed commits, then fetch the commits spares made on top of it and move @ onto
+# them
 spares-push = ["util", "exec", "--", "sh", "-c", '''
   set -e
   rev="${1:-@}"
@@ -58,6 +59,20 @@ spares-push = ["util", "exec", "--", "sh", "-c", '''
   if [ -n "$(jj log --no-graph -r "conflicts() & (main@origin..($rev))" -T '"x"')" ]; then
     echo "resolve the conflicts first (jj log -r 'conflicts()')" >&2; exit 1
   fi
+  # `jj fix` rewrites the commits, after which a commit id names the old one; the change id does not
+  rev="$(jj log --no-graph -r "exactly($rev, 1)" -T 'if(divergent, "", change_id)')"
+  if [ -z "$rev" ]; then echo "the revision is divergent; resolve that first" >&2; exit 1; fi
+  # Format the notes the push changes (and the work on top of them) with the fix tools, such as
+  # typstyle for Typst notes. A note a tool cannot parse is left as it is, with a warning. Live
+  # notes are skipped: their text comes from their source file, and spares rejects edits to it.
+  # Paths of notes have no spaces, so the loop can split on them.
+  live="none()"
+  for f in $(jj log --no-graph -r "main@origin..(($rev)::)" -T 'diff.files().map(|e| e.path() ++ "\n").join("")' | sort -u); do
+    if jj file show -r main@origin -- "root-file:\"$f\"" 2>/dev/null | grep -q '"live_sync_name"'; then
+      live="$live | root-file:\"$f\""
+    fi
+  done
+  jj fix -s "main@origin..$rev" -- "all() ~ ($live)"
   # Checked above to be on top of spares' `main`, so moving the local bookmark anywhere is safe
   jj bookmark set main --allow-backwards -r "$rev"
   # A rejected push must not leave the local `main` on the rejected commit. The variable tells the
@@ -105,7 +120,21 @@ spares-anki-push = ["util", "exec", "--", "sh", "-c", '''
 [merge-tools.spares-render-diff]
 program = @PROGRAM@
 diff-args = @DIFF_ARGS@
+
+# `jj fix` (which `jj spares-push` runs) formats changed Typst notes with typstyle at 120 columns,
+# tinymist's default print width, so notes an editor formatted are left alone (prose is not
+# wrapped). It replaces a `typstyle` fix tool in your own jj config for this repository, rather
+# than both running. Disabled when typstyle was not on the PATH when `spares vcs init` (or
+# `--repair-hooks`) last ran
+[fix.tools.typstyle]
+command = [@TYPSTYLE@, "--line-width", "120"]
+patterns = ["glob:'**/*.typ'"]
+enabled = @TYPSTYLE_ENABLED@
 "#;
+    let typstyle_program = typstyle.map_or_else(
+        || "typstyle".to_string(),
+        |path| path.to_string_lossy().into_owned(),
+    );
     let mut argv = spares.argv();
     let program = argv.remove(0);
     argv.extend(["vcs", "render-diff", "$left", "$right"].map(String::from));
@@ -116,7 +145,19 @@ diff-args = @DIFF_ARGS@
             .replace("@SPARES@", &spares.shell())
             .replace("@PROGRAM@", &toml_edit::Value::from(program).to_string())
             .replace("@DIFF_ARGS@", &diff_args.to_string())
+            .replace(
+                "@TYPSTYLE@",
+                &toml_edit::Value::from(typstyle_program).to_string()
+            )
+            .replace("@TYPSTYLE_ENABLED@", &typstyle.is_some().to_string())
     )
+}
+
+/// The first `name` on the PATH that is a file, as the shell would run it
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
 }
 
 /// `config` with the spares aliases replaced by `aliases`, or added. `None` if it has aliases
@@ -513,7 +554,13 @@ fn setup_jj(clone: &Path, spares: &SparesCommand) -> Result<(), Error> {
         .current_dir(clone)
         .args(["config", "path", "--repo"]))?);
     let config = std::fs::read_to_string(&config_path).unwrap_or_default();
-    match with_jj_aliases(&config, &jj_aliases(spares)) {
+    let typstyle = find_on_path("typstyle");
+    if typstyle.is_none() {
+        println!(
+            "typstyle is not on the PATH, so `jj spares-push` will not format Typst notes. Install it and run `spares vcs init --repair-hooks` to turn that on."
+        );
+    }
+    match with_jj_aliases(&config, &jj_aliases(spares, typstyle.as_deref())) {
         Some(new_config) => {
             if new_config != config {
                 std::fs::write(&config_path, new_config).map_err(|e| miette!("{}", e))?;
@@ -741,7 +788,7 @@ mod tests {
 
     #[test]
     fn test_with_jj_aliases() {
-        let aliases = jj_aliases(&spares("spares"));
+        let aliases = jj_aliases(&spares("spares"), None);
         assert!(aliases.contains("spares-anki-push"));
         assert!(aliases.contains("  'spares' vcs refresh anki\n"));
         let user = "[user]\nname = \"x\"\n";
@@ -749,7 +796,7 @@ mod tests {
         // Added once, then replaced in place.
         let added = with_jj_aliases(user, &aliases).unwrap();
         assert!(added.starts_with(user));
-        let newer = jj_aliases(&spares("/new/spares"));
+        let newer = jj_aliases(&spares("/new/spares"), None);
         let replaced = with_jj_aliases(&added, &newer).unwrap();
         assert_eq!(replaced, format!("{user}\n{newer}"));
         assert_eq!(with_jj_aliases(&replaced, &newer).unwrap(), replaced);
@@ -776,7 +823,7 @@ mod tests {
             "env SPARES_HOST='http://127.0.0.1:8080' SPARES_ROOT='/Users/me/my \"data\"' \
              '/usr/local/bin/spares'"
         );
-        let aliases = jj_aliases(&command);
+        let aliases = jj_aliases(&command, None);
         let config: toml_edit::DocumentMut = aliases.parse().unwrap();
         let strings = |item: &toml_edit::Item| -> Vec<String> {
             item.as_array()
@@ -804,10 +851,44 @@ mod tests {
             ]
         );
         // Without an environment, the program is spares itself
-        let plain: toml_edit::DocumentMut = jj_aliases(&spares("spares")).parse().unwrap();
+        let plain: toml_edit::DocumentMut = jj_aliases(&spares("spares"), None).parse().unwrap();
         assert_eq!(
             plain["merge-tools"]["spares-render-diff"]["program"].as_str(),
             Some("spares")
         );
+    }
+
+    /// `jj spares-push` runs `jj fix`, whose typstyle tool runs the typstyle found on the PATH, and
+    /// is disabled when there was none.
+    #[test]
+    fn jj_aliases_add_the_typstyle_fix_tool() {
+        let found = jj_aliases(
+            &spares("spares"),
+            Some(std::path::Path::new("/opt/my bin/typstyle")),
+        );
+        assert!(found.contains("  jj fix -s \"main@origin..$rev\" -- \"all() ~ ($live)\"\n"));
+        let config: toml_edit::DocumentMut = found.parse().unwrap();
+        let tool = &config["fix"]["tools"]["typstyle"];
+        let command: Vec<&str> = tool["command"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(command, ["/opt/my bin/typstyle", "--line-width", "120"]);
+        assert_eq!(
+            tool["patterns"]
+                .as_array()
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .as_str(),
+            Some("glob:'**/*.typ'")
+        );
+        assert_eq!(tool["enabled"].as_bool(), Some(true));
+
+        let missing: toml_edit::DocumentMut = jj_aliases(&spares("spares"), None).parse().unwrap();
+        let tool = &missing["fix"]["tools"]["typstyle"];
+        assert_eq!(tool["enabled"].as_bool(), Some(false));
     }
 }
