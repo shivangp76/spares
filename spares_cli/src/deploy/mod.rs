@@ -138,6 +138,7 @@ async fn update(profile: Profile) -> Result<(), Error> {
     })?;
     let (root, account_id, account) = crate::local::account().await?;
     let ssh = Ssh::new();
+    ssh.connect(&remote_host)?;
     if ssh.output(&remote_host, "sudo -n true 2>/dev/null && echo yes || true")? != "yes" {
         return Err(miette!(
             "Your user on {remote_host} can't use sudo without a password. Run `spares deploy \

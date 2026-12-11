@@ -1,10 +1,15 @@
 //! Running the programs `spares deploy` drives, over SSH or here, and asking the user.
 
 use std::ffi::OsStr;
+use std::io::BufRead as _;
+use std::io::BufReader;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 use std::process::Stdio;
+use std::sync::mpsc;
+use std::time::Duration;
+use std::time::Instant;
 
 use colored::Colorize;
 use inquire::Confirm;
@@ -135,6 +140,79 @@ impl Ssh {
         command
     }
 
+    /// Opens the shared connection to `host`, failing within seconds if it can't, and at once if
+    /// Tailscale SSH first wants you to sign in again in a browser (its "check" mode), with the
+    /// link, instead of waiting on the sign-in in the middle of a run.
+    pub(super) fn connect(&self, host: &str) -> Result<(), Error> {
+        const TIMEOUT: Duration = Duration::from_secs(30);
+        if host.starts_with('-') {
+            return Err(miette!("Invalid SSH host: {host}"));
+        }
+        let mut child = self
+            .command()
+            .args([
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=20",
+                "--",
+                host,
+                "true",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| miette!("Could not run `ssh`: {e}"))?;
+        let stderr = child.stderr.take().expect("stderr is piped");
+        // Read apart, since a connection left open for later commands can keep the pipe open
+        // after this ssh exits
+        let (lines, received) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if lines.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let deadline = Instant::now() + TIMEOUT;
+        let mut said = Vec::new();
+        loop {
+            let status = child.try_wait().into_diagnostic()?;
+            said.extend(received.try_iter());
+            if let Some(url) = tailscale_check_url(&said) {
+                let _ = child.kill();
+                let _ = child.wait();
+                // Apart from the error, which wraps lines and could break the link
+                eprintln!(
+                    "Tailscale SSH wants you to sign in again before reaching {host}:\n{url}"
+                );
+                return Err(miette!(
+                    "Open the link above to sign in to Tailscale, then run this again."
+                ));
+            }
+            if let Some(status) = status {
+                if status.success() {
+                    return Ok(());
+                }
+                return Err(miette!(
+                    "Could not reach {host} over SSH ({status}).\n{}",
+                    said.join("\n")
+                ));
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(miette!(
+                    "{host} did not answer over SSH in {} seconds.\n{}",
+                    TIMEOUT.as_secs(),
+                    said.join("\n")
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// The output of `remote_command`, a shell command, run on `host`.
     pub(super) fn output(&self, host: &str, remote_command: &str) -> Result<String, Error> {
         if host.starts_with('-') {
@@ -168,6 +246,21 @@ impl Ssh {
         )?;
         Ok(bytes_sent(&stats))
     }
+}
+
+/// The link in Tailscale SSH's banner asking to sign in again ("# Tailscale SSH requires an
+/// additional check. # To authenticate, visit: <link>"), once ssh has printed it.
+fn tailscale_check_url(lines: &[String]) -> Option<&str> {
+    if !lines
+        .iter()
+        .any(|line| line.contains("Tailscale SSH requires an additional check"))
+    {
+        return None;
+    }
+    lines
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .find(|word| word.starts_with("https://"))
 }
 
 /// The bytes sent, from rsync's `--stats`: "Total sent: 1234 B" from macOS's openrsync, or "Total
@@ -204,6 +297,36 @@ mod tests {
         assert_eq!(quote("it's"), r"'it'\''s'");
         assert_eq!(quote(""), "''");
         assert_eq!(quote("$HOME"), "'$HOME'");
+    }
+
+    #[test]
+    fn tailscale_check_url_from_its_banner() {
+        let lines = |text: &str| text.lines().map(String::from).collect::<Vec<_>>();
+        let banner = lines(
+            "# Tailscale SSH requires an additional check.\n# To authenticate, visit: \
+             \n#\n#     https://login.tailscale.com/a/abc123\n#",
+        );
+        assert_eq!(
+            tailscale_check_url(&banner),
+            Some("https://login.tailscale.com/a/abc123")
+        );
+        let same_line = lines(
+            "# Tailscale SSH requires an additional check.\n# To authenticate, visit: \
+             https://login.tailscale.com/a/abc123",
+        );
+        assert_eq!(
+            tailscale_check_url(&same_line),
+            Some("https://login.tailscale.com/a/abc123")
+        );
+        // The link has not come yet
+        assert_eq!(
+            tailscale_check_url(&lines("# Tailscale SSH requires an additional check.")),
+            None
+        );
+        assert_eq!(
+            tailscale_check_url(&lines("ssh: connect to host x: https://example.com")),
+            None
+        );
     }
 
     #[test]
