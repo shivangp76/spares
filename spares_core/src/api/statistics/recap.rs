@@ -134,7 +134,8 @@ fn summarize(rows: &[Row], zone: Zone) -> YearRecap {
     let mut days = BTreeSet::new();
     let mut seconds = 0i64;
     let (mut in_review, mut recalled) = (0u32, 0u32);
-    let mut failing_by_scheduler = std::collections::HashMap::<&str, Vec<u32>>::new();
+    // Whether each scheduler's ratings measure recall, and the ones that fail
+    let mut failing_by_scheduler = std::collections::HashMap::<&str, Option<Vec<u32>>>::new();
     for (at, rating, previous_state, answer_seconds, scheduler_name) in rows {
         recap.reviews += 1;
         seconds += (*answer_seconds).max(0);
@@ -142,14 +143,19 @@ fn summarize(rows: &[Row], zone: Zone) -> YearRecap {
         if role == Some(StateRole::New) {
             recap.cards_learned += 1;
         }
-        if role == Some(StateRole::Review) {
+        let failing = failing_by_scheduler
+            .entry(scheduler_name.as_str())
+            .or_insert_with(|| {
+                crate::schedulers::get_scheduler_from_string(scheduler_name).map_or_else(
+                    |_| Some(vec![1]),
+                    |s| s.measures_recall().then(|| s.failing_ratings()),
+                )
+            });
+        // A read-only card's Seen says nothing of recall
+        if role == Some(StateRole::Review)
+            && let Some(failing) = failing
+        {
             in_review += 1;
-            let failing = failing_by_scheduler
-                .entry(scheduler_name.as_str())
-                .or_insert_with(|| {
-                    crate::schedulers::get_scheduler_from_string(scheduler_name)
-                        .map_or_else(|_| vec![1], |s| s.failing_ratings().clone())
-                });
             if rating.is_some_and(|r| u32::try_from(r).is_ok_and(|r| !failing.contains(&r))) {
                 recalled += 1;
             }

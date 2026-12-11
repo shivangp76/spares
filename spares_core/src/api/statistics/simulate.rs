@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use chrono::DateTime;
@@ -65,6 +66,8 @@ use crate::schedulers::fsrs::utils::model as fsrs_model;
 use crate::schedulers::fsrs::utils::parameters as fsrs_parameters;
 use crate::schedulers::placement::easy_day_weight;
 use crate::schedulers::placement::sibling_weight;
+use crate::schedulers::read::READ_STATE;
+use crate::schedulers::recall_schedulers_sql;
 use crate::schedulers::state_role;
 use crate::schema::review::StateRole;
 use crate::schema::statistics::PlainFsrsComparison;
@@ -326,10 +329,26 @@ async fn load_sim_input(
     let review_kind = ReviewLogKind::Review as u8;
     let preset_expr = preset_sql(&config.queue.presets);
 
-    let preset_filter = match selected_preset {
+    let mut preset_filter = match selected_preset {
         Some(idx) => format!(" AND ({preset_expr}) = {idx}"),
         None => String::new(),
     };
+    // Read-only cards are seen at intervals of their own, which FSRS doesn't simulate
+    let read_only = config
+        .queue
+        .presets
+        .values()
+        .enumerate()
+        .filter(|(_, preset)| preset.read_only)
+        .map(|(index, _)| index)
+        .join(", ");
+    if !read_only.is_empty() {
+        let _ = write!(
+            preset_filter,
+            " AND COALESCE(({preset_expr}), -1) NOT IN ({read_only})"
+        );
+    }
+    let recall = recall_schedulers_sql();
 
     let rows: Vec<CardRow> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT c.note_id, c.\"order\", c.state, c.due, c.stability, c.stability_fast,
@@ -339,12 +358,14 @@ async fn load_sim_input(
          FROM card c
          LEFT JOIN (
              SELECT card_id, MAX(reviewed_at) AS last_rev,
-                    SUM(CASE WHEN previous_state = {STATE_REVIEW} AND rating = 1 THEN 1 ELSE 0 END) AS lapses
+                    SUM(CASE WHEN previous_state = {STATE_REVIEW} AND rating = 1
+                             AND scheduler_name IN ({recall}) THEN 1 ELSE 0 END) AS lapses
              FROM review_log
              WHERE kind = {review_kind} AND card_id IS NOT NULL
              GROUP BY card_id
          ) rl ON rl.card_id = c.id
-         WHERE (c.special_state IS NULL OR c.special_state != {suspended}){preset_filter}"
+         WHERE (c.special_state IS NULL OR c.special_state != {suspended})
+           AND c.state != {READ_STATE}{preset_filter}"
     )))
     .fetch_all(db)
     .await
@@ -532,7 +553,9 @@ async fn load_rating_probs(db: &SqlitePool) -> Result<RatingProbs, Error> {
          FROM review_log
          WHERE kind = {review_kind} AND rating BETWEEN 1 AND 4
            AND previous_state IN ({STATE_NEW}, {STATE_REVIEW})
-         GROUP BY previous_state, rating"
+           AND scheduler_name IN ({recall})
+         GROUP BY previous_state, rating",
+        recall = recall_schedulers_sql(),
     )))
     .fetch_all(db)
     .await

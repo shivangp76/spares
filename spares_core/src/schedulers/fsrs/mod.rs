@@ -291,9 +291,10 @@ impl SrsScheduler for Fsrs {
         recall_duration: Duration,
         rate_duration: Duration,
     ) -> Result<(Card, ReviewLog), Error> {
-        let reviews = review_logs
-            .iter()
-            .filter(|review_log| review_log.kind == ReviewLogKind::Review);
+        // Another scheduler's reviews, like a read-only card's views, say nothing of its memory.
+        let reviews = review_logs.iter().filter(|review_log| {
+            review_log.kind == ReviewLogKind::Review && review_log.scheduler_name == SCHEDULER_NAME
+        });
         let previous_review_log = reviews.clone().next_back();
         let state = number_to_state(card.state).ok_or(Error::Library(LibraryError::Scheduler(
             SchedulerErrorKind::InvalidState(card.state),
@@ -608,8 +609,15 @@ impl SrsScheduler for Fsrs {
         if card.state != state_to_number(State::Review) {
             return Vec::new();
         }
-        // Intervals are measured from the log, so a forget must hide everything before it.
-        let review_logs = effective_review_logs(review_logs);
+        // Intervals are measured from the log, so a forget must hide everything before it, and
+        // from FSRS's own reviews.
+        let review_logs = effective_review_logs(review_logs)
+            .iter()
+            .filter(|review_log| {
+                review_log.kind != ReviewLogKind::Review
+                    || review_log.scheduler_name == SCHEDULER_NAME
+            })
+            .collect::<Vec<_>>();
         let Some(last_review) = review_logs.last() else {
             return Vec::new();
         };

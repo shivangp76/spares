@@ -38,6 +38,7 @@ use crate::schema::review::StateRole;
 
 pub(crate) mod fsrs;
 pub mod placement;
+pub(crate) mod read;
 
 #[cfg(test)]
 pub(crate) use fsrs::optimal_interval_days;
@@ -144,6 +145,38 @@ fn lapse_sql_for(alias: &str, schedulers: &[Box<dyn SrsScheduler>]) -> String {
             .iter()
             .join(", "),
     )
+}
+
+/// SQL that is true for a review log row whose rating passed, by the scheduler named in its
+/// `scheduler_name` ([`SrsScheduler::is_pass`]), like [`lapse_sql`]: a Seen of `read` passes,
+/// though it is FSRS's Again's number. `prefix` is the row's alias and a dot, or nothing.
+pub(crate) fn passed_sql(prefix: &str) -> String {
+    let failing = all_schedulers()
+        .iter()
+        .flat_map(|scheduler| {
+            let name = scheduler.get_scheduler_name().replace('\'', "''");
+            scheduler
+                .failing_ratings()
+                .into_iter()
+                .map(move |id| format!("('{name}', {id})"))
+        })
+        .join(", ");
+    if failing.is_empty() {
+        return format!("({prefix}rating IS NOT NULL)");
+    }
+    format!(
+        "({prefix}rating IS NOT NULL AND ({prefix}scheduler_name, {prefix}rating) NOT IN (VALUES {failing}))"
+    )
+}
+
+/// The names of the schedulers whose ratings measure recall ([`SrsScheduler::measures_recall`]),
+/// quoted and comma separated, for SQL's `scheduler_name IN (...)`.
+pub(crate) fn recall_schedulers_sql() -> String {
+    all_schedulers()
+        .iter()
+        .filter(|scheduler| scheduler.measures_recall())
+        .map(|scheduler| format!("'{}'", scheduler.get_scheduler_name().replace('\'', "''")))
+        .join(", ")
 }
 
 /// The cards that are not suspended or buried and have at least `threshold` review log rows for
@@ -264,6 +297,20 @@ pub trait SrsScheduler: Send + Sync {
     /// have no retrievability.
     fn retrievability_sql(&self, _config: &SparesExternalConfig, _elapsed: &str) -> Option<String> {
         None
+    }
+
+    /// Whether this scheduler's ratings say how well a card was recalled, which statistics of
+    /// recall (true retention, the answer buttons, the reviews' classes) and the optimizer count.
+    /// True by default; `read`'s Seen says only that the card was shown.
+    fn measures_recall(&self) -> bool {
+        true
+    }
+
+    /// Whether a review session can use this scheduler for every card it shows, as FSRS can.
+    /// The same as [`Self::measures_recall`] by default: `read` only rates the cards of a
+    /// read-only preset, whatever the session uses.
+    fn rates_sessions(&self) -> bool {
+        self.measures_recall()
     }
 
     /// The ratings [`Self::is_pass`] rejects.
@@ -408,7 +455,18 @@ pub trait SrsScheduler: Send + Sync {
         )))
     }
 
+    /// The scheduler to replay a card's `review_logs` with: the one that rated its latest review
+    /// ([`replay_scheduler`]), or this one if none did.
+    fn for_replay(&self, review_logs: &[ReviewLog]) -> Box<dyn SrsScheduler> {
+        replay_scheduler(review_logs).unwrap_or_else(|| {
+            get_scheduler_from_string(self.get_scheduler_name()).expect("registered")
+        })
+    }
+
     /// Recomputes each card's memory state from its log and gives it a new due date.
+    ///
+    /// Each card is replayed by the scheduler that rated its latest review (see
+    /// [`Self::for_replay`]), so a read-only card keeps its read schedule.
     ///
     /// Each card is replayed with its own settings from `configs`, which hold the steps of its
     /// [preset](crate::config::QueuePreset), and placed with the top-level ones.
@@ -438,7 +496,7 @@ pub trait SrsScheduler: Send + Sync {
         // a reschedule is meant to replace, except for a pinned card.
         cards_with_review_logs.iter_mut().try_for_each(
             |(card, review_logs)| -> Result<(), Error> {
-                let new_card = self.compute_memory_state(
+                let new_card = self.for_replay(review_logs).compute_memory_state(
                     configs.get(card.id),
                     review_logs.clone(),
                     card.desired_retention,
@@ -463,7 +521,12 @@ pub trait SrsScheduler: Send + Sync {
         let mut rng = StdRng::from_rng(&mut rand::rng());
         for (card, review_logs) in &mut cards_with_review_logs {
             if !pinned.contains(&card.id) {
-                let candidates = self.due_candidates(configs.get(card.id), card, review_logs, at);
+                let candidates = self.for_replay(review_logs).due_candidates(
+                    configs.get(card.id),
+                    card,
+                    review_logs,
+                    at,
+                );
                 if !candidates.is_empty() {
                     card.due = context.place(configs.base(), card, &candidates, &mut rng);
                 }
@@ -532,7 +595,8 @@ pub trait SrsScheduler: Send + Sync {
     /// Like [`SrsScheduler::compute_memory_state`], but returns the card as it stood after each
     /// row of `review_logs`, in the same order. The last element is what
     /// [`SrsScheduler::compute_memory_state`] returns. After a row that is not replayed, the card
-    /// is as it was after the row before.
+    /// is as it was after the row before. Another scheduler's reviews are not replayed, so a card
+    /// with none of this scheduler's reviews replays to a new card.
     ///
     /// The replay uses the current `config`, so after the scheduler's parameters change these
     /// can differ from what the card actually had at the time.
@@ -573,6 +637,14 @@ pub trait SrsScheduler: Send + Sync {
                     // means, and a scheduler that does consult the previous review would
                     // otherwise silently compute intervals across the forget.
                     previous_review_logs.clear();
+                }
+                // Another scheduler's review is not replayed: its ratings mean something else. It
+                // stays in the reviews handed to this one, which may look at it, as `read` does to
+                // start its intervals over after FSRS reviews.
+                ReviewLogKind::Review if review_log.scheduler_name != self.get_scheduler_name() => {
+                    previous_review_logs.push(review_log);
+                    history.push(card.clone());
+                    continue;
                 }
                 ReviewLogKind::Review => {
                     let rating = review_log.rating.ok_or_else(|| {
@@ -637,7 +709,10 @@ pub fn effective_review_logs(review_logs: &[ReviewLog]) -> &[ReviewLog] {
 fn get_all_schedulers() -> Vec<fn() -> Box<dyn SrsScheduler>> {
     // NOTE: Add scheduler here. The first is the default. Schedulers are selected by name: the
     // CLI's `--scheduler-name` (or `SPARES_SCHEDULER`), and the web app's Settings page.
-    let all_schedulers: Vec<fn() -> Box<dyn SrsScheduler>> = vec![|| Box::<fsrs::Fsrs>::default()];
+    let all_schedulers: Vec<fn() -> Box<dyn SrsScheduler>> =
+        vec![|| Box::<fsrs::Fsrs>::default(), || {
+            Box::<read::Read>::default()
+        }];
     all_schedulers
 }
 
@@ -731,12 +806,30 @@ pub(crate) fn all_schedulers() -> Vec<Box<dyn SrsScheduler>> {
         .collect()
 }
 
-/// The names of the schedulers cards can be rated with, the default first.
+/// The names of the schedulers a review session can use, the default first. The others, like
+/// `read`, rate only the cards that ask for them (see [`SrsScheduler::rates_sessions`]).
 pub fn scheduler_names() -> Vec<&'static str> {
     get_all_schedulers()
         .iter()
-        .map(|scheduler| scheduler().get_scheduler_name())
+        .map(|scheduler| scheduler())
+        .filter(|scheduler| scheduler.rates_sessions())
+        .map(|scheduler| scheduler.get_scheduler_name())
         .collect()
+}
+
+/// The scheduler that rated the latest review in `review_logs` since the card was last
+/// forgotten, which replay gives the card's history to, or `None` if there is none or no
+/// scheduler has its name.
+///
+/// Each scheduler replays its own reviews only (see [`SrsScheduler::memory_state_history`]), so
+/// a card that was read-only and is rated with FSRS again, or the other way round, is replayed by
+/// the scheduler that gave it its current due date.
+pub(crate) fn replay_scheduler(review_logs: &[ReviewLog]) -> Option<Box<dyn SrsScheduler>> {
+    let name = &effective_review_logs(review_logs)
+        .iter()
+        .rfind(|review_log| review_log.is_review())?
+        .scheduler_name;
+    get_scheduler_from_string(name).ok()
 }
 
 /// The scheduler to attribute an action to when no review log names one, such as forgetting a

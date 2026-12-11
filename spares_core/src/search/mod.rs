@@ -60,7 +60,8 @@
 //! nothing while both are off.
 //!
 //! `c.state` is the card's FSRS state, written by name or number: `new` (0), `learning` (1),
-//! `review` (2) or `relearning` (3), as in `c.state=review` or `c.state!=new`. Names are matched
+//! `review` (2) or `relearning` (3), as in `c.state=review` or `c.state!=new`, or `read` (4) for a
+//! [read-only](crate::config::QueuePreset::read_only) card that was seen. Names are matched
 //! ignoring case.
 //!
 //! `c.rated` matches against graded reviews only. Forgetting a card is recorded in the review log too,

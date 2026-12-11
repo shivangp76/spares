@@ -1129,7 +1129,7 @@ pub(crate) const FIELDS: [FieldDoc; 44] = [
     doc("c.user_buried", "c.user_buried", "Whether the card was buried by hand"),
     doc("c.scheduler_buried", "c.scheduler_buried", "Whether the card was buried as a sibling"),
     doc("c.waiting_on_links", "c.waiting_on_links", "Whether the card waits for the notes it links to"),
-    doc("c.state", "c.state=review", "The card's state, as its scheduler names it: with FSRS, new, learning, review or relearning"),
+    doc("c.state", "c.state=review", "The card's state, as its scheduler names it: with FSRS, new, learning, review or relearning, and read for a read-only card that was seen"),
     doc("c.flag", "c.flag=red", "The card's colored flag: none, red, orange, green, blue, pink, turquoise or purple"),
     doc("c.custom_data", "c.custom_data.key=1", "A value in the card's custom data"),
     doc("c.rated", "c.rated[>=today-7d]=1", "A rating the card got in a review, from 1 (again) to 4 (easy), in reviews at the time in brackets if there are any"),
@@ -3502,7 +3502,8 @@ fn recall_bound(op: Op, value: f64) -> String {
 
 /// Whether the card has a rating in a review, which compares with `value_str` if there is one,
 /// at the time written in `range`, like the `>=today-7d` of `c.rated[>=today-7d]`. Crams are left
-/// out, since the card's schedule is not based on them.
+/// out, since the card's schedule is not based on them. A rating compared with a value is one of
+/// a scheduler that measures recall: a read-only card's Seen is not an Again, though both are 1.
 fn rated_sql(
     value_str: Option<&str>,
     range: Option<&str>,
@@ -3513,7 +3514,11 @@ fn rated_sql(
         ReviewLogKind::Review as u8
     );
     if let Some(value_str) = value_str {
-        let _ = write!(sql, " AND rl.rating {value_str}");
+        let _ = write!(
+            sql,
+            " AND rl.rating {value_str} AND rl.scheduler_name IN ({})",
+            crate::schedulers::recall_schedulers_sql()
+        );
     }
     if let Some(range) = range {
         let _ = write!(sql, " AND {}", review_time_sql("c.rated", range, context)?);
@@ -4690,7 +4695,10 @@ mod tests {
             .into_iter()
             .find(|f| f.name == "c.state")
             .unwrap();
-        assert_eq!(state.values, ["new", "learning", "review", "relearning"]);
+        assert_eq!(
+            state.values,
+            ["new", "learning", "review", "relearning", "read"]
+        );
         for name in state.values {
             assert!(state.about.contains(&name), "{name}");
         }
@@ -5302,6 +5310,16 @@ mod tests {
         assert_eq!(search("sort_by_asc=c.retrievability").await, [2, 1, 3]);
         assert_eq!(search("sort_by_desc=c.retrievability").await, [1, 2, 3]);
         assert_eq!(search("sort_by_desc=c.lapses,c.id").await, [1, 3, 2]);
+        // A read-only card's Seen is a rating, but not an Again, though both are 1.
+        sqlx::query(
+            "INSERT INTO review_log (card_id, reviewed_at, kind, rating, scheduler_name, previous_state, custom_data, usn) VALUES (3, ?, 0, 1, 'read', 0, '{}', -1)",
+        )
+        .bind(now - day)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(search("c.rated[>=today-7d]").await, [3, 1]);
+        assert_eq!(search("c.rated=1").await, [1]);
     }
 
     #[sqlx::test]

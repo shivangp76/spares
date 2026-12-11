@@ -1066,6 +1066,10 @@ pub mod review {
         /// The card's own tags, in name order, leaving out filtered tags (see
         /// [`crate::api::card_tags`]).
         pub card_tags: Vec<String>,
+        /// Whether the card is [read-only](crate::config::QueuePreset::read_only): rated Seen
+        /// with the `read` scheduler, whatever the session's is, rather than recalled.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub read_only: bool,
         /// Present iff this card is a CLI card.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub cli: Option<CliReviewInfo>,
@@ -2196,6 +2200,12 @@ pub mod goal {
         /// Cards that graduated from their steps, not suspended
         pub review: u32,
         pub suspended: u32,
+        /// Cards of a [read-only](crate::config::QueuePreset::read_only) preset, not suspended:
+        /// seen now and then rather than learned, so they are left out of every other count but
+        /// `cards`, and of the pace, the milestones and the projection's new cards. Tagging cards
+        /// read-only lowers the new cards a day the goal needs.
+        #[serde(default)]
+        pub read_only: u32,
         /// Cards first studied in the last [`PACE_DAYS`](crate::api::goal::PACE_DAYS) days
         pub learned_recently: u32,
         /// Cards first studied today

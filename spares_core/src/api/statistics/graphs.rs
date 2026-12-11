@@ -33,6 +33,8 @@ use crate::schedulers::CardMemory;
 use crate::schedulers::RetrievabilityFn;
 use crate::schedulers::SrsScheduler;
 use crate::schedulers::get_scheduler_from_string;
+use crate::schedulers::passed_sql;
+use crate::schedulers::recall_schedulers_sql;
 use crate::schedulers::state_ids_sql;
 use crate::schedulers::state_role;
 use crate::schedulers::step_states;
@@ -147,16 +149,6 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
-    /// SQL that is 1 for a passing rating, else 0.
-    fn passed(&self) -> String {
-        let failing = self.scheduler.failing_ratings().into_iter().join(", ");
-        if failing.is_empty() {
-            "(rating IS NOT NULL)".to_string()
-        } else {
-            format!("(rating NOT IN ({failing}))")
-        }
-    }
-
     /// SQL for a review's [`Class`]. Crams get one too, which is ignored.
     fn class(&self) -> String {
         format!(
@@ -296,7 +288,7 @@ async fn today_stats(context: &Context<'_>) -> Result<TodayStats, Error> {
              WHERE reviewed_at >= {start} AND reviewed_at < {end} AND kind IN ({REVIEW}, {CRAM}){cards}
              GROUP BY kind, class, passed",
             class = context.class(),
-            passed = context.passed(),
+            passed = passed_sql(""),
             start = context.today_start,
             answer_seconds = context.answer_seconds,
             end = context.tomorrow_start,
@@ -486,7 +478,7 @@ async fn true_retention(context: &Context<'_>) -> Result<Vec<RetentionRow>, Erro
         ),
         ("All time", None, i64::MIN, context.tomorrow_start),
     ];
-    let passed = context.passed();
+    let passed = passed_sql("");
     let counts = futures::future::try_join_all(rows.iter().map(|(_, days, start, end)| {
         // Sums rather than a `GROUP BY`, which would sort every review of the year first.
         let sql = format!(
@@ -495,7 +487,9 @@ async fn true_retention(context: &Context<'_>) -> Result<Vec<RetentionRow>, Erro
              FROM (SELECT COALESCE(previous_interval, 0) < {mature} AS young, {passed} AS passed
                    FROM review_log{hint}
                    WHERE kind = {REVIEW} AND previous_state IN ({review})
+                     AND scheduler_name IN ({recall})
                      AND reviewed_at >= {start} AND reviewed_at < {end}{cards})",
+            recall = recall_schedulers_sql(),
             mature = context.mature_seconds,
             hint = context.cards.scan_hint(days.is_none_or(|days| days > 30)),
             review = state_ids_sql(&[StateRole::Review]),
@@ -540,9 +534,11 @@ async fn answer_buttons(context: &Context<'_>) -> Result<AnswerButtons, Error> {
         .fetch_all(&format!(
             "SELECT {class} AS class, rating, COUNT(*)
              FROM review_log{hint}
-             WHERE reviewed_at >= {start} AND reviewed_at < {end} AND kind = {REVIEW}{cards}
+             WHERE reviewed_at >= {start} AND reviewed_at < {end} AND kind = {REVIEW}
+               AND scheduler_name = '{scheduler}'{cards}
              GROUP BY class, rating",
             class = context.class(),
+            scheduler = context.scheduler.get_scheduler_name().replace('\'', "''"),
             hint = context
                 .cards
                 .scan_hint(context.period_first_day < context.today - Days::new(180)),
@@ -594,7 +590,7 @@ async fn hourly(context: &Context<'_>) -> Result<[HourStats; 24], Error> {
              WHERE reviewed_at >= {start} AND reviewed_at < {end} AND kind IN ({REVIEW}, {CRAM}){cards}
              GROUP BY hour, kind, passed",
             hour = clock.hour("reviewed_at"),
-            passed = context.passed(),
+            passed = passed_sql(""),
             hint = context.cards.scan_hint(context.period_first_day < context.today - Days::new(180)),
             start = context.period_start,
             end = context.tomorrow_start,
@@ -671,9 +667,16 @@ async fn cards_and_distributions(
         })?,
         None => Vec::new(),
     };
+    let memory_states = context
+        .scheduler
+        .get_states()
+        .into_iter()
+        .map(|state| state.id)
+        .collect::<Vec<_>>();
     Ok(summarize_cards(
         counts,
         rows,
+        &memory_states,
         context.scheduler.retrievability(config).as_ref(),
         context.now,
         context.mature_seconds,
@@ -691,9 +694,13 @@ type CardRow = (StateId, Option<u8>, i64, f64, f64, f64, Option<i64>);
     clippy::cast_precision_loss,
     reason = "timestamp differences in seconds are far below 2^52"
 )]
+/// `memory_states` are the states of the scheduler whose memory the distributions are of: cards
+/// in another's, like read-only cards, count in the counts, the intervals and the daily load, but
+/// have no stability, difficulty or retrievability of its.
 fn summarize_cards(
     counts: Vec<StateCount>,
     rows: Vec<CardRow>,
+    memory_states: &[StateId],
     retrievability: Option<&RetrievabilityFn>,
     now: DateTime<Utc>,
     mature_seconds: i64,
@@ -730,10 +737,13 @@ fn summarize_cards(
         let interval_days =
             interval.map(|interval| interval.max(0) as f64 / SECONDS_PER_DAY as f64);
         intervals.extend(interval_days);
-        stabilities.push(stability);
-        difficulties.push(difficulty);
+        let has_memory = memory_states.contains(&state);
+        if has_memory {
+            stabilities.push(stability);
+            difficulties.push(difficulty);
+        }
         let recall = match (retrievability, last_review) {
-            (Some(retrievability), Some(last)) => Some(retrievability(
+            (Some(retrievability), Some(last)) if has_memory => Some(retrievability(
                 CardMemory {
                     stability,
                     stability_fast,
@@ -749,7 +759,9 @@ fn summarize_cards(
             && let Some(interval_days) = interval_days
         {
             daily_load += 1.0 / interval_days.max(1.0);
-            review_stabilities.push(stability);
+            if has_memory {
+                review_stabilities.push(stability);
+            }
             review_recalls.extend(recall);
         }
     }
@@ -869,6 +881,7 @@ mod tests {
         let (counts, distributions) = summarize_cards(
             vec![(review, None, 1)],
             rows,
+            &[review],
             None,
             DateTime::from_timestamp(SECONDS_PER_DAY, 0).unwrap(),
             21 * SECONDS_PER_DAY,

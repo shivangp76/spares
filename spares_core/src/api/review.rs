@@ -24,6 +24,7 @@ use super::note::delete_empty_tags_on;
 use crate::ALLOWED_F64_ERROR;
 use crate::Error;
 use crate::LibraryError;
+use crate::SchedulerErrorKind;
 use crate::TagErrorKind;
 use crate::api::browser_render::add_browser_render_sources;
 use crate::api::browser_render::add_device_sources;
@@ -120,6 +121,7 @@ use crate::schedulers::SrsScheduler;
 use crate::schedulers::effective_review_logs;
 use crate::schedulers::get_scheduler_from_string;
 use crate::schedulers::placement::place_due;
+use crate::schedulers::read::Read;
 use crate::schedulers::state_ids_sql;
 use crate::schedulers::state_role;
 use crate::schedulers::step_states;
@@ -399,6 +401,7 @@ fn build_review_card_response(
         keywords,
         tags,
         card_tags: Vec::new(),
+        read_only: false,
         cli,
         browser_sources: None,
         device_sources: None,
@@ -1274,6 +1277,12 @@ async fn add_card_extras(
         .await
         .map_err(|e| Error::Sqlx { source: e })?
         .unwrap_or(crate::model::CardFlag::None);
+    let config = read_external_config()?;
+    response.read_only = CardConfigs::load(db, &config, Some(&[response.card_id]))
+        .await?
+        .get(response.card_id)
+        .read_schedule
+        .is_some();
     let parser = crate::parsers::find_parser_in_db(db, &response.parser_name, all_parsers).await?;
     let loaded = load_review_card(db, parser.as_ref(), response).await;
     // Only cards compiled in the browser need their note parsed to be shown at all
@@ -1680,6 +1689,28 @@ impl AfterCommit {
     }
 }
 
+/// The scheduler that rates a card whose settings are `config`, when the session rates with
+/// `session`: `read` for a [read-only](crate::config::QueuePreset::read_only) card, whatever the
+/// session uses, else the session's. A session can't rate other cards with `read`.
+fn rating_scheduler<'a>(
+    session: &'a dyn SrsScheduler,
+    read: &'a Read,
+    config: &SparesExternalConfig,
+) -> Result<&'a dyn SrsScheduler, Error> {
+    if config.read_schedule.is_some() {
+        return Ok(read);
+    }
+    if !session.rates_sessions() {
+        return Err(Error::Library(LibraryError::Scheduler(
+            SchedulerErrorKind::InvalidInput(format!(
+                "the `{}` scheduler only rates the cards of read-only presets",
+                session.get_scheduler_name()
+            )),
+        )));
+    }
+    Ok(session)
+}
+
 /// [`rate_card_with_config`] in the caller's transaction, which has to commit before the returned
 /// [`AfterCommit`] runs.
 #[expect(clippy::too_many_lines)]
@@ -1720,6 +1751,12 @@ async fn rate_card_on(
         .fetch_one(&mut *db)
         .await
         .map_err(|e| Error::Sqlx { source: e })?;
+    // With the steps and sibling burying of the card's preset
+    // Boxed, since every caller of rating carries its future
+    let configs = Box::pin(CardConfigs::load(&mut *db, config, Some(&[card_id]))).await?;
+    let config = configs.get(card_id);
+    let read = Read;
+    let scheduler = rating_scheduler(scheduler, &read, config)?;
     if let Some(filtered_tag) = &filtered_tag_opt
         && !filtered_tag.reschedule
     {
@@ -1737,14 +1774,27 @@ async fn rate_card_on(
         .await?;
         return Ok((event_id, AfterCommit::default()));
     }
-    let card = before_card.clone();
-    // With the steps and sibling burying of the card's preset
-    // Boxed, since every caller of rating carries its future
-    let configs = Box::pin(CardConfigs::load(&mut *db, config, Some(&[card_id]))).await?;
-    let config = configs.get(card_id);
+    let mut card = before_card.clone();
 
     // Get review logs for this card
     let mut review_logs = fetch_review_logs_for_replay(&mut *db, card_id).await?;
+    // A card the other scheduler last rated, like a read-only card rated with FSRS again, takes
+    // up from this scheduler's own reviews of it, if any. Not for a card that becomes read-only:
+    // `read` keeps no memory, and replaying would make a card in review look new, so its first
+    // Seen would be logged as a new card's and use up one of today's new cards.
+    if scheduler.measures_recall()
+        && !scheduler
+            .get_states()
+            .iter()
+            .any(|state| state.id == card.state)
+    {
+        let replayed =
+            scheduler.compute_memory_state(config, review_logs.clone(), card.desired_retention)?;
+        card.stability = replayed.stability;
+        card.stability_fast = replayed.stability_fast;
+        card.difficulty = replayed.difficulty;
+        card.state = replayed.state;
+    }
 
     // Schedule card.
     // After a forget the newest row is the marker, and reviews before it were explicitly

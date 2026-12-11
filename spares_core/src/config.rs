@@ -763,6 +763,8 @@ impl Default for TagBuriedConfig {
 /// - The order of its cards, [`Self::new_order`] and [`Self::review_order`].
 /// - Its steps, [`Self::learning_steps`] and [`Self::relearning_steps`].
 /// - Sibling burying, [`Self::bury_new_siblings`] and [`Self::bury_review_siblings`].
+/// - Whether its cards are only read, not recalled, [`Self::read_only`], and how often they come
+///   back.
 ///
 /// Everything else stays global. The FSRS parameters are fitted to the whole review log, so
 /// there is one set of them. [`QueueConfig::new_review_mix`], [`QueueConfig::interleave_by`] and
@@ -841,6 +843,104 @@ pub struct QueuePreset {
     /// Whether rating a card of this preset buries its note's review cards due today, in place
     /// of [`QueueConfig::bury_review_siblings`].
     pub bury_review_siblings: Option<bool>,
+    /// Whether this preset's cards are only read, not recalled: cards worth seeing now and then,
+    /// like a long proof that is not on the exam, without trying to remember them. `false` by
+    /// default.
+    ///
+    /// Review shows a read-only card's front as usual, and its back when asked, but has one
+    /// rating for it, Seen, instead of FSRS's four. Each time it is seen, it comes back after a
+    /// longer interval, whatever was remembered: [`Self::read_first_interval`] after it is first
+    /// seen, then each interval [`Self::read_interval_factor`] times the one before, up to
+    /// [`Self::read_maximum_interval`]. With the defaults, 1, 2.5, 6.25, 15.6 and then 30 days.
+    ///
+    /// - Seen is a rating of the `read` scheduler, so the review log keeps it apart from the
+    ///   FSRS reviews: it is not a lapse, nor a review of true retention or the answer buttons,
+    ///   and the optimizer leaves out the cards that have one. The card's state is `read`
+    ///   (`c.state=read`), which the queue, its daily limits and sibling burying treat as a
+    ///   review. A goal's [`retention`](Goal::retention) doesn't bring it back early, and
+    ///   `spares goal` counts it apart, as read-only, out of the new cards left to learn.
+    /// - Its new cards count toward this preset's [`Self::new_cards_daily_limit`] and the
+    ///   top-level one, as any preset's do, so a preset listed before the presets of a course
+    ///   takes its read-only cards out of their limits. Without a limit of its own, the top-level
+    ///   one is all that holds them back.
+    /// - A card that was rated with FSRS before restarts at the first interval when it is first
+    ///   seen. A card that leaves the preset keeps its due date, and is rated with FSRS again at
+    ///   its next review, from its FSRS reviews before it became read-only, or as a new card if
+    ///   it had none.
+    ///
+    /// ```toml
+    /// [queue.presets.exam-skim]       # listed first, so it wins over the exam's presets
+    /// query = 'tag="exam:skim"'       # card tags too, so one cloze of a note can be read-only
+    /// read_only = true
+    /// new_cards_daily_limit = 5
+    /// ```
+    pub read_only: bool,
+    /// How long after a read-only card is first seen it comes back, in seconds. One day by
+    /// default. Only with [`Self::read_only`].
+    #[serde_as(as = "Option<serde_with::DurationSeconds<i64>>")]
+    pub read_first_interval: Option<Duration>,
+    /// How many times longer each interval of a read-only card is than the one before. 2.5 by
+    /// default, and at least 1. Only with [`Self::read_only`].
+    pub read_interval_factor: Option<f64>,
+    /// The longest interval of a read-only card, in seconds. 30 days by default. Only with
+    /// [`Self::read_only`].
+    #[serde_as(as = "Option<serde_with::DurationSeconds<i64>>")]
+    pub read_maximum_interval: Option<Duration>,
+}
+
+/// When a [read-only](QueuePreset::read_only) card comes back after it is seen: the settings of
+/// its preset, with their defaults.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadSchedule {
+    pub first_interval: Duration,
+    pub factor: f64,
+    pub maximum_interval: Duration,
+}
+
+impl Default for ReadSchedule {
+    fn default() -> Self {
+        Self {
+            first_interval: Duration::days(1),
+            factor: 2.5,
+            maximum_interval: Duration::days(30),
+        }
+    }
+}
+
+impl ReadSchedule {
+    /// The interval after a card is seen, when it was seen `seen_before` times before (since it
+    /// last became read-only).
+    ///
+    /// For example, with the defaults, 1 day after the first time (`seen_before = 0`), 2.5 days
+    /// after the second, and 30 days from the fifth on.
+    pub fn interval(&self, seen_before: usize) -> Duration {
+        #[expect(clippy::cast_precision_loss, reason = "seconds of an interval")]
+        let (first, maximum) = (
+            self.first_interval.num_seconds() as f64,
+            self.maximum_interval.num_seconds() as f64,
+        );
+        let exponent = i32::try_from(seen_before).unwrap_or(i32::MAX);
+        let seconds = (first * self.factor.powi(exponent)).min(maximum);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "at most the maximum interval"
+        )]
+        Duration::seconds(seconds.round() as i64)
+    }
+}
+
+impl QueuePreset {
+    /// [`Self::read_only`]'s schedule, or `None` if the preset's cards are recalled.
+    pub(crate) fn read_schedule(&self) -> Option<ReadSchedule> {
+        let default = ReadSchedule::default();
+        self.read_only.then(|| ReadSchedule {
+            first_interval: self.read_first_interval.unwrap_or(default.first_interval),
+            factor: self.read_interval_factor.unwrap_or(default.factor),
+            maximum_interval: self
+                .read_maximum_interval
+                .unwrap_or(default.maximum_interval),
+        })
+    }
 }
 
 /// The card ids a [`QueuePreset::query`] found, looked up once per config read, so the queries of
@@ -863,6 +963,7 @@ impl QueuePreset {
             || self.relearning_steps.is_some()
             || self.bury_new_siblings.is_some()
             || self.bury_review_siblings.is_some()
+            || self.read_only
     }
 
     /// Whether this preset has a daily limit of its own.
@@ -1361,6 +1462,11 @@ pub struct SparesExternalConfig {
     /// font_size = 14
     /// ```
     pub web: serde_json::Map<String, serde_json::Value>,
+    /// The [read-only](QueuePreset::read_only) schedule of the card these settings rate, set by
+    /// [`Self::for_preset`] for a card of a read-only preset, which the `read` scheduler rates.
+    /// `None` at the top level.
+    #[serde(skip)]
+    pub(crate) read_schedule: Option<ReadSchedule>,
 }
 
 /// A `[goals.<name>]` table of the settings: a set of cards to know by a date, like an exam's.
@@ -1645,6 +1751,7 @@ impl Default for SparesExternalConfig {
             tts_command: None,
             goals: IndexMap::new(),
             web: serde_json::Map::new(),
+            read_schedule: None,
         }
     }
 }
@@ -1749,6 +1856,7 @@ impl SparesExternalConfig {
                     validate_steps(&key(setting), steps)?;
                 }
             }
+            validate_read_schedule(preset, &key)?;
         }
         Ok(())
     }
@@ -1954,8 +2062,9 @@ impl SparesExternalConfig {
     }
 
     /// The settings a card of the preset at index `preset` of [`QueueConfig::presets`] is rated
-    /// with: these, with the preset's steps and sibling burying in place of the top-level ones.
-    /// Borrowed when nothing changes, as for `None` (a card matching no preset).
+    /// with: these, with the preset's steps and sibling burying in place of the top-level ones,
+    /// and its [`read_schedule`](Self::read_schedule) if it is read-only. Borrowed when nothing
+    /// changes, as for `None` (a card matching no preset).
     pub(crate) fn for_preset(&self, preset: Option<usize>) -> Cow<'_, Self> {
         let Some(preset) = preset
             .and_then(|index| self.queue.presets.get_index(index))
@@ -1977,8 +2086,58 @@ impl SparesExternalConfig {
         if let Some(bury) = preset.bury_review_siblings {
             config.queue.bury_review_siblings = bury;
         }
+        config.read_schedule = preset.read_schedule();
         Cow::Owned(config)
     }
+}
+
+/// Checks a preset's read-only intervals, as [`QueuePreset::read_only`] describes. `key` names
+/// one of its settings.
+fn validate_read_schedule(
+    preset: &QueuePreset,
+    key: &impl Fn(&str) -> String,
+) -> Result<(), String> {
+    if !preset.read_only {
+        let set = [
+            ("read_first_interval", preset.read_first_interval.is_some()),
+            (
+                "read_interval_factor",
+                preset.read_interval_factor.is_some(),
+            ),
+            (
+                "read_maximum_interval",
+                preset.read_maximum_interval.is_some(),
+            ),
+        ];
+        if let Some((setting, _)) = set.into_iter().find(|(_, set)| *set) {
+            return Err(format!(
+                "`{}` is only for read-only cards: set `{} = true` too.",
+                key(setting),
+                key("read_only")
+            ));
+        }
+        return Ok(());
+    }
+    let schedule = preset.read_schedule().expect("read-only");
+    if schedule.first_interval < Duration::hours(1) {
+        return Err(format!(
+            "`{}` must be at least an hour (3600 seconds).",
+            key("read_first_interval")
+        ));
+    }
+    if !(schedule.factor.is_finite() && schedule.factor >= 1.0) {
+        return Err(format!(
+            "`{}` must be at least 1, as in 2.5.",
+            key("read_interval_factor")
+        ));
+    }
+    if schedule.maximum_interval < schedule.first_interval {
+        return Err(format!(
+            "`{}` must not be shorter than the first interval.",
+            key("read_maximum_interval")
+        ));
+    }
+    Ok(())
 }
 
 /// Checks `steps`, the value of `name`, as [`SparesExternalConfig::learning_steps`] describes.

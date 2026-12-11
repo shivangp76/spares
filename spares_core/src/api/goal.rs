@@ -15,6 +15,7 @@ use sqlx::AssertSqlSafe;
 use sqlx::SqlitePool;
 
 use crate::Error;
+use crate::api::preset::preset_sql;
 use crate::api::statistics::local_time::Zone;
 use crate::api::study_pace::capped_answer_seconds;
 use crate::config::Goal;
@@ -60,6 +61,33 @@ fn cards_sql(goal: &Goal, part: Option<usize>) -> String {
         Some(index) => goal.part_sql(index),
         None => goal.query_sql.clone(),
     }
+}
+
+/// The SQL of the ids of the cards `cards_sql` selects whose preset is
+/// [read-only](crate::config::QueuePreset::read_only) if `read_only`, or of the others. `None`,
+/// for the read-only cards, if no preset is.
+fn read_only_split(
+    config: &SparesExternalConfig,
+    cards_sql: &str,
+    read_only: bool,
+) -> Option<String> {
+    let presets = config
+        .queue
+        .presets
+        .values()
+        .enumerate()
+        .filter(|(_, preset)| preset.read_only)
+        .map(|(index, _)| index)
+        .join(", ");
+    if presets.is_empty() {
+        return (!read_only).then(|| cards_sql.to_string());
+    }
+    let not = if read_only { "" } else { "NOT " };
+    Some(format!(
+        "SELECT c.id FROM card c WHERE c.id IN ({cards_sql}) \
+         AND {not}COALESCE({preset}, -1) IN ({presets})",
+        preset = preset_sql(&config.queue.presets),
+    ))
 }
 
 /// One card of a goal, for [`part_status`].
@@ -119,6 +147,12 @@ pub async fn goal_status(
 ) -> Result<Vec<GoalStatus>, Error> {
     let zone = config.zone();
     let today = zone.date(now);
+    // The read-only split of each part looks up cards' presets: their queries' cards are looked
+    // up once, not in every query
+    if !config.goals.is_empty() && config.queue.presets.values().any(|preset| preset.read_only) {
+        crate::api::note_position::ensure_note_positions_in(db, &config.queue).await?;
+        crate::api::preset::resolve_preset_queries(db, config).await?;
+    }
     // Cards are scheduled by the default scheduler unless rated otherwise, and only it has a
     // forgetting curve today.
     let recall = all_schedulers()
@@ -132,7 +166,7 @@ pub async fn goal_status(
         for (index, part_name) in names.enumerate() {
             let sql = cards_sql(goal, index.checked_sub(1));
             let part = (index > 0).then_some(part_name.as_str());
-            let (part, history) = part_status(
+            let (mut part, history) = part_status(
                 db,
                 config,
                 goal,
@@ -143,6 +177,21 @@ pub async fn goal_status(
                 recall.as_ref(),
             )
             .await?;
+            // `cards` and `suspended` count the read-only cards too
+            let (all, read_only): (u32, u32) = match read_only_split(config, &sql, true) {
+                Some(read_only) => sqlx::query_as(AssertSqlSafe(format!(
+                    "SELECT COUNT(*), COALESCE(SUM(c.special_state IS NOT {suspended}), 0) \
+                     FROM card c WHERE c.id IN ({read_only})",
+                    suspended = SpecialState::Suspended as u8,
+                )))
+                .fetch_one(db)
+                .await
+                .map_err(|e| Error::Sqlx { source: e })?,
+                None => (0, 0),
+            };
+            part.cards += all;
+            part.suspended += all - read_only;
+            part.read_only = read_only;
             parts.push(part);
             histories.push(history);
         }
@@ -165,8 +214,11 @@ pub async fn goal_status(
 }
 
 /// [`GoalPartStatus`] of the cards `cards_sql` selects, named `name`, of `goal` or of one of its
-/// parts, whose search is `query`, without its milestones, and the history of those of its cards
-/// that aren't suspended.
+/// parts, whose search is `query`, without its milestones and read-only cards, and the history of
+/// those of its cards that aren't suspended.
+///
+/// Read-only cards are left out of everything but the reviews and minutes of its weeks: they
+/// aren't learned, so they are no part of the pace, the milestones or the recall on the day.
 #[expect(
     clippy::too_many_arguments,
     reason = "the part and what it is measured against"
@@ -182,12 +234,13 @@ async fn part_status(
     recall: Option<&RetrievabilityFn>,
 ) -> Result<(GoalPartStatus, Vec<CardHistory>), Error> {
     let review = ReviewLogKind::Review as u8;
+    let learned_sql = read_only_split(config, cards_sql, false).expect("the cards to learn");
     let cards: Vec<GoalCard> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT c.state, c.special_state, c.stability, c.stability_fast, c.difficulty, \
          (SELECT n.created_at FROM note n WHERE n.id = c.note_id) AS created_at, \
          (SELECT MIN(rl.reviewed_at) FROM review_log rl WHERE rl.card_id = c.id AND rl.kind = {review}) AS first_review, \
          (SELECT MAX(rl.reviewed_at) FROM review_log rl WHERE rl.card_id = c.id AND rl.kind = {review}) AS last_review \
-         FROM card c WHERE c.id IN ({cards_sql})"
+         FROM card c WHERE c.id IN ({learned_sql})"
     )))
     .fetch_all(db)
     .await
@@ -204,6 +257,7 @@ async fn part_status(
         learning: 0,
         review: 0,
         suspended: 0,
+        read_only: 0,
         learned_recently: 0,
         learned_today: 0,
         stale_learning: 0,
@@ -374,7 +428,10 @@ async fn add_projection(
         projection::load(db, config, &goal.query_sql, days_until(goal.learned_by())).await?;
     let output = projection::simulate(&input);
     for (index, part) in parts.iter_mut().enumerate() {
-        let sql = cards_sql(goal, index.checked_sub(1));
+        // Read-only cards take their preset's limits and the time they are seen in the
+        // projection, but aren't learned.
+        let sql = read_only_split(config, &cards_sql(goal, index.checked_sub(1)), false)
+            .expect("the cards to learn");
         let ids: std::collections::HashSet<CardId> = sqlx::query_scalar(AssertSqlSafe(sql))
             .fetch_all(db)
             .await
@@ -1294,6 +1351,35 @@ mod tests {
             .collect::<Vec<_>>();
         // Added 30 days ago, then studied one at a time
         assert_eq!(new_left, [0, 0, 0, 4, 4, 3, 2, 1]);
+    }
+
+    /// Read-only cards count toward the goal's cards, apart, and not as new cards to learn, so
+    /// tagging cards read-only lowers the pace a goal needs.
+    #[sqlx::test]
+    async fn read_only_cards_are_not_to_learn(pool: SqlitePool) {
+        let now = Utc::now();
+        tagged_cards(
+            &pool,
+            &[&["exam:prob"], &["exam:prob", "skim"], &["exam:spdes"]],
+            now - Duration::days(1),
+        )
+        .await;
+        let date = SparesExternalConfig::default().zone().date(now) + Duration::days(30);
+        let without = goal_status(&pool, &config(date, ""), now).await.unwrap();
+        let mut with = config(date, "");
+        with.queue = parse("[queue.presets.skim]\ntags = [\"skim\"]\nread_only = true\n").queue;
+        with.validate().unwrap();
+        let with = goal_status(&pool, &with, now).await.unwrap();
+        let counts = |parts: &[GoalPartStatus]| {
+            parts
+                .iter()
+                .map(|part| (part.cards, part.new, part.read_only))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(counts(&without[0].parts), [(3, 3, 0), (2, 2, 0), (1, 1, 0)]);
+        assert_eq!(counts(&with[0].parts), [(3, 2, 1), (2, 1, 1), (1, 1, 0)]);
+        let needed = |status: &[GoalStatus]| status[0].parts[0].new_per_day_needed.unwrap();
+        assert!(needed(&with) < needed(&without));
     }
 
     /// `goal=` finds a goal's cards, or a part's, by the goal's compiled query.

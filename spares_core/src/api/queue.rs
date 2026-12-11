@@ -3145,6 +3145,175 @@ pub(crate) mod preset_tests {
                 .unwrap();
         assert_eq!(sibling, Some(SpecialState::SchedulerBuried));
     }
+
+    const READ_ONLY: &str = r#"
+        [queue.presets.skim]
+        tags = ["skim"]
+        read_only = true
+    "#;
+
+    /// Rates `card_id` as a session with FSRS does, Good, at `at`.
+    async fn rate_good(
+        pool: &SqlitePool,
+        config: &SparesExternalConfig,
+        card_id: CardId,
+        at: DateTime<Utc>,
+    ) {
+        let scheduler = get_scheduler_from_string("fsrs").unwrap();
+        rate_card_with_config(
+            pool,
+            scheduler.as_ref(),
+            config,
+            RatingSubmission {
+                card_id,
+                rating: 3,
+                recall_duration: Duration::seconds(5),
+                rate_duration: Duration::seconds(1),
+                tag_id: None,
+            },
+            at,
+            true,
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn state_and_due(pool: &SqlitePool, card_id: CardId) -> (StateId, DateTime<Utc>) {
+        sqlx::query_as(r"SELECT state, due FROM card WHERE id = ?")
+            .bind(card_id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// A read-only card is rated Seen by `read`, whatever the session's scheduler and rating,
+    /// and comes back after 1 day, then 2.5, whatever was remembered. Other cards are rated as
+    /// before.
+    #[sqlx::test]
+    async fn read_only_cards_are_seen_at_growing_intervals(pool: SqlitePool) {
+        let now = Utc::now();
+        let ids = tagged_cards(&pool, &[&["skim"], &[]], now - Duration::days(1)).await;
+        let config = parse(READ_ONLY);
+        rate_good(&pool, &config, ids[0], now).await;
+        let (state, due) = state_and_due(&pool, ids[0]).await;
+        assert_eq!(state, crate::schedulers::read::READ_STATE);
+        assert_eq!(due.timestamp(), (now + Duration::days(1)).timestamp());
+        rate_good(&pool, &config, ids[0], due).await;
+        let (_, next_due) = state_and_due(&pool, ids[0]).await;
+        assert_eq!((next_due - due).num_hours(), 60);
+        let logs: Vec<(String, Option<i64>)> = sqlx::query_as(
+            r"SELECT scheduler_name, rating FROM review_log WHERE card_id = ? ORDER BY id",
+        )
+        .bind(ids[0])
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            logs,
+            [("read".to_string(), Some(1)), ("read".to_string(), Some(1))]
+        );
+
+        rate_good(&pool, &config, ids[1], now).await;
+        let (state, _) = state_and_due(&pool, ids[1]).await;
+        assert_eq!(state, 1, "the other card is in FSRS's learning steps");
+
+        // A reschedule keeps the read card on its read schedule.
+        let scheduler = get_scheduler_from_string("fsrs").unwrap();
+        crate::api::review::reschedule_all_cards(&pool, scheduler.as_ref(), &config, next_due)
+            .await
+            .unwrap();
+        assert_eq!(
+            state_and_due(&pool, ids[0]).await,
+            (crate::schedulers::read::READ_STATE, next_due)
+        );
+    }
+
+    /// A card that leaves the read-only preset is rated with FSRS again, from its FSRS reviews
+    /// before it became read-only: none here, so it starts its learning steps as a new card.
+    #[sqlx::test]
+    async fn a_card_leaving_read_only_is_rated_with_fsrs_again(pool: SqlitePool) {
+        let now = Utc::now();
+        let ids = tagged_cards(&pool, &[&["skim"]], now - Duration::days(1)).await;
+        rate_good(&pool, &parse(READ_ONLY), ids[0], now).await;
+        let later = now + Duration::days(1);
+        rate_good(&pool, &parse(""), ids[0], later).await;
+        let (state, due) = state_and_due(&pool, ids[0]).await;
+        assert_eq!(state, 1, "in FSRS's learning steps");
+        assert!(due - later < Duration::hours(1), "{}", due - later);
+    }
+
+    /// A card in review that becomes read-only is logged as a review when first seen, not as a
+    /// new card, so it doesn't use up one of today's new cards.
+    #[sqlx::test]
+    async fn a_reviewed_card_becoming_read_only_is_seen_as_a_review(pool: SqlitePool) {
+        let now = Utc::now();
+        let ids = tagged_cards(&pool, &[&["skim"]], now - Duration::days(30)).await;
+        rate_good(&pool, &parse(""), ids[0], now - Duration::days(20)).await;
+        sqlx::query("UPDATE card SET state = 2, stability = 10.0, difficulty = 5.0 WHERE id = ?")
+            .bind(ids[0])
+            .execute(&pool)
+            .await
+            .unwrap();
+        let config = parse(READ_ONLY);
+        let new_left = async || {
+            crate::api::review::daily_limits_left_with(&pool, &config, now)
+                .await
+                .unwrap()
+                .new
+        };
+        let before = new_left().await;
+        rate_good(&pool, &config, ids[0], now).await;
+        assert_eq!(new_left().await, before);
+        let previous_state: StateId = sqlx::query_scalar(
+            r"SELECT previous_state FROM review_log WHERE card_id = ? ORDER BY id DESC LIMIT 1",
+        )
+        .bind(ids[0])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(previous_state, 2);
+    }
+
+    /// The `read` scheduler only rates the cards of read-only presets.
+    #[sqlx::test]
+    async fn a_session_cannot_rate_with_read(pool: SqlitePool) {
+        let now = Utc::now();
+        let ids = tagged_cards(&pool, &[&[]], now - Duration::days(1)).await;
+        let read = get_scheduler_from_string("read").unwrap();
+        let error = rate_card_with_config(
+            &pool,
+            read.as_ref(),
+            &parse(""),
+            RatingSubmission {
+                card_id: ids[0],
+                rating: 1,
+                recall_duration: Duration::seconds(5),
+                rate_duration: Duration::seconds(1),
+                tag_id: None,
+            },
+            now,
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("read-only"), "{error}");
+        assert!(!crate::schedulers::scheduler_names().contains(&"read"));
+    }
+
+    #[test]
+    fn read_intervals_need_read_only() {
+        let error = invalid("[queue.presets.p]\ntags = [\"a\"]\nread_interval_factor = 2.0\n");
+        assert!(error.contains("read_only = true"), "{error}");
+        let error = invalid(
+            "[queue.presets.p]\ntags = [\"a\"]\nread_only = true\nread_interval_factor = 0.5\n",
+        );
+        assert!(error.contains("at least 1"), "{error}");
+        let config = parse(
+            "[queue.presets.p]\ntags = [\"a\"]\nread_only = true\nread_maximum_interval = 864000\n",
+        );
+        let schedule = config.queue.presets["p"].read_schedule().unwrap();
+        assert_eq!(schedule.interval(10), Duration::days(10));
+    }
 }
 
 #[cfg(test)]

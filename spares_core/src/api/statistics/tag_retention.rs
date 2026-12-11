@@ -15,6 +15,7 @@ use std::collections::HashSet;
 
 use chrono::DateTime;
 use chrono::Utc;
+use itertools::Itertools;
 use serde::Deserialize;
 use serde::Serialize;
 use sqlx::AssertSqlSafe;
@@ -59,13 +60,19 @@ pub async fn tag_retention(
         return Ok(Vec::new());
     };
     let new = state_ids_sql(&[StateRole::New]);
+    // Only the cards the scheduler has a memory of, not read-only ones
+    let own = scheduler
+        .get_states()
+        .iter()
+        .map(|state| state.id)
+        .join(", ");
     let review = ReviewLogKind::Review as u8;
     // As one JSON array each, which is several times faster to read than a row each
     let cards_sql = format!(
         "SELECT json_group_array(json_array(c.id, c.stability, c.stability_fast, c.difficulty, last))
          FROM (SELECT c.*, (SELECT MAX(rl.reviewed_at) FROM review_log rl
                             WHERE rl.card_id = c.id AND rl.kind = {review}) AS last
-               FROM card c WHERE c.state NOT IN ({new})) c
+               FROM card c WHERE c.state NOT IN ({new}) AND c.state IN ({own})) c
          WHERE last IS NOT NULL"
     );
     let tags_sql = format!(
