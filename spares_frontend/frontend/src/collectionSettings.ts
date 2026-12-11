@@ -503,6 +503,12 @@ export const PRESET_FIELDS: {
       optional: "As above",
     },
   },
+  {
+    key: "read_only",
+    label: "Read-only",
+    kind: { type: "bool" },
+    hint: "Seen, not recalled: one rating, Seen, and back after 1 day, then 2.5 times longer each time, up to 30 days.",
+  },
 ];
 
 /** A goal's settings in the form (see `Goal` in `spares_core::config`). Its milestones are in

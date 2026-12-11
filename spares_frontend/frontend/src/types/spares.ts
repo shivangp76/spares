@@ -49,6 +49,9 @@ export interface GetReviewCardResponse {
   tags: string[];
   // The card's own tags, which its note doesn't have, in name order
   card_tags: string[];
+  // Whether the card is read-only (`read_only` on its preset): rated Seen with the `read`
+  // scheduler, whatever the session's scheduler is
+  read_only?: boolean;
   // Present iff the card is reviewed by running an external command (CLI only)
   cli?: CliReviewInfo;
   // Present iff the parser's sources are compiled in the browser (Typst)
@@ -1241,6 +1244,9 @@ export interface GoalPartStatus {
   learning: number;
   review: number;
   suspended: number;
+  /** Cards of a read-only preset, not suspended: seen now and then rather than learned, so left
+      out of the other counts but `cards`, and of the pace, milestones and projection */
+  read_only?: number;
   /** Cards first studied in the last 14 days */
   learned_recently: number;
   /** Cards first studied today */

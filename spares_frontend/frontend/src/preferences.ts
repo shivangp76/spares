@@ -275,6 +275,19 @@ const editorFont = choicePreference<EditorFont>("spares_editor_font", EDITOR_FON
 export const setEditorFont = editorFont.set;
 export const useEditorFont = editorFont.use;
 
+export const REVIEW_TAG_TARGETS = ["card", "note"] as const;
+export type ReviewTagTarget = (typeof REVIEW_TAG_TARGETS)[number];
+/** What the review page's T key tags: the card shown, as one cloze of a note can be made
+    read-only (`read_only` on a preset whose query finds a tag), or its whole note. */
+const reviewTagTarget = choicePreference<ReviewTagTarget>(
+  "spares_review_tag_target",
+  REVIEW_TAG_TARGETS,
+  "card",
+  { path: ["review_tag_target"] },
+);
+export const setReviewTagTarget = reviewTagTarget.set;
+export const useReviewTagTarget = reviewTagTarget.use;
+
 /** Whether the note editor shows line numbers beside the note's text. Never on phones, which need
     the width for the text. */
 const editorLineNumbers = booleanPreference("spares_editor_line_numbers", () => true, {

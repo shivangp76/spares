@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -32,6 +33,7 @@ import {
   getTagByName,
   getTodayStatistics,
   isNetworkError,
+  listManualTagNames,
   newActionId,
   nextReviewAvailableAt,
   postReview,
@@ -100,9 +102,11 @@ import {
   usePageWidth,
   usePagesPerRow,
   useReadAloud,
+  useReviewTagTarget,
   useShowReviewTimer,
   useSwipeToRate,
   useVimKeybindings,
+  type ReviewTagTarget,
 } from "../preferences";
 import { useCaptureTags } from "../quickCapture";
 import { quoteSearchString } from "../searchCompletion";
@@ -237,7 +241,31 @@ const RATING_TONES: Record<string, Tone> = {
   hard: TONES.orange,
   good: TONES.green,
   easy: TONES.blue,
+  seen: TONES.teal,
 };
+
+/** The scheduler that rates read-only cards (`read_only` on a preset), with its one rating,
+    Seen, whatever the session's scheduler is. */
+const READ_SCHEDULER = "read";
+
+/** The tag the review page's T box offers, the last one given, kept in this browser. */
+const LAST_TAG_KEY = "spares_review_last_tag";
+
+function lastTag(): string {
+  try {
+    return localStorage.getItem(LAST_TAG_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberTag(tag: string): void {
+  try {
+    localStorage.setItem(LAST_TAG_KEY, tag);
+  } catch {
+    // Without storage, the next box starts empty
+  }
+}
 
 /** Colours a rating by its name, falling back to its position from worst (red) to best (blue). */
 function ratingTone(rating: Rating, index: number, count: number): Tone {
@@ -530,7 +558,15 @@ export default function ReviewPage() {
     () => (readAloud ? card?.audio : withoutSpeech(card?.audio)),
     [card, readAloud],
   );
-  const [ratings, setRatings] = useState<Rating[]>([]);
+  const [sessionRatings, setRatings] = useState<Rating[]>([]);
+  const [readRatings, setReadRatings] = useState<Rating[]>([]);
+  // A read-only card is rated Seen, by the `read` scheduler
+  const ratings = card?.read_only ? readRatings : sessionRatings;
+  // The T box: a tag for the card shown, or its note
+  const [tagBox, setTagBox] = useState<{ tag: string; target: ReviewTagTarget } | null>(null);
+  const [tagSuggestions, setTagSuggestions] = useState<string[]>([]);
+  const reviewTagTarget = useReviewTagTarget();
+  const tagListId = useId();
   const [config, setConfig] = useState<ReviewConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A query that can't be searched, marked in the box it was typed in
@@ -773,6 +809,8 @@ export default function ReviewPage() {
       setKeywordResults(null);
       setDueDatePicker(null);
       setBuryUntilPicker(null);
+      // It would tag the next card
+      setTagBox(null);
       try {
         const next = supplied === undefined ? await postReview(filter) : supplied;
         if (generation !== loadGeneration.current) return;
@@ -847,6 +885,7 @@ export default function ReviewPage() {
       return;
     }
     getSchedulerRatings(credentials.schedulerName).then(setRatings).catch(console.error);
+    getSchedulerRatings(READ_SCHEDULER).then(setReadRatings).catch(console.error);
     getReviewConfig().then(setConfig).catch(console.error);
     refreshStatistics();
   }, [credentials, navigate, refreshStatistics]);
@@ -1031,6 +1070,7 @@ export default function ReviewPage() {
     setNewNotePanel(null);
     setKeywordResults(null);
     setDueDatePicker(null);
+    setTagBox(null);
     refreshStatistics();
     setPhase("landing");
   }
@@ -1060,7 +1100,7 @@ export default function ReviewPage() {
       config?.timebox && Date.now() - timebox.current.start >= config.timebox * 1000;
     await sendRating({
       request: {
-        scheduler_name: credentials.schedulerName,
+        scheduler_name: card.read_only ? READ_SCHEDULER : credentials.schedulerName,
         action_id: newActionId(),
         next_review: timeboxDue ? undefined : { filter: activeFilter, include_front_html: true },
         action: {
@@ -1328,6 +1368,38 @@ export default function ReviewPage() {
     }
   }
 
+  function openTagBox() {
+    setTagBox({ tag: lastTag(), target: reviewTagTarget });
+    listManualTagNames().then(setTagSuggestions).catch(console.error);
+  }
+
+  /** Tags the card shown, or its note, then shows it again, e.g. as read-only now. */
+  async function tagShown(tag: string, target: ReviewTagTarget) {
+    if (!card || !tag) return;
+    if (!(await undoWentThrough())) return;
+    try {
+      lastEventId.current =
+        target === "note"
+          ? await tagNote(card.note_id, tag)
+          : (
+              await updateCards({
+                selector: { Ids: [card.card_id] },
+                tags: { ModifyTags: { tags_to_add: [tag], tags_to_remove: null } },
+              })
+            ).event_id;
+      lastActionWasRating.current = false;
+      setLastUndo(null);
+      rememberTag(tag);
+      setTagBox(null);
+      await refreshCurrentCard(
+        `${target === "card" ? "Card" : "Note"} tagged \`${tag}\`.`,
+        "The card is no longer in this review. Advancing to next card.",
+      );
+    } catch (e) {
+      setStatus(errorMessage(e));
+    }
+  }
+
   async function setCardFlag(flag: import("../types/spares").CardFlag) {
     if (!card) return;
     if (!(await undoWentThrough())) return;
@@ -1432,6 +1504,7 @@ export default function ReviewPage() {
     setKeywordResults(null);
     setDueDatePicker(null);
     setBuryUntilPicker(null);
+    setTagBox(null);
     setUnmaskedCard(null);
     setFrontRendered(false);
     setCard(rated.card);
@@ -1778,8 +1851,8 @@ export default function ReviewPage() {
   const keybindings: Keybinding[] = [
     {
       keys: ["Space"],
-      description: "Show answer",
-      available: phase === "front",
+      description: phase === "back" ? "Rate Seen (a read-only card)" : "Show answer",
+      available: phase === "front" || (phase === "back" && !!card?.read_only),
     },
     ...ratings.map((r, i) => ({
       keys: [String(i + 1)],
@@ -1845,6 +1918,13 @@ export default function ReviewPage() {
       keys: ["t"],
       description: `Tag note to modify later${config ? ` (${config.marked_tag_name})` : ""}`,
       available: cardShown && config !== null,
+    },
+    {
+      keys: ["T"],
+      description: `Tag the ${reviewTagTarget} (Tab in the box tags the ${
+        reviewTagTarget === "card" ? "note" : "card"
+      }), e.g. to make it read-only`,
+      available: cardShown,
     },
     {
       keys: ["a"],
@@ -1920,7 +2000,10 @@ export default function ReviewPage() {
         buryCard();
         return;
       }
-      const rating = ratings.find((r) => r.description.toLowerCase() === action);
+      // A read-only card has only Seen
+      const rating = card?.read_only
+        ? ratings[0]
+        : ratings.find((r) => r.description.toLowerCase() === action);
       if (rating) rate(rating.id);
     };
   });
@@ -1931,6 +2014,7 @@ export default function ReviewPage() {
     || newNotePanel !== null
     || dueDatePicker !== null
     || buryUntilPicker !== null
+    || tagBox !== null
     || showKeybindings;
   useEffect(() => {
     if (!autoAdvance || autoAdvanceWaits || !card) return;
@@ -1967,8 +2051,9 @@ export default function ReviewPage() {
     }
     if (phase !== "front" && phase !== "back") return false;
     if (!keybindings.some((b) => b.available && b.keys.includes(key))) return false;
+    const seen = ratings[0];
     const actions: Record<string, () => void> = {
-      Space: showAnswer,
+      Space: phase === "back" && card?.read_only && seen ? () => rate(seen.id) : showAnswer,
       u: undo,
       U: redo,
       b: buryCard,
@@ -1981,6 +2066,7 @@ export default function ReviewPage() {
       N: () => void notesBefore(),
       R: reloadCard,
       t: markNote,
+      T: openTagBox,
       a: toggleAutoAdvance,
       q: switchQuery,
       Q: () => setShowFindInQueue((v) => !v),
@@ -2756,7 +2842,10 @@ export default function ReviewPage() {
             )}
           </div>
           {/* Shown here, as the rendered card leaves them out. Each on its own line. */}
-          {(card.keywords.length > 0 || card.tags.length > 0 || card.card_tags.length > 0) && (
+          {(card.keywords.length > 0
+            || card.tags.length > 0
+            || card.card_tags.length > 0
+            || card.read_only) && (
             <div
               style={{
                 marginTop: -4,
@@ -2770,6 +2859,9 @@ export default function ReviewPage() {
               {card.tags.length > 0 && <div>Tags: {card.tags.join(", ")}</div>}
               {card.card_tags && card.card_tags.length > 0 && (
                 <div>Card tags: {card.card_tags.join(", ")}</div>
+              )}
+              {card.read_only && (
+                <div>Read-only: seen, not recalled, so it has one rating, Seen.</div>
               )}
             </div>
           )}
@@ -2976,6 +3068,75 @@ export default function ReviewPage() {
                   )}
                 </div>
               )}
+              {tagBox && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void tagShown(tagBox.tag.trim(), tagBox.target);
+                  }}
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    fontSize: 13,
+                    marginBottom: 8,
+                  }}
+                >
+                  <span>Tag the {tagBox.target}:</span>
+                  <input
+                    type="text"
+                    list={tagListId}
+                    value={tagBox.tag}
+                    autoFocus
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => setTagBox({ ...tagBox, tag: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Tab") {
+                        e.preventDefault();
+                        setTagBox({
+                          ...tagBox,
+                          target: tagBox.target === "card" ? "note" : "card",
+                        });
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setTagBox(null);
+                      }
+                    }}
+                    placeholder="Tag, then Enter"
+                    aria-label={`Tag for the ${tagBox.target}`}
+                    style={{ minWidth: 180, flex: isNarrow ? 1 : undefined }}
+                  />
+                  <datalist id={tagListId}>
+                    {tagSuggestions.map((tag) => (
+                      <option
+                        key={tag}
+                        value={tag}
+                      />
+                    ))}
+                  </datalist>
+                  <button
+                    type="submit"
+                    disabled={!tagBox.tag.trim()}
+                    style={toned(TONES.blue)}
+                  >
+                    Tag {tagBox.target === "card" ? "Card" : "Note"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTagBox(null)}
+                    style={toned(TONES.gray)}
+                  >
+                    Cancel
+                  </button>
+                  {!isNarrow && (
+                    <span className="key-hint">
+                      Tab: tag the {tagBox.target === "card" ? "note" : "card"} instead · Esc:
+                      cancel
+                    </span>
+                  )}
+                </form>
+              )}
               {phase === "front" ? (
                 <>
                   {/* Pinned with the button, so a card that wants a typed answer shows it however
@@ -3033,7 +3194,7 @@ export default function ReviewPage() {
                           fontWeight: 400,
                         }}
                       >
-                        ({i + 1})
+                        ({card.read_only ? `${i + 1} or Space` : i + 1})
                       </span>
                     </button>
                   ))}
@@ -3192,6 +3353,13 @@ export default function ReviewPage() {
                     Tag note
                     {config ? ` (${config.marked_tag_name})` : ""}{" "}
                     <span className="key-hint">(t)</span>
+                  </button>
+                  <button
+                    onClick={openTagBox}
+                    style={toned(TONES.blue)}
+                  >
+                    Tag {reviewTagTarget === "card" ? "Card" : "Note"}…{" "}
+                    <span className="key-hint">(T)</span>
                   </button>
                   <span
                     className="flag-bar"

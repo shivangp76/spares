@@ -417,7 +417,9 @@ function formatShortDay(day: string): string {
  * milestone wants it to be.
  */
 function LearnedBar({ part }: { part: GoalPartStatus }) {
-  const studied = part.cards - part.suspended;
+  // Read-only cards are seen, not learned
+  const readOnly = part.read_only ?? 0;
+  const studied = part.cards - part.suspended - readOnly;
   const learned = studied - part.new;
   const fraction = studied === 0 ? 0 : learned / studied;
   const milestone = nextMilestone(part);
@@ -430,6 +432,19 @@ function LearnedBar({ part }: { part: GoalPartStatus }) {
       <span style={{ fontVariantNumeric: "tabular-nums" }}>
         {learned} / {studied}
       </span>
+      {readOnly > 0 && (
+        <div
+          title="Cards of a read-only preset: seen now and then, not learned, so not counted here"
+          style={{
+            color: "var(--text-muted)",
+            fontWeight: 400,
+            fontSize: 12,
+            whiteSpace: "nowrap",
+          }}
+        >
+          + {readOnly} read-only
+        </div>
+      )}
       <div
         role="presentation"
         style={{

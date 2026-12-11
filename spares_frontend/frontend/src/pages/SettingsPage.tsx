@@ -17,6 +17,7 @@ import {
   EDITOR_FONT_LABELS,
   EDITOR_FONT_SIZES,
   EDITOR_FONTS,
+  REVIEW_TAG_TARGETS,
   PAGE_WIDTH_LABELS,
   PAGE_WIDTHS,
   PAGES_PER_ROW,
@@ -30,6 +31,7 @@ import {
   setPageWidth,
   setPagesPerRow,
   setReadAloud,
+  setReviewTagTarget,
   setShowReviewTimer,
   setSwipeToRate,
   setVimKeybindings,
@@ -42,6 +44,7 @@ import {
   usePageWidth,
   usePagesPerRow,
   useReadAloud,
+  useReviewTagTarget,
   useShowReviewTimer,
   useSwipeToRate,
   useVimKeybindings,
@@ -91,6 +94,7 @@ export default function SettingsPage() {
   const typstTheme = useTypstThemePreference();
   const showReviewTimer = useShowReviewTimer();
   const readAloud = useReadAloud();
+  const reviewTagTarget = useReviewTagTarget();
   const swipeToRate = useSwipeToRate();
   const voices = useSpeechVoices();
   const vimKeybindings = useVimKeybindings();
@@ -133,6 +137,31 @@ export default function SettingsPage() {
         </label>
         <p className="field-hint">
           Both durations are still recorded, and shown after each card is rated.
+        </p>
+        <div className="settings-choices settings-row">
+          <span>
+            <kbd>T</kbd> tags the:
+          </span>
+          {REVIEW_TAG_TARGETS.map((target) => (
+            <label
+              key={target}
+              className="checkbox-label"
+            >
+              <input
+                type="radio"
+                name="review-tag-target"
+                value={target}
+                checked={reviewTagTarget === target}
+                onChange={() => setReviewTagTarget(target)}
+              />
+              {target === "card" ? "Card" : "Note"}
+            </label>
+          ))}
+        </div>
+        <p className="field-hint">
+          While reviewing, <kbd>T</kbd> asks for a tag for the card shown, or its whole note,
+          offering the last tag used. Tab switches between them for one tag. A card tag can make one
+          cloze of a note read-only, with a preset whose query finds it.
         </p>
         <label className="checkbox-label settings-row">
           <input

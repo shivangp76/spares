@@ -111,6 +111,12 @@ function GoalCard({ goal }: { goal: GoalStatus }) {
           <strong>{goal.name}</strong>{" "}
           <span style={{ color: "var(--text-secondary)" }}>
             · {shortDay(goal.date)} ({goal.days_to_date} days) · {whole.new} new left
+            {(whole.read_only ?? 0) > 0 && (
+              <span title="Cards of a read-only preset: seen now and then, not learned, so left out of the new cards and the pace">
+                {" "}
+                (+ {whole.read_only} read-only)
+              </span>
+            )}
           </span>
         </p>
         <p style={muted}>
