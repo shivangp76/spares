@@ -58,6 +58,22 @@ pub(crate) async fn fetch_states(
     fetch_of_scheduler(scheduler_name, "states", base_url, client).await
 }
 
+/// The states a card can be in when `scheduler_name` is the session's, for [`state_label`]: its
+/// states, then those of the scheduler that rates read-only cards whatever the session's is (its
+/// `Read`), so a state both share is found as the session's.
+pub(crate) async fn fetch_card_states(
+    scheduler_name: &str,
+    base_url: &str,
+    client: &Client,
+) -> Result<Vec<CardState>, String> {
+    let (mut states, read) = tokio::try_join!(
+        fetch_states(scheduler_name, base_url, client),
+        fetch_states(crate::review::READ_SCHEDULER, base_url, client),
+    )?;
+    states.extend(read);
+    Ok(states)
+}
+
 async fn fetch_by_scheduler(
     entries: &[CardReviewEntry],
     base_url: &str,

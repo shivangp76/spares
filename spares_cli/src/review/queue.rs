@@ -14,7 +14,7 @@ use spares_core::schema::review::QueuePositionResponse;
 
 use super::FilterArgs;
 use super::filter_args_to_filter;
-use crate::card_info::fetch_states;
+use crate::card_info::fetch_card_states;
 use crate::card_info::state_label;
 use crate::utils::ensure_ok;
 
@@ -87,9 +87,9 @@ pub(crate) async fn print_queue_positions(
         crate::json_output::print_json(&crate::json_output::QueuePositionJson::from(response));
         return Ok(());
     }
-    // Schedulers that share a state id give it the same role, so the default's names do for
-    // cards of any scheduler
-    let states = fetch_states(get_default_scheduler_name(), base_url, client)
+    // Schedulers that share a state id give it the same role, so the default's names, and the read
+    // scheduler's for read-only cards, do for cards of any scheduler
+    let states = fetch_card_states(get_default_scheduler_name(), base_url, client)
         .await
         .map_err(|e| miette!("{e}"))?;
 

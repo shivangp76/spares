@@ -144,7 +144,7 @@ impl FilterArgs {
 }
 
 /// The scheduler that rates read-only cards (`read_only` on a preset), whatever the session's is.
-const READ_SCHEDULER: &str = "read";
+pub(crate) const READ_SCHEDULER: &str = "read";
 
 #[derive(Clone, Debug, Display, EnumIter, EnumString, PartialEq)]
 enum ReviewAction {

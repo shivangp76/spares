@@ -23,7 +23,7 @@ use spares_core::schema::statistics::StatisticsGraphsRequest;
 use spares_core::schema::statistics::StatisticsGraphsResponse;
 
 use crate::args::StatisticsArgs;
-use crate::card_info::fetch_states;
+use crate::card_info::fetch_card_states;
 use crate::card_info::state_label;
 use crate::chart::bar;
 use crate::chart::column_chart;
@@ -207,7 +207,7 @@ pub(crate) async fn print_statistics(
             .map_err(|e| miette!("{}", e))
     };
     let states = async {
-        fetch_states(&scheduler_name, base_url, client)
+        fetch_card_states(&scheduler_name, base_url, client)
             .await
             .map_err(|e| miette!("{e}"))
     };

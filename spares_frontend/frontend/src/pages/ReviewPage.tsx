@@ -76,7 +76,7 @@ import {
   localDateString,
   useBuryUntilDate,
 } from "../hooks/useBuryUntilDate";
-import { useCardStates } from "../hooks/useCardStates";
+import { READ_SCHEDULER, useCardStates } from "../hooks/useCardStates";
 import { goalNameOf, useGoalSearches } from "../hooks/useGoalSearches";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { sameQuery, useRecentSearches } from "../hooks/useRecentSearches";
@@ -243,10 +243,6 @@ const RATING_TONES: Record<string, Tone> = {
   easy: TONES.blue,
   seen: TONES.teal,
 };
-
-/** The scheduler that rates read-only cards (`read_only` on a preset), with its one rating,
-    Seen, whatever the session's scheduler is. */
-const READ_SCHEDULER = "read";
 
 /** The tag the review page's T box offers, the last one given, kept in this browser. */
 const LAST_TAG_KEY = "spares_review_last_tag";
