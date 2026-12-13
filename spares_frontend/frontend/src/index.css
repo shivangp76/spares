@@ -565,6 +565,91 @@ button.navbar-link-current {
   min-width: 0;
 }
 
+.goal-card-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.goal-card-title span {
+  color: var(--text-secondary);
+  font-size: var(--font-sm);
+}
+
+/* Its numbers: a small label over each */
+.goal-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 6px;
+}
+
+.goal-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 62px;
+}
+
+.goal-tile-label,
+.goal-targets th {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.goal-tile-value {
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.goal-tile-value small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* Its milestones and `learned_by`, a row each */
+.goal-targets {
+  border-collapse: collapse;
+  font-size: var(--font-sm);
+  font-variant-numeric: tabular-nums;
+  margin-top: 8px;
+}
+
+.goal-targets :is(th, td) {
+  text-align: right;
+  white-space: nowrap;
+  padding: 3px 10px 3px 0;
+}
+
+.goal-targets :is(th, td):first-child {
+  text-align: left;
+}
+
+.goal-targets :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.goal-targets td {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.goal-targets .goal-target-note td {
+  border-top: 0;
+  padding-top: 0;
+  color: var(--text-secondary);
+  white-space: normal;
+}
+
+.goal-behind {
+  color: var(--error);
+}
+
 /* A goal's plan, its `notes` (`GoalNotes`) */
 .goal-notes {
   font-size: var(--font-sm);

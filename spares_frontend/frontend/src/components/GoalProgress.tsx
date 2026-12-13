@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { getGoalStatus } from "../api/client";
@@ -21,12 +21,17 @@ function shortDay(day: string): string {
 /** How close a milestone is when its note, what to do on the day, shows here */
 const NOTE_DAYS = 7;
 
-const muted: React.CSSProperties = { color: "var(--text-secondary)", fontSize: 13, margin: 0 };
+const muted: React.CSSProperties = {
+  color: "var(--text-secondary)",
+  fontSize: 13,
+  margin: 0,
+};
 
 /**
- * How the goals of the settings still to come are going, under the Review page's heatmap: today's
- * new cards, the next milestone and the pace it needs, and the burndown of new cards left. It
- * loads after the page, since working it out takes a moment, and shows nothing if it can't.
+ * How the goals of the settings still to come are going, under the Review page's heatmap: the new
+ * cards left, today's, the pace and the cards stuck in learning as labelled numbers, a table of the
+ * milestones and the date to learn all by with the pace each needs, and the burndown of new cards
+ * left. It loads after the page, since working it out takes a moment, and shows nothing if it can't.
  */
 export default function GoalProgress() {
   const [goals, setGoals] = useState<GoalStatus[] | null>(null);
@@ -94,68 +99,106 @@ export default function GoalProgress() {
 function GoalCard({ goal }: { goal: GoalStatus }) {
   const whole = goal.parts[0];
   if (!whole) return null;
-  const next: GoalMilestoneStatus | undefined = whole.milestones.find((m) => m.new_on_day === null);
   const limit = goal.presets.reduce((sum, preset) => sum + preset.new_limit, 0);
   const pace = whole.learned_recently / 14;
-  const projected = next?.projected_new_left;
-  // The steady pace that meets every milestone still to come and learns the rest by `learned_by`
-  const rates = [
-    whole.new_per_day_needed,
-    ...whole.milestones.map((m) => m.new_per_day_needed),
-  ].filter((rate): rate is number => rate !== null);
+  const targets = goalTargets(goal, whole.milestones);
+  // The steady pace that meets every target still to come
+  const rates = targets.map((t) => t.needed).filter((rate): rate is number => rate !== null);
   const needed = rates.length > 0 ? Math.max(...rates) : null;
+  const readOnly = whole.read_only ?? 0;
   return (
     <div className="goal-card">
       <div className="goal-card-text">
-        <p style={{ margin: 0, fontSize: 14 }}>
-          <strong>{goal.name}</strong>{" "}
-          <span style={{ color: "var(--text-secondary)" }}>
-            · {shortDay(goal.date)} ({goal.days_to_date} days) · {whole.new} new left
-            {(whole.read_only ?? 0) > 0 && (
-              <span title="Cards of a read-only preset: seen now and then, not learned, so left out of the new cards and the pace">
-                {" "}
-                (+ {whole.read_only} read-only)
-              </span>
-            )}
+        <div className="goal-card-title">
+          <strong>{goal.name}</strong>
+          <span title={`${goal.days_to_date} days to go`}>
+            {shortDay(goal.date)} · {goal.days_to_date}d
           </span>
-        </p>
-        <p style={muted}>
-          Today: <strong style={{ color: "var(--text)" }}>{whole.learned_today}</strong> new learned
-          {limit > 0 && ` of up to ${limit}`}
+        </div>
+        <div className="goal-tiles">
+          <GoalTile
+            label="New left"
+            title="New cards still to learn"
+          >
+            {whole.new}
+            {readOnly > 0 && (
+              <small title="Cards of a read-only preset: seen now and then, not learned, so left out of the new cards and the pace">
+                {" "}
+                +{readOnly} read
+              </small>
+            )}
+          </GoalTile>
+          <GoalTile
+            label="Today"
+            title={
+              limit > 0 ? "New cards learned today / today's new limits" : "New cards learned today"
+            }
+          >
+            {whole.learned_today}
+            {limit > 0 && <small> / {limit}</small>}
+          </GoalTile>
+          <GoalTile
+            label="Pace"
+            title={
+              needed === null
+                ? "New cards learned a day, over the last 14 days"
+                : `New cards learned a day, over the last 14 days; every target needs ${needed.toFixed(1)}/day`
+            }
+            bad={needed !== null && pace < needed}
+          >
+            {pace.toFixed(1)}
+            <small>/day</small>
+          </GoalTile>
           {whole.stale_learning > 0 && (
-            <span title="Cards left in their learning steps for a week or more. They fade fastest, and hold back the notes that build on theirs: clear them first.">
-              {" "}
-              · {whole.stale_learning} stuck in learning
-            </span>
+            <GoalTile
+              label="Stuck"
+              title="Cards left in their learning steps for a week or more. They fade fastest, and hold back the notes that build on theirs: clear them first."
+            >
+              {whole.stale_learning}
+            </GoalTile>
           )}
-        </p>
-        {next ? (
-          <p style={muted}>
-            {shortDay(next.date)} ({next.days_left} days): at most {next.new_left} new · need{" "}
-            {(next.new_per_day_needed ?? 0).toFixed(1)}/day, last 14 days {pace.toFixed(1)}/day
-            {next.on_track === false && <span style={{ color: "var(--error)" }}> · behind</span>}
-            {projected && (
-              <>
-                {" "}
-                · projected{" "}
-                {projected[0] === projected[1] ? projected[0] : `${projected[0]}–${projected[1]}`}
-              </>
-            )}
-            {next.note && next.days_left <= NOTE_DAYS && <> · then: {next.note}</>}
-          </p>
-        ) : null}
-        {needed !== null && (
-          <p style={muted}>
-            {next ? "Every milestone and all" : "All"} learned by {shortDay(goal.learned_by)}: need{" "}
-            <strong style={{ color: "var(--text)" }}>{needed.toFixed(1)}</strong>/day
-            {limit > 0 && (
-              <span style={needed > limit ? { color: "var(--error)" } : undefined}>
-                {" "}
-                · today's limits {limit}/day
-              </span>
-            )}
-            {!next && <>, last 14 days {pace.toFixed(1)}/day</>}
-          </p>
+        </div>
+        {targets.length > 0 && (
+          <table className="goal-targets">
+            <thead>
+              <tr>
+                <th>Target</th>
+                <th>Days</th>
+                <th title="The most cards that should still be new then">New left</th>
+                <th title="New cards a day that reach it in time; red when the last 14 days' pace doesn't">
+                  Need/day
+                </th>
+                <th title="New cards left then with today's settings">Projected</th>
+              </tr>
+            </thead>
+            <tbody>
+              {targets.map((t) => (
+                <Fragment key={t.label}>
+                  <tr>
+                    <td>{t.label}</td>
+                    <td>{t.days}</td>
+                    <td>{t.newLeft === 0 ? 0 : `≤ ${t.newLeft}`}</td>
+                    <td
+                      className={t.behind ? "goal-behind" : undefined}
+                      title={
+                        t.behind
+                          ? "Behind: the last 14 days' pace doesn't reach it in time"
+                          : undefined
+                      }
+                    >
+                      {t.needed === null ? "–" : t.needed.toFixed(1)}
+                    </td>
+                    <td>{t.projected ?? "–"}</td>
+                  </tr>
+                  {t.note && (
+                    <tr className="goal-target-note">
+                      <td colSpan={5}>then: {t.note}</td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
         )}
         {goal.notes && <GoalNotes notes={goal.notes} />}
       </div>
@@ -173,11 +216,89 @@ function GoalCard({ goal }: { goal: GoalStatus }) {
   );
 }
 
+/** A labelled number of a goal card, red when `bad`. */
+function GoalTile({
+  label,
+  title,
+  bad,
+  children,
+}: {
+  label: string;
+  title: string;
+  bad?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className="goal-tile"
+      title={title}
+    >
+      <span className="goal-tile-label">{label}</span>
+      <span className={bad ? "goal-tile-value goal-behind" : "goal-tile-value"}>{children}</span>
+    </div>
+  );
+}
+
+/** A row of a goal card's table: a milestone still to come, or learning the rest by `learned_by` */
+interface GoalTarget {
+  label: string;
+  days: number;
+  newLeft: number;
+  needed: number | null;
+  /** The new cards left then with today's settings, as "986" or "950–1020" */
+  projected: string | null;
+  behind: boolean;
+  /** What to do on the day, once it is near */
+  note: string | null;
+}
+
+/** `[low, high]` as "low" or "low–high". */
+function range([low, high]: [number, number]): string {
+  return low === high ? String(low) : `${low}–${high}`;
+}
+
+/** A goal's milestones still to come and its `learned_by`, as the rows of its card's table. */
+function goalTargets(goal: GoalStatus, milestones: GoalMilestoneStatus[]): GoalTarget[] {
+  const whole = goal.parts[0];
+  const targets: GoalTarget[] = milestones
+    .filter((m) => m.new_on_day === null)
+    .map((m) => ({
+      label: shortDay(m.date),
+      days: m.days_left,
+      newLeft: m.new_left,
+      needed: m.new_per_day_needed,
+      projected: m.projected_new_left ? range(m.projected_new_left) : null,
+      behind: m.on_track === false,
+      note: m.note && m.days_left <= NOTE_DAYS ? m.note : null,
+    }));
+  if (whole && whole.new_per_day_needed !== null) {
+    const atLearnedBy = whole.projected_weeks.find((week) => week.date === goal.learned_by);
+    targets.push({
+      label: `All by ${shortDay(goal.learned_by)}`,
+      days: goal.days_to_learned_by,
+      newLeft: 0,
+      needed: whole.new_per_day_needed,
+      projected: atLearnedBy ? range(atLearnedBy.new_left) : null,
+      behind:
+        whole.new > 0
+        && (whole.projected_learned_by === null || whole.projected_learned_by > goal.learned_by),
+      note: null,
+    });
+  }
+  return targets;
+}
+
 /** A goal's plan, its `notes`, folded until opened. */
 export function GoalNotes({ notes }: { notes: string }) {
   return (
     <details style={{ marginTop: 6 }}>
-      <summary style={{ cursor: "pointer", fontSize: 13, color: "var(--text-secondary)" }}>
+      <summary
+        style={{
+          cursor: "pointer",
+          fontSize: 13,
+          color: "var(--text-secondary)",
+        }}
+      >
         Plan
       </summary>
       <div
