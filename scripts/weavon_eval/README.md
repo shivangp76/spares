@@ -4,27 +4,30 @@
 `pandoc` and a WebAssembly build. These scripts compare it with pandoc the way spares uses pandoc,
 and write a page to review the differences on.
 
-## Status (2026-12-07, Weavon v0.3.0)
+## Status (2026-12-13, Weavon v0.3.1)
 
-It can replace pandoc for spares' renders, against pandoc 3.14. Devices use it since 2026-12-07;
-hosts still run pandoc. `findings.html` has the details, and the review page shows it with the
-data.
+It replaces pandoc for spares' renders, against pandoc 3.14. Devices use it since 2026-12-07 and
+the laptop's host since 2026-12-13; the VPS renders no Markdown (set up with `--no-latex`).
+`findings.html` has the details, and the review page shows it with the data.
 
-- **Host (PDF and HTML renders):** [weavon#3](https://github.com/weavon/weavon/issues/3) is fixed,
-  so `render_web_command` (`spares_core/src/parsers/impls/markdown/mod.rs`) reads its `--log` as
-  pandoc's: the "Breaks spares" tab is empty (53 documents with v0.2.0). The collection's notes give
-  pixel-identical PDFs with the laptop's xelatex defaults file, and spares_core's Markdown tests
-  pass with it as `pandoc`. To use it, put a link named `pandoc` to it first on the server's `PATH`
-  (`compat/pandoc` does this). Neither the laptop nor the VPS does yet. The VPS's pandoc is 3.12.1,
-  so it would also move to 3.14's output.
-- **Math:** 99.2% of MathML is identical. weavon#4, weavon#5 and `\tag*` are fixed. Left, all in
-  OCR'd books: full-width punctuation in math, `\upbeta`, `\fint` and `\underbar`, which pandoc
-  converts and Weavon leaves as TeX (on a host, a card with one shows its PDF).
+- **Host (PDF and HTML renders):** the collection's notes and the feature documents give identical
+  HTML and LaTeX, the logs spares reads pick HTML or PDF as pandoc's do for every document (the
+  "Breaks spares" tab is empty), and spares_core's Markdown tests pass with it as `pandoc`. To use
+  it, put a link named `pandoc` to it first on the server's `PATH` (`compat/pandoc` does this).
+  One difference can break a PDF: an image with a `data:` URI, which pandoc leaves out of LaTeX
+  and Weavon writes as `\includegraphics{data:…}` (weavon#228). The laptop's server uses it since
+  2026-12-13, through a link in its shell config; Homebrew's pandoc stays installed to go back.
+- **Math:** 99.5% of MathML is identical. The issues of 2026-12-07 (weavon#29–#41, among them
+  `x^23`, `\upbeta`, `\fint` and full-width punctuation) are fixed in v0.3.1. The 23 spans left
+  that pandoc converts and Weavon doesn't are malformed OCR TeX (on a host, a card with one shows
+  its PDF).
+- **Also left:** `\bar{L}` outside math, `<source>` around text, and four bash highlighting forms.
+  These and the `data:` image are reported as weavon#228–#231 (2026-12-13).
 - **Browser (cards changed on a device):** devices use it, from the `weavon` package pinned in
-  `spares_frontend/frontend/package.json` (see below). Its module is a sixth of pandoc.wasm's size
-  (2.1 MB against 13.3 MB brotli), and converts a card about 8 times faster in Bun. Since v0.3.0
-  its request takes the web defaults file's metadata, variables and writer options. Not yet timed
-  on an iPhone.
+  `spares_frontend/frontend/package.json` (see below), still 0.3.0: v0.3.1's npm publish failed.
+  `weavonWasm.test.ts` passes with v0.3.1's module. It is a sixth of pandoc.wasm's size (2.4 MB
+  against 13.3 MB brotli), and converts a card about 8 times faster in Bun. Its request takes the
+  web defaults file's metadata, variables and writer options. Not yet timed on an iPhone.
 
 Re-run the comparison (below) on each Weavon release, and update this status and
 `findings.html`.

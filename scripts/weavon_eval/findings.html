@@ -1,22 +1,26 @@
 <h2>
-  Findings of 2026-12-07: a drop-in for spares' renders. What's left is in OCR'd books and long
-  prose.
+  Findings of 2026-12-13: a drop-in for spares' renders. What's left is in OCR'd books and
+  READMEs.
 </h2>
 <p class="section-note">
-  The text below was written about the run of 2026-12-07, Weavon v0.3.0 (<code>6656500</code>)
-  against pandoc 3.14, with the VPS on pandoc 3.12.1 and the laptop on 3.14. The figures in the
-  boxes come from this run's data. If they have moved, the text is out of date: update it, along
-  with <code>README.md</code>'s status. The run of 2026-12-04 (v0.2.0) found weavon#3–#5, which
-  v0.3.0 fixed.
+  The text below was written about the run of 2026-12-13, Weavon v0.3.1 (<code>0ce1977</code>)
+  against pandoc 3.14, with the laptop on pandoc 3.14 and the VPS without pandoc (it was set up with
+  <code>--no-latex</code>, so it renders no Markdown). The figures in the boxes come from this run's
+  data. If they have moved, the text is out of date: update it, along with <code>README.md</code>'s
+  status. The run of 2026-12-04 (v0.2.0) found weavon#3–#5, which v0.3.0 fixed, and the run of
+  2026-12-07 (v0.3.0) found weavon#29–#41, which v0.3.1 fixed.
 </p>
 <p>
-  That run covered 697 documents and 12,954 unique math spans taken from them, each converted to
+  That run covered 750 documents and 12,954 unique math spans taken from them, each converted to
   HTML and LaTeX as spares runs pandoc, with no network:
 </p>
 <ul>
   <li>a collection's Markdown notes</li>
   <li>the feature documents in <code>features/</code>, written like spares cards</li>
-  <li>about 700 real Markdown files: notes, READMEs, prose, and OCR'd math books</li>
+  <li>
+    about 730 real Markdown files (<code>~/data</code>, this repository, <code>~/Documents/archive</code>):
+    notes, READMEs, prose, and OCR'd math books
+  </li>
 </ul>
 <p>Weavon ran as <code>pandoc</code>, in its compat mode.</p>
 <div class="stats" id="stats"></div>
@@ -25,8 +29,11 @@
 <p>
   The notes and the feature documents give byte-identical LaTeX. The collection's 10 notes were also
   rendered to PDF with the laptop's PDF defaults file (xelatex, its header and fonts): the pages are
-  pixel-identical at 80 dpi. Across the corpus, 651 of 697 documents give identical LaTeX. The rest
-  are long prose or OCR documents; see the LaTeX/PDF tab. Weavon's PDF log has no
+  pixel-identical at 80 dpi (v0.3.0; with v0.3.1 their LaTeX is still byte-identical). Across the
+  corpus, 718 of 750 documents give identical LaTeX, and 3 more differ only in whitespace. The rest
+  are OCR'd books, READMEs (highlighting), and two documents with images in <code>data:</code> URIs,
+  which pandoc leaves out of LaTeX and Weavon writes as <code>\includegraphics{data:…}</code>, so
+  LaTeX fails on them (section 4). Weavon's PDF log has no
   <code>MakePDFInfo</code> entries (pandoc's LaTeX runs), which spares doesn't read.
 </p>
 
@@ -36,17 +43,17 @@
   as AST objects, and <code>CouldNotConvertTeXMath</code> has <code>contents</code>. In v0.2.0, 53
   documents (every note from the default template among them) would have shown their PDF instead of
   HTML; now none would (the Breaks spares tab is empty). The logs spares parses are identical for
-  664 of 697 documents. The rest differ by the math in section 3, or by the wording of
+  715 of 750 documents. The rest differ by the math in section 3, or by the wording of
   <code>CouldNotFetchResource</code>'s <code>message</code> (an image URL with no network), which
   spares doesn't read.
 </p>
 <p>
   spares_core's Markdown tests (<code>cargo test -p spares_core --lib markdown</code>, 37 tests,
   among them the content-loss ones) pass with Weavon first on <code>PATH</code> as
-  <code>pandoc</code>. A wrapper that logged its calls showed they ran Weavon.
+  <code>pandoc</code> (v0.3.0 and v0.3.1). A wrapper that logged its calls showed they ran Weavon.
 </p>
 
-<h3>3. Math: 99.2% identical; what's left is in OCR'd books</h3>
+<h3>3. Math: 99.5% identical; what's left is in OCR'd books</h3>
 <table class="t">
   <tbody id="mathcauses"></tbody>
 </table>
@@ -58,18 +65,24 @@
     >) and the <code>&lt;mi&gt;</code> for operators after <code>|x|^{n}</code> (<a
       href="https://github.com/weavon/weavon/issues/4"
       >weavon#4</a
+    >). Fixed in v0.3.1: unbraced multi-digit scripts (<code>x^23</code>, <a
+      href="https://github.com/weavon/weavon/issues/29"
+      >weavon#29</a
+    >), full-width punctuation, <code>\upbeta</code> and <code>\fint</code> (<a
+      href="https://github.com/weavon/weavon/issues/36"
+      >weavon#36</a
     >).
   </li>
   <li>
-    Weavon can't convert, and pandoc can: full-width punctuation in math (<code>x，y</code>,
-    <code>R_{i：}</code>, <code>a。b</code>), upgreek letters (<code>\upbeta</code>),
-    <code>\fint</code> and <code>\underbar</code>. Each falls back to the TeX source, and on the
-    host it makes a card in auto mode show its PDF. All 51 spans are in OCR'd books, none in a card.
-    Not reported to Weavon yet.
+    The 23 spans Weavon can't convert and pandoc can are all malformed OCR TeX, such as unbalanced
+    <code>\mathrm{~…</code> groups and <code>\mathbb{\}</code>. Each falls back to the TeX source,
+    and on the host it makes a card in auto mode show its PDF. None is in a card.
   </li>
   <li>
     The "different MathML" rows are OCR spans too, mostly invalid TeX such as
-    <code>L^p^*</code> and <code>\|x\|_q_1</code>, where both give up differently.
+    <code>L^p^*</code> and <code>\|x\|_q_1</code>, where both give up differently. The spans that
+    newly convert in v0.3.1 (full-width punctuation, <code>\upzeta</code>) match pandoc on their own
+    and differ only with the OCR's <code>~</code> spacing around them.
   </li>
   <li>No span converted in Weavon that failed in pandoc.</li>
 </ul>
@@ -79,34 +92,45 @@
   <tbody id="tags"></tbody>
 </table>
 <p>
-  v0.3.0 fixed all of the 2026-12-04 list: trailing hard breaks in list items,
-  <code>C.E.O.’s</code>, and custom HTML block tags. Of the 45 documents whose HTML differs, 15
-  differ only in code highlighting classes (shell, Haskell, JS). The rest are in long documents:
+  v0.3.0 fixed all of the 2026-12-04 list, and v0.3.1 all of the 2026-12-07 one (weavon#29–#41:
+  raw TeX before <code>$</code>, <code>\---</code> in LaTeX, a code fence after a nested list item,
+  two smart quotes, <code>↔</code>'s U+FE0E, highlighting, and a <code>\</code> hard break alone on
+  its line). Of the 29 documents whose HTML differs, 8 differ only in bash highlighting and 2 in a
+  <code>&lt;source&gt;</code> tag; the other 19 are OCR'd books. Each cause below reproduces on its
+  own, and is reported upstream:
 </p>
 <ul>
   <li>
-    A code fence right after a nested list item, not indented, ends the list in Weavon. pandoc puts
-    the block in the outer item (<code>- a\n - b:\n```sh\nx\n```</code>). Reproduced on its own; not
-    reported yet.
+    LaTeX: an image with a <code>data:</code> URI becomes
+    <code>\includegraphics{data:image/png;base64,…}</code>, which stops LaTeX with a missing file.
+    pandoc writes nothing for it. A card with such an image would get no PDF (<a href="https://github.com/weavon/weavon/issues/228">weavon#228</a>).
   </li>
   <li>
-    A smart quote faces the wrong way after nested quotes in long prose, and a
-    <code>&lt;source&gt;</code> tag is folded into a paragraph differently. Neither reproduces on
-    its own, so each still needs a minimal case.
+    Outside math, pandoc reads <code>\bar{L}</code> as raw <code>\bar</code> and the text
+    <code>{L}</code>; Weavon reads it as one raw TeX element, which HTML drops. This is most of the
+    book differences, where OCR wrote <code>$ L = \bar{L} $</code> with spaces inside the dollars
+    (<a href="https://github.com/weavon/weavon/issues/229">weavon#229</a>).
   </li>
-  <li>Math in the OCR'd books, as in section 3.</li>
+  <li>
+    <code>&lt;source&gt;</code>, text, <code>&lt;/source&gt;</code>: pandoc makes the text and the
+    closing tag a paragraph, Weavon a <code>Plain</code> and a raw block (<a href="https://github.com/weavon/weavon/issues/230">weavon#230</a>).
+  </li>
+  <li>
+    Bash highlighting: <code>\ </code> after an option's argument, <code>X=&lt;dir&gt;</code>,
+    options after <code>&lt;word&gt;</code>, and <code>[--hours N]</code> (<a href="https://github.com/weavon/weavon/issues/231">weavon#231</a>).
+  </li>
 </ul>
 <p>None of this showed up in card-sized notes.</p>
 
 <h3>5. Speed and size</h3>
 <ul>
   <li>
-    <b>On the host</b>, Weavon is about 9× faster for HTML, including process start. That hardly
+    <b>On the host</b>, Weavon is about 7× faster for HTML, including process start. That hardly
     matters: a note's PDF is dominated by LaTeX (about 4 s with either), and cards are small.
   </li>
   <li>
-    <b>In the browser</b>, the module is about a sixth of pandoc.wasm's size (2.2 MB against 13.3 MB
-    brotli; v0.2.0's was 1.9 MB), compiles and starts in half the time, and converts a card about 8
+    <b>In the browser</b>, the module is about a sixth of pandoc.wasm's size (2.4 MB against 13.3 MB
+    brotli; v0.3.0's was 2.2 MB), compiles and starts in half the time, and converts a card about 8
     times faster. The boxes above have this run's figures, from <code>bench-wasm.ts</code> in Bun on
     an M-series Mac; Bun uses JavaScriptCore, as Safari does. <code>src/local/pandoc.ts</code>
     records 2–2.7 s for pandoc's start in iOS Safari, which is not yet measured for Weavon.
@@ -125,13 +149,16 @@
 <h3>6. Other things worth knowing</h3>
 <ul>
   <li>
-    pandoc 3.12.1 → 3.14 (the VPS's version → Weavon's baseline) changes the generator tag, a CSS
-    rule for nested emphasis in the standalone template, and 15 math spans. Moving the host to
-    Weavon means moving it to 3.14's output too.
+    pandoc 3.12.1 → 3.14 (<code>setup_vps.sh</code>'s version → Weavon's baseline) changes the
+    generator tag, a CSS rule for nested emphasis in the standalone template, and 15 math spans. A
+    host on 3.12.1 moving to Weavon moves to 3.14's output too. The laptop is on 3.14 already, and
+    the VPS has no pandoc.
   </li>
   <li>
-    Weavon v0.3.0 is on crates.io (<code>cargo install weavon-cli</code>) and builds with Rust
-    1.88+. Its README says it was built with heavy use of AI coding tools.
+    Weavon v0.3.1 is on crates.io (<code>cargo install weavon-cli</code>), and its releases now have
+    <code>.deb</code> and <code>.rpm</code> packages, which install <code>/usr/bin/weavon</code>
+    only (no <code>pandoc</code> link). Its npm publish failed, so the <code>weavon</code> package
+    is still at 0.3.0. Its README says it was built with heavy use of AI coding tools.
   </li>
   <li>
     New in v0.3.0 but of no use to spares: <code>--loss-report</code> and <code>weavon audit</code>
@@ -144,19 +171,21 @@
 <h3>Done, and what's left</h3>
 <ol>
   <li>
-    weavon#3–#5 and <code>\tag*</code> are fixed. Weavon can replace pandoc on a host: put a link
-    named <code>pandoc</code> to it first on the server's <code>PATH</code>. That hasn't been done
-    on the laptop or the VPS.
+    weavon#3–#5, #29–#41 and <code>\tag*</code> are fixed. Weavon replaces pandoc on a host through
+    a link named <code>pandoc</code> to it first on the server's <code>PATH</code>. The laptop's
+    server does this since 2026-12-13 (Homebrew's pandoc stays installed to go back); the VPS renders
+    no Markdown.
   </li>
   <li>
-    Could be reported upstream: full-width punctuation, <code>\upbeta</code>, <code>\fint</code> and
-    <code>\underbar</code> in math, and the code fence after a nested list (sections 3 and 4).
+    Reported upstream on 2026-12-13: the four causes of section 4 (weavon#228–#231).
   </li>
   <li>
-    The web app ships Weavon's module (the <code>weavon</code> npm package's) in place of
+    The web app ships Weavon's module (the <code>weavon</code> npm package's, 0.3.0) in place of
     pandoc.wasm since 2026-12-07 (<code>src/local/weavonWasm.ts</code>), and
-    <code>SPARES_MARKDOWN_CONVERTER=pandoc</code> goes back. The worker logs start and conversion
-    times at the debug level. Left to do: measure it on an iPhone.
+    <code>SPARES_MARKDOWN_CONVERTER=pandoc</code> goes back. Its test
+    (<code>weavonWasm.test.ts</code>) passes with v0.3.1's module too; bump the package when 0.3.1
+    is on npm. The worker logs start and conversion times at the debug level. Left to do: measure
+    it on an iPhone.
   </li>
   <li>Re-run this comparison on each Weavon release (<code>README.md</code>).</li>
 </ol>

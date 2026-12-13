@@ -233,7 +233,7 @@ Without the Simulator app, `xcrun simctl` (with `DEVELOPER_DIR=/Applications/Xco
 
 ### Weavon, pandoc in the browser
 
-[Weavon](https://github.com/weavon/weavon) rewrites pandoc in Rust, with a WebAssembly build a sixth of pandoc.wasm's size. Devices that keep a copy convert Markdown cards with it, from the `weavon` package pinned in the web app's `package.json`; a build with `SPARES_MARKDOWN_CONVERTER=pandoc` ships pandoc.wasm of the server's version instead, as before. Since v0.3.0 it could also replace pandoc 3.14 for the server's renders, as a `pandoc` first on its `PATH`, though no host does. `scripts/weavon_eval/README.md` has the status, what still differs, and the scripts that compare it with pandoc on a corpus and make a page to review the differences.
+[Weavon](https://github.com/weavon/weavon) rewrites pandoc in Rust, with a WebAssembly build a sixth of pandoc.wasm's size. Devices that keep a copy convert Markdown cards with it, from the `weavon` package pinned in the web app's `package.json`; a build with `SPARES_MARKDOWN_CONVERTER=pandoc` ships pandoc.wasm of the server's version instead, as before. Since v0.3.0 it can also replace pandoc 3.14 for the server's renders, as a `pandoc` first on its `PATH`; the maintainer's laptop host runs it so since 2026-12-13. `scripts/weavon_eval/README.md` has the status, what still differs, and the scripts that compare it with pandoc on a corpus and make a page to review the differences.
 
 ## Documentation
 
