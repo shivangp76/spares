@@ -392,14 +392,26 @@ if ! has_account; then
 fi
 HOST_TOML="$ROOT/host.toml"
 # Update an existing (or commented) top-level key in host.toml, or prepend it if absent.
+# Sets a top-level key of host.toml: its first line (later copies, which TOML refuses, are
+# dropped), else the first commented-out line for it, else a new first line. Other comments
+# naming it stay comments. Written in place, keeping the file's owner and mode.
 set_host_toml_key() {
   local key="$1"
   local value="$2"
-  if grep -qE "^#? ?${key} = " "$HOST_TOML" 2>/dev/null; then
-    as_user "sed -i -E 's|^#? ?${key} = .*|${key} = \"${value}\"|' '$HOST_TOML'"
-  else
-    as_user "{ printf '%s = \"%s\"\n' '${key}' '${value}'; cat '$HOST_TOML' 2>/dev/null || true; } > '$HOST_TOML.new' && mv '$HOST_TOML.new' '$HOST_TOML'"
-  fi
+  local new
+  as_user "touch '$HOST_TOML'"
+  # Read twice: the first pass finds whether the key is set, before a comment may stand in for it
+  new="$(awk -v key="$key" -v line="$key = \"$value\"" '
+    FNR == 1 { top = 1 }
+    /^\[/ { top = 0 }
+    NR == FNR { if (top && $0 ~ "^" key " = ") set = 1; if (top && $0 ~ "^# ?" key " = ") commented = 1; next }
+    FNR == 1 && !set && !commented { print line; done = 1 }
+    top && $0 ~ "^" key " = " { if (!done) print line; done = 1; next }
+    top && !set && !done && $0 ~ "^# ?" key " = " { print line; done = 1; next }
+    { print }
+    END { if (!done) print line }
+  ' "$HOST_TOML" "$HOST_TOML")"
+  [[ "$new" == "$(cat "$HOST_TOML")" ]] || printf '%s\n' "$new" >"$HOST_TOML"
 }
 # The settings this script manages; the rest of host.toml is the admin's
 set_host_toml_key bind "127.0.0.1:8080"
