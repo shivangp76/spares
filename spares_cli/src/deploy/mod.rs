@@ -43,7 +43,11 @@ pub(crate) enum DeployCommands {
     ///
     /// <server> is its IP with your SSH key, or its Tailscale name if it joined your tailnet when
     /// created (needed when this machine cannot reach its address, e.g. an IPv6-only server). It
-    /// can be re-run, and asks before replacing the server's database or closing its ports:
+    /// can be re-run: a server set up before keeps how it is served, --no-system and --no-latex,
+    /// unless flags say otherwise. It asks for the sync interval and before replacing the
+    /// server's database or closing its ports, unless --interval, --[no-]upload and
+    /// --close-ports/--keep-ports answer, so a re-run can go unattended. --check only connects
+    /// and says what it would do:
     ///
     /// 1. backs up the database;
     ///
@@ -82,14 +86,44 @@ pub(crate) enum DeployCommands {
         /// Tailscale is set up on the server, and the proxy points at 127.0.0.1:8080 there
         #[arg(long)]
         public_url: Option<String>,
-        /// Skip LaTeX and pandoc on the server, which only markdown and LaTeX notes need
+        /// Serve on your tailnet with `tailscale serve`: the default for a new server, and how a
+        /// server set up with --domain or --public-url goes back to it
+        #[arg(long, conflicts_with_all = ["domain", "public_url"])]
+        tailscale: bool,
+        /// Skip LaTeX and pandoc on the server, which only markdown and LaTeX notes need. Kept
+        /// for later runs
         #[arg(long)]
         no_latex: bool,
+        /// Install LaTeX and pandoc on a server set up with --no-latex
+        #[arg(long, conflicts_with = "no_latex")]
+        latex: bool,
         /// Leave the server's system alone, for one that runs more than spares: no upgrade of
         /// every package, no swap, no journal size limit, and its time zone unchanged (spares
-        /// alone runs in yours). Kept for later updates
+        /// alone runs in yours). Kept for later runs
         #[arg(long)]
         no_system: bool,
+        /// Manage the system again on a server set up with --no-system
+        #[arg(long, conflicts_with = "no_system")]
+        system: bool,
+        /// Sync in the background every this many minutes (0 for never), instead of asking
+        #[arg(long, value_name = "MINUTES")]
+        interval: Option<u64>,
+        /// Replace the server's database with this one, without asking
+        #[arg(long)]
+        upload: bool,
+        /// Keep the server's database, without asking
+        #[arg(long, conflicts_with = "upload")]
+        no_upload: bool,
+        /// Close the server's public ports (Tailscale only), without asking
+        #[arg(long)]
+        close_ports: bool,
+        /// Leave the server's ports as they are, without asking
+        #[arg(long, conflicts_with = "close_ports")]
+        keep_ports: bool,
+        /// Only connect and check what init needs (SSH, sudo, the architecture, the service there,
+        /// this machine's host), and say how the server would be set up; changes nothing
+        #[arg(long)]
+        check: bool,
     },
     /// Builds this checkout and installs it on the server (with sudo there, which `init` lets
     /// your user use without a password), upgrading the server's packages and Tailscale first
@@ -125,8 +159,17 @@ pub(crate) async fn handle(args: DeployArgs, env_config: &EnvironmentConfig) -> 
             user,
             domain,
             public_url,
+            tailscale,
             no_latex,
+            latex,
             no_system,
+            system,
+            interval,
+            upload,
+            no_upload,
+            close_ports,
+            keep_ports,
+            check,
         } => {
             init::init(
                 env_config,
@@ -135,8 +178,13 @@ pub(crate) async fn handle(args: DeployArgs, env_config: &EnvironmentConfig) -> 
                     user,
                     domain,
                     public_url,
-                    no_latex,
-                    no_system,
+                    tailscale,
+                    latex: either(latex, no_latex),
+                    system: either(system, no_system),
+                    interval,
+                    upload: either(upload, no_upload),
+                    close_ports: either(close_ports, keep_ports),
+                    check,
                 },
             )
             .await
@@ -148,6 +196,15 @@ pub(crate) async fn handle(args: DeployArgs, env_config: &EnvironmentConfig) -> 
             cloud_init(&name);
             Ok(())
         }
+    }
+}
+
+/// A `--x`/`--no-x` pair (clap refuses both): `None` for neither.
+fn either(yes: bool, no: bool) -> Option<bool> {
+    match (yes, no) {
+        (true, _) => Some(true),
+        (_, true) => Some(false),
+        _ => None,
     }
 }
 

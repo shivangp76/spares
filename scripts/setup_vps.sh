@@ -6,11 +6,13 @@
 #   sudo bash setup_vps.sh --root <local host root> --account <name> [--account-id <id>]
 #                          [--local-home <local home>]
 #                          [--domain <domain> | --tailscale | --public-url <url>]
-#                          [--user <name>] [--bundle <dir>] [--no-latex] [--timezone <zone>]
-#                          [--no-system]
+#                          [--user <name>] [--bundle <dir>] [--[no-]latex] [--timezone <zone>]
+#                          [--[no-]system]
 #   sudo bash setup_vps.sh     # update, with the arguments of the last run
 #
-# Arguments are saved, and later runs start from them. `spares deploy` on your laptop runs
+# Arguments are saved, and later runs start from them: give one to change it (--domain,
+# --tailscale and --public-url replace each other; --system and --latex undo --no-system and
+# --no-latex). `spares deploy` on your laptop runs
 # this for you with --bundle, and sets up the laptop's side.
 #
 # --root        The root of the spares host on the machine you sync from (its SPARES_ROOT, e.g.
@@ -29,7 +31,7 @@
 #               no Tailscale are set up here, and the host is only told its address (host.toml's
 #               public_url). Point the proxy at 127.0.0.1:8080.
 #               Without any of the three, the server only listens on 127.0.0.1:8080 (use an SSH
-#               tunnel).
+#               tunnel). Giving one replaces the one saved by the last run.
 # --user        The user spares runs as, and that `spares sync cloud` logs in as. Defaults to the
 #               user who ran sudo, so pass it when running as root. A missing user is created,
 #               with sudo and root's SSH keys.
@@ -37,7 +39,8 @@
 #               it in ~/.cache/spares-bundle) instead of building it here from GitHub. Building needs about 2 GB of memory and 10 GB of disk,
 #               and GitHub cannot be reached from IPv6-only servers. Once used, every update needs one.
 # --no-latex    Skip LaTeX, inkscape and pandoc (about 3 GB). Markdown and LaTeX notes edited on the
-#               server are then not rendered there; Typst notes don't need them.
+#               server are then not rendered there; Typst notes don't need them. --latex installs
+#               them on a server set up without.
 # --timezone    The server's time zone, e.g. America/New_York. Make it yours: spares counts days
 #               (what is due today, new card limits, the review heatmap and its streaks) in the
 #               server's time zone, and VPSs default to UTC. `spares deploy` passes the laptop's.
@@ -45,7 +48,7 @@
 # --no-system   For a server that runs more than spares, whose system you manage yourself: install
 #               the packages spares needs and leave the rest alone (no upgrade of every package,
 #               no autoremove, no Tailscale upgrade, no swap, no journal size limit, and the
-#               system's time zone unchanged).
+#               system's time zone unchanged). --system manages it again.
 #
 # The service waits for the filesystem its root is on (RequiresMountsFor), so the root may be a
 # symlink to another disk.
@@ -98,20 +101,25 @@ while [[ $# -gt 0 ]]; do
     LOCAL_HOME="${2%/}"
     shift 2
     ;;
+  # Each of the three replaces whichever the last run saved
   --domain)
-    DOMAIN="$2"
+    DOMAIN="$2" TAILSCALE=false PUBLIC_URL=""
     shift 2
     ;;
   --tailscale)
-    TAILSCALE=true
+    DOMAIN="" TAILSCALE=true PUBLIC_URL=""
     shift
     ;;
   --public-url)
-    PUBLIC_URL="${2%/}"
+    DOMAIN="" TAILSCALE=false PUBLIC_URL="${2%/}"
     shift 2
     ;;
   --no-system)
     SYSTEM=false
+    shift
+    ;;
+  --system)
+    SYSTEM=true
     shift
     ;;
   --user)
@@ -125,6 +133,10 @@ while [[ $# -gt 0 ]]; do
     ;;
   --no-latex)
     NO_LATEX=true
+    shift
+    ;;
+  --latex)
+    NO_LATEX=false
     shift
     ;;
   --timezone)
@@ -324,7 +336,7 @@ if [[ "$PREBUILT" == true ]]; then
   FRONTEND_DIR=/opt/spares/frontend
   mkdir -p "$(dirname "$FRONTEND_DIR")"
   rm -rf "$FRONTEND_DIR.new" "$FRONTEND_DIR.old"
-  cp -r "$BUNDLE/frontend" "$FRONTEND_DIR.new"
+  cp -R "$BUNDLE/frontend" "$FRONTEND_DIR.new"
   if [[ -e "$FRONTEND_DIR" ]]; then
     mv "$FRONTEND_DIR" "$FRONTEND_DIR.old"
   fi
@@ -501,7 +513,7 @@ $DOMAIN {
 	reverse_proxy 127.0.0.1:8080
 }
 EOF
-  if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then
+  if command -v ufw >/dev/null && grep -q 'Status: active' <<<"$(ufw status)"; then
     ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null
   fi
   systemctl enable caddy >/dev/null

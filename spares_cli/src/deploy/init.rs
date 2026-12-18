@@ -46,8 +46,83 @@ pub(super) struct InitOptions {
     pub(super) user: Option<String>,
     pub(super) domain: Option<String>,
     pub(super) public_url: Option<String>,
-    pub(super) no_latex: bool,
-    pub(super) no_system: bool,
+    pub(super) tailscale: bool,
+    /// LaTeX and pandoc on the server: `None` keeps what the server has (yes on a new one)
+    pub(super) latex: Option<bool>,
+    /// Whether `setup_vps.sh` manages the whole system: `None` keeps what the server has (yes on a
+    /// new one)
+    pub(super) system: Option<bool>,
+    /// The background sync interval, in minutes: `None` asks
+    pub(super) interval: Option<u64>,
+    /// Whether to replace the server's database with this one: `None` asks
+    pub(super) upload: Option<bool>,
+    /// Whether to close the server's public ports (Tailscale only): `None` asks
+    pub(super) close_ports: Option<bool>,
+    /// Only connect, check and say what `init` would do
+    pub(super) check: bool,
+}
+
+/// What the server's last `setup_vps.sh` run saved in `/etc/spares/setup.conf`, which later runs
+/// start from. A new server has none.
+// One flag each, as in setup.conf
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, PartialEq, Eq)]
+struct Saved {
+    exists: bool,
+    domain: String,
+    tailscale: bool,
+    public_url: String,
+    system: bool,
+    latex: bool,
+}
+
+/// Prints `yes` and the saved values a line each, if the server has a setup.conf. Sourced in a
+/// subshell, as `setup_vps.sh` writes it with `printf %q`.
+const READ_SAVED: &str = "if [ -r /etc/spares/setup.conf ]; then (. /etc/spares/setup.conf; \
+                          printf 'yes\\n%s\\n%s\\n%s\\n%s\\n%s\\n' \"$DOMAIN\" \"$TAILSCALE\" \
+                          \"$PUBLIC_URL\" \"${SYSTEM:-true}\" \"${NO_LATEX:-false}\"); fi";
+
+impl Saved {
+    fn parse(output: &str) -> Self {
+        let mut lines = output.lines();
+        if lines.next() != Some("yes") {
+            return Self {
+                exists: false,
+                domain: String::new(),
+                tailscale: false,
+                public_url: String::new(),
+                system: true,
+                latex: true,
+            };
+        }
+        let mut next = || lines.next().unwrap_or_default().trim().to_string();
+        let domain = next();
+        let tailscale = next() == "true";
+        let public_url = next();
+        let system = next() != "false";
+        let latex = next() != "true";
+        Self {
+            exists: true,
+            domain,
+            tailscale,
+            public_url,
+            system,
+            latex,
+        }
+    }
+
+    /// How the server is served now, if it was set up with one of the three
+    fn serving(&self) -> Option<Serving> {
+        if !self.domain.is_empty() {
+            Some(Serving::Domain(self.domain.clone()))
+        } else if !self.public_url.is_empty() {
+            Some(Serving::Proxy(self.public_url.clone()))
+        } else if self.tailscale {
+            Some(Serving::Tailscale)
+        } else {
+            None
+        }
+    }
 }
 
 /// How the server is served, which decides what `setup_vps.sh` sets up there.
@@ -62,11 +137,26 @@ enum Serving {
 }
 
 impl Serving {
-    fn of(domain: Option<String>, public_url: Option<String>) -> Self {
+    /// What the flags ask for, else what the server has, else Tailscale
+    fn of(
+        domain: Option<String>,
+        public_url: Option<String>,
+        tailscale: bool,
+        saved: &Saved,
+    ) -> Self {
         match (domain, public_url) {
             (Some(domain), _) => Self::Domain(domain),
             (None, Some(url)) => Self::Proxy(url.trim_end_matches('/').to_string()),
-            (None, None) => Self::Tailscale,
+            (None, None) if tailscale => Self::Tailscale,
+            (None, None) => saved.serving().unwrap_or(Self::Tailscale),
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Self::Tailscale => "on your tailnet (tailscale serve)".to_string(),
+            Self::Domain(domain) => format!("by Caddy at https://{domain}"),
+            Self::Proxy(url) => format!("by your reverse proxy at {url}"),
         }
     }
 
@@ -98,11 +188,15 @@ pub(super) async fn init(
         user,
         domain,
         public_url,
-        no_latex,
-        no_system,
+        tailscale,
+        latex,
+        system,
+        interval,
+        upload: replace_database,
+        close_ports,
+        check,
     } = options;
-    let serving = Serving::of(domain, public_url);
-    if let Serving::Proxy(url) = &serving
+    if let Some(url) = &public_url
         && !url.starts_with("https://")
     {
         return Err(miette!("--public-url must be an https:// address."));
@@ -134,6 +228,37 @@ pub(super) async fn init(
             return Err(miette!("{command} is needed."));
         }
     }
+    let ssh = Ssh::new();
+    if check {
+        ssh.connect(&root)?;
+    }
+    // A server set up before keeps how it was set up, unless a flag says otherwise
+    let saved = Saved::parse(&ssh.output(&root, READ_SAVED)?);
+    let serving = Serving::of(domain, public_url, tailscale, &saved);
+    let latex = latex.unwrap_or(saved.latex);
+    let system = system.unwrap_or(saved.system);
+    let plan = format!(
+        "served {}, {}, {}",
+        serving.describe(),
+        if system {
+            "managing its system"
+        } else {
+            "leaving its system alone (--no-system)"
+        },
+        if latex {
+            "with LaTeX and pandoc"
+        } else {
+            "without LaTeX (--no-latex)"
+        },
+    );
+    if saved.exists {
+        println!(
+            "{root} was set up before; it stays or becomes: {plan}. --domain, --tailscale, \
+             --public-url, --[no-]system and --[no-]latex change that."
+        );
+    } else {
+        println!("{root} is new to spares: {plan}.");
+    }
     let has_macos_tailscale_app =
         cfg!(target_os = "macos") && Path::new("/Applications/Tailscale.app").is_dir();
     if serving == Serving::Tailscale && !command_exists("tailscale") && !has_macos_tailscale_app {
@@ -141,16 +266,18 @@ pub(super) async fn init(
             "Tailscale is not installed here. Install it (https://tailscale.com/download) and log \
              in, as this machine reaches the server over it.",
         );
-        if !confirm("Continue anyway?")? {
+        if !check && !confirm("Continue anyway?")? {
             return Ok(());
         }
+    }
+    if check {
+        return check_only(&ssh, &root, as_root, &host_root, &saved).await;
     }
     let pool = SqlitePool::connect_with(
         SqliteConnectOptions::from_str(&env_config.database_url).into_diagnostic()?,
     )
     .await
     .map_err(|e| miette!("Failed to open the database: {e}"))?;
-    let ssh = Ssh::new();
     let mut steps = vec![
         "Backing up the database",
         "Building",
@@ -190,7 +317,7 @@ pub(super) async fn init(
         )?;
         Ok(Server {
             target: Target::of_arch(&arch)?,
-            with_pandoc: !no_latex,
+            with_pandoc: latex,
         })
     })
     .await?;
@@ -200,7 +327,7 @@ pub(super) async fn init(
     drop(bundle);
 
     progress.step("Setting up the server", &format!("as {root}"));
-    if !no_latex {
+    if latex && !(saved.exists && saved.latex) {
         println!("Installing LaTeX takes a while.");
     }
     match &serving {
@@ -225,12 +352,9 @@ pub(super) async fn init(
         home.clone(),
     ];
     args.extend(serving.setup_args());
-    if no_latex {
-        args.push("--no-latex".to_string());
-    }
-    if no_system {
-        args.push("--no-system".to_string());
-    }
+    // Always both ways, so a server's saved choice changes only when a flag (above) says so
+    args.push(if latex { "--latex" } else { "--no-latex" }.to_string());
+    args.push(if system { "--system" } else { "--no-system" }.to_string());
     match local_timezone() {
         Some(zone) => args.extend(["--timezone".to_string(), zone]),
         None => warn("Could not tell this machine's time zone, so the server keeps its own."),
@@ -263,7 +387,7 @@ pub(super) async fn init(
     println!("The server is at {url}");
 
     progress.step("Setting up this machine", "");
-    let interval = set_up_config(&user, &host)?;
+    let interval = set_up_config(&user, &host, interval)?;
 
     progress.step("Logging in to the server", "");
     let base_url = crate::local::local_host(&host_root).map_err(|e| miette!("{e}"))?;
@@ -307,7 +431,11 @@ pub(super) async fn init(
     run(ssh
         .command()
         .args(["-o", "StrictHostKeyChecking=accept-new", &user_host, "true"]))?;
-    if confirm("This replaces the server's database with this one. Upload?")? {
+    let replace_database = match replace_database {
+        Some(replace) => replace,
+        None => confirm("This replaces the server's database with this one. Upload?")?,
+    };
+    if replace_database {
         sync_cloud(&base_url, &client, SyncMode::FullUpload)
             .await
             .map_err(|e| miette!("{e}"))?;
@@ -345,7 +473,11 @@ pub(super) async fn init(
              Tailscale ever\nbreaks, use the VPS provider's web console, which can also reset \
              root's password."
         );
-        if confirm("Close them?")? {
+        let close = match close_ports {
+            Some(close) => close,
+            None => confirm("Close them?")?,
+        };
+        if close {
             let closed = ssh.output(
                 &root,
                 "command -v ufw >/dev/null || apt-get install -y -q ufw >/dev/null
@@ -381,6 +513,89 @@ screen.
     Ok(())
 }
 
+/// `init --check`: what `init` would find, changing nothing here or on the server. Fails if
+/// something would stop `init`.
+async fn check_only(
+    ssh: &Ssh,
+    root: &str,
+    as_root: bool,
+    host_root: &Path,
+    saved: &Saved,
+) -> Result<(), Error> {
+    let mut problems = Vec::new();
+    let mut say = |ok: bool, what: String| {
+        println!("  {} {what}", if ok { "ok".green() } else { "no".red() });
+        if !ok {
+            problems.push(what);
+        }
+    };
+    println!("Checking, without changing anything:");
+    say(true, format!("SSH reaches {root}"));
+    let probe = ssh.output(
+        root,
+        "uname -m; command -v rsync >/dev/null && echo rsync || echo -; \
+         sudo -n true 2>/dev/null && echo sudo || echo -; \
+         systemctl is-active spares 2>/dev/null || true; cat /etc/spares/url 2>/dev/null || true",
+    )?;
+    let mut lines = probe.lines();
+    let arch = lines.next().unwrap_or_default();
+    match Target::of_arch(arch) {
+        Ok(_) => say(true, format!("spares builds for its architecture ({arch})")),
+        Err(e) => say(false, format!("its architecture: {e}")),
+    }
+    if lines.next() != Some("rsync") {
+        println!("  -- rsync is not installed there yet; init installs it");
+    }
+    let sudo = lines.next() == Some("sudo");
+    if as_root {
+        // root needs no sudo
+    } else if sudo {
+        say(true, "sudo works there without a password".to_string());
+    } else {
+        println!("  -- sudo there asks for your password; init asks you for it once");
+    }
+    let active = lines.next().unwrap_or_default();
+    let url = lines.next().unwrap_or_default();
+    if saved.exists {
+        say(
+            active == "active",
+            format!("the spares service there is {active}, at {url}"),
+        );
+    }
+    let client = crate::local_client()?;
+    match crate::local::local_host(host_root) {
+        Ok(base_url) => {
+            let answer = client.get(format!("{base_url}/api/me")).send().await;
+            match answer {
+                Ok(response) if response.status().is_success() => {
+                    say(true, format!("this machine's host answers at {base_url}"));
+                }
+                Ok(response) => say(
+                    false,
+                    format!(
+                        "this machine's host at {base_url} answers {}; run `spares login`",
+                        response.status()
+                    ),
+                ),
+                Err(_) => say(
+                    false,
+                    format!("no host answers at {base_url}; start `spares_server`"),
+                ),
+            }
+        }
+        Err(e) => say(false, format!("this machine's host: {e}")),
+    }
+    if problems.is_empty() {
+        println!("Nothing changed. Run it again without --check to deploy.");
+        Ok(())
+    } else {
+        Err(miette!(
+            "init would stop at: {}. Nothing changed.",
+            problems.join("; ")
+        ))
+    }
+}
+
 const NOTE_COUNTS: &str = "SELECT (SELECT COUNT(*) FROM note) || ' notes, ' || \
                            (SELECT COUNT(*) FROM card) || ' cards, ' || \
                            (SELECT COUNT(*) FROM review_log) || ' reviews';";
@@ -394,9 +609,9 @@ fn database_path(database_url: &str) -> Result<PathBuf, Error> {
     Ok(PathBuf::from(path.split('?').next().unwrap_or(path)))
 }
 
-/// Sets `remote_host` and `interval_minutes` (asked) in the [sync] table of config.toml. Returns
-/// the interval.
-fn set_up_config(user: &str, host: &str) -> Result<u64, Error> {
+/// Sets `remote_host` and `interval_minutes` (`interval`, else asked) in the [sync] table of
+/// config.toml. Returns the interval.
+fn set_up_config(user: &str, host: &str, interval: Option<u64>) -> Result<u64, Error> {
     let config = read_external_config().map_err(|e| miette!("{e}"))?;
     // 0, the default, means never, so it is only kept once syncing was set up
     let default = if config.sync.url.is_some() {
@@ -404,13 +619,16 @@ fn set_up_config(user: &str, host: &str) -> Result<u64, Error> {
     } else {
         15
     };
-    let interval = without_footer(|| {
-        CustomType::<u64>::new("Sync in the background every how many minutes (0 for never)?")
-            .with_default(default)
-            .with_error_message("Type a whole number.")
-            .prompt()
-    })
-    .map_err(|e| miette!("{e}"))?;
+    let interval = match interval {
+        Some(interval) => interval,
+        None => without_footer(|| {
+            CustomType::<u64>::new("Sync in the background every how many minutes (0 for never)?")
+                .with_default(default)
+                .with_error_message("Type a whole number.")
+                .prompt()
+        })
+        .map_err(|e| miette!("{e}"))?,
+    };
     let file = get_external_config_file();
     let old = fs::read_to_string(&file).unwrap_or_default();
     let new = set_sync_values(
@@ -519,14 +737,42 @@ mod tests {
 
     #[test]
     fn serving_picks_what_setup_vps_sets_up() {
-        assert_eq!(Serving::of(None, None).setup_args(), ["--tailscale"]);
+        let new = Saved::parse("");
         assert_eq!(
-            Serving::of(Some("s.example.com".into()), None).setup_args(),
+            Serving::of(None, None, false, &new).setup_args(),
+            ["--tailscale"]
+        );
+        assert_eq!(
+            Serving::of(Some("s.example.com".into()), None, false, &new).setup_args(),
             ["--domain", "s.example.com"]
         );
         assert_eq!(
-            Serving::of(None, Some("https://s.example.com/".into())).setup_args(),
+            Serving::of(None, Some("https://s.example.com/".into()), false, &new).setup_args(),
             ["--public-url", "https://s.example.com"]
         );
+    }
+
+    #[test]
+    fn a_server_set_up_before_keeps_how_it_is_served_unless_told() {
+        let proxied = Saved::parse("yes\n\nfalse\nhttps://s.example.com\nfalse\ntrue\n");
+        assert!(proxied.exists && !proxied.system && !proxied.latex);
+        assert_eq!(
+            Serving::of(None, None, false, &proxied),
+            Serving::Proxy("https://s.example.com".into())
+        );
+        assert_eq!(Serving::of(None, None, true, &proxied), Serving::Tailscale);
+        let by_caddy = Saved::parse("yes\ns.example.com\nfalse\n\ntrue\nfalse\n");
+        assert_eq!(
+            Serving::of(None, None, false, &by_caddy),
+            Serving::Domain("s.example.com".into())
+        );
+        assert!(by_caddy.system && by_caddy.latex);
+    }
+
+    #[test]
+    fn a_new_server_gets_the_defaults() {
+        let new = Saved::parse("");
+        assert!(!new.exists && new.system && new.latex);
+        assert_eq!(new.serving(), None);
     }
 }

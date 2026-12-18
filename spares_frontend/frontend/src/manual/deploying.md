@@ -82,13 +82,13 @@ It takes 10–15 minutes. What it does, and what it asks:
 2. **Builds** spares for the server and the web app, and uploads them with `setup_vps.sh` (about 50 MB) to `~/.cache/spares-bundle` on the server. It keeps that copy, so later deploys send only what changed.
 3. **Sets up the server** as root: your user (who can use `sudo` on the server without a password), the laptop's time zone, swap, the `spares` service, and Tailscale's HTTPS. It creates a host at the same root as your laptop's, with your account, and **asks for the account's password there**.
    - **The first time on a tailnet**, Tailscale prints a link to enable HTTPS (`https://login.tailscale.com/f/serve?node=...`) and waits. Open it and enable **HTTPS**. **Don't enable Funnel**, which would put the server on the public internet.
-4. **Sets up the laptop:** asks **how often to sync in the background** (Enter keeps 15 minutes), and sets `remote_host` and `interval_minutes` in the `[sync]` table of your collection's `config.toml` (keeping the old one as `config.toml.bak` if it changed).
+4. **Sets up the laptop:** asks **how often to sync in the background** (Enter keeps 15 minutes; `--interval <minutes>` answers for you), and sets `remote_host` and `interval_minutes` in the `[sync]` table of your collection's `config.toml` (keeping the old one as `config.toml.bak` if it changed).
 5. **Logs your laptop's host in to the server** (`spares sync login`), with the password you just gave it: it gets a sync-only token there and keeps replica `0`.
-6. **Uploads your database** after you confirm, then shows the note, card and review counts on both sides. They should match.
+6. **Uploads your database** after you confirm (`--upload` or `--no-upload` answers for you), then shows the note, card and review counts on both sides. They should match.
 7. **Syncs once**, the normal two-way way.
-8. **Offers to close the public ports** with `ufw`, so only Tailscale gets in. Say **yes**. If Tailscale ever breaks, Vultr's **View Console** still works.
+8. **Offers to close the public ports** with `ufw`, so only Tailscale gets in. Say **yes** (or pass `--close-ports`; `--keep-ports` leaves them). If Tailscale ever breaks, Vultr's **View Console** still works.
 
-Running `init` again is safe if something fails partway: it keeps the server's host and doesn't duplicate settings.
+Running `init` again is safe if something fails partway: it keeps the server's host and doesn't duplicate settings. It also keeps how the server was set up (`--domain`, `--public-url` or Tailscale, `--no-system`, `--no-latex`, read from the server's `/etc/spares/setup.conf`) unless you pass a flag that changes it, and with `--interval`, `--upload`/`--no-upload` and `--close-ports`/`--keep-ports` it asks nothing, so it can run unattended. `spares deploy init <server> --check` only connects and checks what `init` needs (SSH, `sudo`, the server's architecture and service, your local host), says how the server would be set up, and changes nothing.
 
 ## 5. Log in on the phone
 
@@ -133,7 +133,7 @@ spares deploy init you@server --public-url https://spares.example.com --no-syste
 - **`--public-url`**: no Caddy, `tailscale serve` or Tailscale SSH is set up, and no ports are closed; the host is only told its address (`public_url` in `host.toml`), which browsers' requests must come from.
 - **`--no-system`**: installs only the packages spares needs and leaves the rest of the system alone: no upgrade of every package or `autoremove`, no Tailscale upgrade, no swap, no limit on the journal's size, and the system's time zone unchanged (spares alone runs in yours, through `TZ` in `/etc/spares/spares.env`).
 
-Both are kept in `/etc/spares/setup.conf`, so `spares deploy update` keeps them. `remote_host` is set to `you@server`, which may differ from the address the proxy serves.
+Both are kept in `/etc/spares/setup.conf`, so `spares deploy update` and a later `init` keep them. `--tailscale` (or `--domain`) replaces `--public-url`, `--system` undoes `--no-system`, and `--latex` undoes `--no-latex`. `remote_host` is set to `you@server`, which may differ from the address the proxy serves.
 
 To keep the data on another disk, make the host's root a symlink to it before deploying (e.g. `~/.local/share/spares` to `/tank/spares`). The service waits for the filesystem the root resolves to (`RequiresMountsFor` in `spares.service`), so it starts only once that disk is mounted.
 
