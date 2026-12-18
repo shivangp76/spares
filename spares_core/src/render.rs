@@ -807,7 +807,7 @@ const MACOS_SYSTEM_DIRS: [&str; 14] = [
 /// What every render may read on Linux. Narrow subpaths of `/etc` and `/var/lib` are bound rather
 /// than the whole directories so a host rooted in `/var/lib/spares` never exposes `accounts.sqlite`
 /// or other users' collections to a sandboxed render.
-const LINUX_SYSTEM_DIRS: [&str; 19] = [
+const LINUX_SYSTEM_DIRS: [&str; 21] = [
     "/usr",
     "/bin",
     "/sbin",
@@ -824,6 +824,10 @@ const LINUX_SYSTEM_DIRS: [&str; 19] = [
     "/etc/ld.so.conf.d",
     "/etc/ssl/certs",
     "/etc/texmf",
+    // libpaper's paper sizes (libpaper2, Debian 13): without them xdvipdfmx, which XeLaTeX makes
+    // PDFs with, fails with "Unrecognized paper format: letter"
+    "/etc/paperspecs",
+    "/etc/papersize",
     "/etc/localtime",
     "/var/lib/texmf",
     "/var/cache/fontconfig",
