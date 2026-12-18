@@ -41,10 +41,51 @@ use crate::sync::sync_cloud;
 use crate::utils::local_timezone;
 
 pub(super) struct InitOptions {
+    /// `[user@]server`: root, or a user with sudo there
     pub(super) server: String,
     pub(super) user: Option<String>,
     pub(super) domain: Option<String>,
+    pub(super) public_url: Option<String>,
     pub(super) no_latex: bool,
+    pub(super) no_system: bool,
+}
+
+/// How the server is served, which decides what `setup_vps.sh` sets up there.
+#[derive(Debug, PartialEq, Eq)]
+enum Serving {
+    /// `tailscale serve`, on the tailnet only
+    Tailscale,
+    /// Caddy, at this domain
+    Domain(String),
+    /// A reverse proxy the server's admin runs, at this address
+    Proxy(String),
+}
+
+impl Serving {
+    fn of(domain: Option<String>, public_url: Option<String>) -> Self {
+        match (domain, public_url) {
+            (Some(domain), _) => Self::Domain(domain),
+            (None, Some(url)) => Self::Proxy(url.trim_end_matches('/').to_string()),
+            (None, None) => Self::Tailscale,
+        }
+    }
+
+    fn setup_args(&self) -> Vec<String> {
+        match self {
+            Self::Tailscale => vec!["--tailscale".to_string()],
+            Self::Domain(domain) => vec!["--domain".to_string(), domain.clone()],
+            Self::Proxy(url) => vec!["--public-url".to_string(), url.clone()],
+        }
+    }
+}
+
+/// What SSH logs in to for `[user@]server`, the server's address, and whether that is root, who
+/// needs no sudo.
+fn login_of(server: &str) -> (String, String, bool) {
+    match server.split_once('@') {
+        Some((user, host)) => (server.to_string(), host.to_string(), user == "root"),
+        None => (format!("root@{server}"), server.to_string(), true),
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -56,13 +97,28 @@ pub(super) async fn init(
         server,
         user,
         domain,
+        public_url,
         no_latex,
+        no_system,
     } = options;
+    let serving = Serving::of(domain, public_url);
+    if let Serving::Proxy(url) = &serving
+        && !url.starts_with("https://")
+    {
+        return Err(miette!("--public-url must be an https:// address."));
+    }
+    let (root, server_host, as_root) = login_of(&server);
+    // Commands that need root, as the user SSH logs in as
+    let sudo = if as_root { "" } else { "sudo " };
     let me = std::env::var("USER")
         .or_else(|_| std::env::var("LOGNAME"))
         .map_err(|_| miette!("USER is not set."))?;
     let home = std::env::var("HOME").map_err(|_| miette!("HOME is not set."))?;
-    let user = user.unwrap_or_else(|| me.clone());
+    // spares runs as the user SSH logs in as, unless that is root
+    let user = user.unwrap_or_else(|| match root.split_once('@') {
+        Some((login, _)) if !as_root => login.to_string(),
+        _ => me.clone(),
+    });
     let repo = repo_dir()?;
     let data_dir = get_data_dir();
     let db = database_path(&env_config.database_url)?;
@@ -80,7 +136,7 @@ pub(super) async fn init(
     }
     let has_macos_tailscale_app =
         cfg!(target_os = "macos") && Path::new("/Applications/Tailscale.app").is_dir();
-    if domain.is_none() && !command_exists("tailscale") && !has_macos_tailscale_app {
+    if serving == Serving::Tailscale && !command_exists("tailscale") && !has_macos_tailscale_app {
         warn(
             "Tailscale is not installed here. Install it (https://tailscale.com/download) and log \
              in, as this machine reaches the server over it.",
@@ -95,7 +151,6 @@ pub(super) async fn init(
     .await
     .map_err(|e| miette!("Failed to open the database: {e}"))?;
     let ssh = Ssh::new();
-    let root = format!("root@{server}");
     let mut steps = vec![
         "Backing up the database",
         "Building",
@@ -106,7 +161,7 @@ pub(super) async fn init(
         "Uploading the database",
         "Checking",
     ];
-    if domain.is_none() {
+    if serving == Serving::Tailscale {
         steps.push("Closing the server's public ports");
     }
     let progress = Progress::start("init", &steps);
@@ -125,10 +180,13 @@ pub(super) async fn init(
 
     let bundle = Bundle::build(&progress, &repo, &root, Profile::Full, || {
         // rsync uploads the bundle, before setup_vps.sh installs it. Fresh Debian images lack it.
+        let sudo = if as_root { "" } else { "sudo -n " };
         let arch = ssh.output(
             &root,
-            "command -v rsync >/dev/null || \
-             { apt-get update -qq && apt-get install -y -qq rsync; } >&2; uname -m",
+            &format!(
+                "command -v rsync >/dev/null || \
+                 {{ {sudo}apt-get update -qq && {sudo}apt-get install -y -qq rsync; }} >&2; uname -m"
+            ),
         )?;
         Ok(Server {
             target: Target::of_arch(&arch)?,
@@ -145,10 +203,13 @@ pub(super) async fn init(
     if !no_latex {
         println!("Installing LaTeX takes a while.");
     }
-    match &domain {
-        Some(domain) => println!("Point {domain}'s DNS at the server first."),
-        None => {
+    match &serving {
+        Serving::Domain(domain) => println!("Point {domain}'s DNS at the server first."),
+        Serving::Tailscale => {
             println!("If it prints a Tailscale link, open it to add the server to your tailnet.");
+        }
+        Serving::Proxy(url) => {
+            println!("Point your reverse proxy for {url} at 127.0.0.1:8080 on the server.");
         }
     }
     let mut args = vec![
@@ -163,12 +224,12 @@ pub(super) async fn init(
         "--local-home".to_string(),
         home.clone(),
     ];
-    match &domain {
-        Some(domain) => args.extend(["--domain".to_string(), domain.clone()]),
-        None => args.push("--tailscale".to_string()),
-    }
+    args.extend(serving.setup_args());
     if no_latex {
         args.push("--no-latex".to_string());
+    }
+    if no_system {
+        args.push("--no-system".to_string());
     }
     match local_timezone() {
         Some(zone) => args.extend(["--timezone".to_string(), zone]),
@@ -183,15 +244,22 @@ pub(super) async fn init(
     command.args([
         "-t",
         &root,
-        &format!("bash {REMOTE_DIR}/setup_vps.sh --bundle \"$HOME/{REMOTE_DIR}\" {args}"),
+        &format!(
+            "{sudo}bash \"$HOME/{REMOTE_DIR}/setup_vps.sh\" --bundle \"$HOME/{REMOTE_DIR}\" {args}"
+        ),
     ]);
     progress.run(command, None)?;
 
     let url = ssh.output(&root, "cat /etc/spares/url")?;
-    let Some(host) = url.strip_prefix("https://") else {
+    let Some(url_host) = url.strip_prefix("https://") else {
         return Err(miette!("Could not read the server's address."));
     };
-    let host = host.to_string();
+    // Where SSH reaches the server: its web address, unless a proxy of the admin's serves that,
+    // which may be elsewhere
+    let host = match serving {
+        Serving::Proxy(_) => server_host.clone(),
+        Serving::Tailscale | Serving::Domain(_) => url_host.to_string(),
+    };
     println!("The server is at {url}");
 
     progress.step("Setting up this machine", "");
@@ -214,6 +282,20 @@ pub(super) async fn init(
     {
         println!("This host's copy syncs with {url} already.");
     } else {
+        // Moving to another server: the old one is left as it is, no longer synced
+        if let Some(old) = status["sync_url"].as_str()
+            && status["sync_token_set"].as_bool() == Some(true)
+        {
+            if !confirm(&format!(
+                "This host's copy syncs with {old}. Log it out of there, to sync with {url} \
+                 instead?"
+            ))? {
+                return Ok(());
+            }
+            crate::sync::upstream_logout(&base_url, &client)
+                .await
+                .map_err(|e| miette!("{e}"))?;
+        }
         println!("Log in as {account}, with the password you gave the server.");
         crate::sync::upstream_login(&base_url, &client, &url, &account, None)
             .await
@@ -255,7 +337,7 @@ pub(super) async fn init(
         .await
         .map_err(|e| miette!("{e}"))?;
 
-    if domain.is_none() {
+    if serving == Serving::Tailscale {
         progress.step("Closing the server's public ports", "");
         println!(
             "You reached the server over Tailscale above. This allows only Tailscale in, so SSH \
@@ -280,7 +362,7 @@ pub(super) async fn init(
     }
 
     progress.end_step();
-    let tailscale_note = if domain.is_none() {
+    let tailscale_note = if serving == Serving::Tailscale {
         ", with Tailscale on,"
     } else {
         ""
@@ -413,5 +495,38 @@ mod tests {
             PathBuf::from("/tmp/db.sqlite")
         );
         assert!(database_path("postgres://x").is_err());
+    }
+
+    #[test]
+    fn a_server_without_a_user_is_logged_in_to_as_root() {
+        assert_eq!(
+            login_of("spares"),
+            ("root@spares".to_string(), "spares".to_string(), true)
+        );
+        assert_eq!(
+            login_of("root@10.0.0.2"),
+            ("root@10.0.0.2".to_string(), "10.0.0.2".to_string(), true)
+        );
+        assert_eq!(
+            login_of("me@home.example.ts.net"),
+            (
+                "me@home.example.ts.net".to_string(),
+                "home.example.ts.net".to_string(),
+                false
+            )
+        );
+    }
+
+    #[test]
+    fn serving_picks_what_setup_vps_sets_up() {
+        assert_eq!(Serving::of(None, None).setup_args(), ["--tailscale"]);
+        assert_eq!(
+            Serving::of(Some("s.example.com".into()), None).setup_args(),
+            ["--domain", "s.example.com"]
+        );
+        assert_eq!(
+            Serving::of(None, Some("https://s.example.com/".into())).setup_args(),
+            ["--public-url", "https://s.example.com"]
+        );
     }
 }

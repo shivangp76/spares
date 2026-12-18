@@ -8,6 +8,7 @@ use clap::Subcommand;
 use reqwest::Client;
 pub(crate) use two_way::sync_cloud;
 pub(crate) use upstream::login_with as upstream_login;
+pub(crate) use upstream::logout as upstream_logout;
 
 #[derive(Args, Debug, Clone)]
 pub(crate) struct SyncArgs {

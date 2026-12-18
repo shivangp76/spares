@@ -123,6 +123,24 @@ To use spares on the phone without a connection, add the page to the home screen
 
 Spares uses about 15 MB of memory idle and 30 MB while sending the whole database, so 512 MB is plenty. A server that renders Typst notes also runs up to `renders_at_once` Typst workers of about 80 MB each, which stop after 5 minutes without a render. `setup_vps.sh` adds 1 GB of swap for `apt`.
 
+## On a server you already run
+
+A home server, say, with its own reverse proxy (Caddy, nginx) in front of its services, and its system managed by you. Point the proxy at `127.0.0.1:8080` on it, for an address such as `https://spares.example.com`, then run:
+```sh
+spares deploy init you@server --public-url https://spares.example.com --no-system
+```
+- **`you@server`**: SSH logs in as your user, who needs `sudo` there (it may ask for its password once), instead of as root. spares runs as that user, unless `--user` says otherwise.
+- **`--public-url`**: no Caddy, `tailscale serve` or Tailscale SSH is set up, and no ports are closed; the host is only told its address (`public_url` in `host.toml`), which browsers' requests must come from.
+- **`--no-system`**: installs only the packages spares needs and leaves the rest of the system alone: no upgrade of every package or `autoremove`, no Tailscale upgrade, no swap, no limit on the journal's size, and the system's time zone unchanged (spares alone runs in yours, through `TZ` in `/etc/spares/spares.env`).
+
+Both are kept in `/etc/spares/setup.conf`, so `spares deploy update` keeps them. `remote_host` is set to `you@server`, which may differ from the address the proxy serves.
+
+To keep the data on another disk, make the host's root a symlink to it before deploying (e.g. `~/.local/share/spares` to `/tank/spares`). The service waits for the filesystem the root resolves to (`RequiresMountsFor` in `spares.service`), so it starts only once that disk is mounted.
+
+## Moving to another server
+
+Run `spares deploy init` against the new server, with what it needs. When your laptop's host syncs with the old one, it asks before logging it out of there (`spares sync logout`, which frees its replica there if the old server answers), then logs it in to the new one, uploads your database and sets `remote_host` to the new server. The old server keeps its data and keeps running, no longer synced; delete it once the new one has run for a while. On the phone, open the new address, add it to the home screen and remove the old one.
+
 ## Running in a container
 
 If you run your services in containers, the repo's `Dockerfile` and `compose.yaml` run `spares_server` in one instead of the steps above. The image has the server and the web app, and serves both on port 8080. Unlike `spares deploy`, it doesn't set up Tailscale, HTTPS, the laptop's side of the sync or the server's system: put it behind the reverse proxy or VPN you already use.

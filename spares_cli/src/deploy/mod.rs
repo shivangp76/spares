@@ -58,25 +58,42 @@ pub(crate) enum DeployCommands {
     ///    host's copy of your collection in to the server's (`spares sync login`), uploads it
     ///    (`spares sync cloud --full-upload`) and checks that both sides have the same notes;
     ///
-    /// 5. closes the server's public ports, leaving only Tailscale (not with --domain).
+    /// 5. closes the server's public ports, leaving only Tailscale (not with --domain or
+    ///    --public-url).
     ///
-    /// The server is reached over Tailscale unless --domain is given, so install Tailscale on
-    /// this machine and your phone, logged in to the same account, first.
+    /// The server is reached over Tailscale unless --domain or --public-url is given, so install
+    /// Tailscale on this machine and your phone, logged in to the same account, first.
+    ///
+    /// On a server you already run, with a reverse proxy of its own: `spares deploy init
+    /// you@server --public-url https://spares.example.com --no-system`. To move to another
+    /// server, run it against the new one: it logs this host's copy out of the old one (asking
+    /// first), which keeps its data.
     Init {
-        /// root@<server> is what SSH logs in to
+        /// What SSH logs in to: root@<server> for a bare <server>, or <user>@<server> for a user
+        /// with sudo there, who then runs spares unless --user says otherwise
         server: String,
-        /// The user spares runs as on the server [default: yours]
+        /// The user spares runs as on the server [default: the one SSH logs in as, or yours]
         #[arg(long)]
         user: Option<String>,
         /// Serve over HTTPS at this domain with Caddy, instead of on your tailnet
-        #[arg(long)]
+        #[arg(long, conflicts_with = "public_url")]
         domain: Option<String>,
+        /// Served by a reverse proxy you already run, at this https:// address: no Caddy or
+        /// Tailscale is set up on the server, and the proxy points at 127.0.0.1:8080 there
+        #[arg(long)]
+        public_url: Option<String>,
         /// Skip LaTeX and pandoc on the server, which only markdown and LaTeX notes need
         #[arg(long)]
         no_latex: bool,
+        /// Leave the server's system alone, for one that runs more than spares: no upgrade of
+        /// every package, no swap, no journal size limit, and its time zone unchanged (spares
+        /// alone runs in yours). Kept for later updates
+        #[arg(long)]
+        no_system: bool,
     },
     /// Builds this checkout and installs it on the server (with sudo there, which `init` lets
-    /// your user use without a password), upgrading the server's packages and Tailscale first.
+    /// your user use without a password), upgrading the server's packages and Tailscale first
+    /// (not on a server set up with --no-system).
     ///
     /// It removes what the upgrade no longer needs, such as old kernels, and says when the server
     /// needs a reboot to finish it.
@@ -107,7 +124,9 @@ pub(crate) async fn handle(args: DeployArgs, env_config: &EnvironmentConfig) -> 
             server,
             user,
             domain,
+            public_url,
             no_latex,
+            no_system,
         } => {
             init::init(
                 env_config,
@@ -115,7 +134,9 @@ pub(crate) async fn handle(args: DeployArgs, env_config: &EnvironmentConfig) -> 
                     server,
                     user,
                     domain,
+                    public_url,
                     no_latex,
+                    no_system,
                 },
             )
             .await

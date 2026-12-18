@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Sets up (or updates) a spares host on a Debian/Ubuntu VPS. Safe to re-run: it upgrades the
-# system's packages (Tailscale's too), pulls, rebuilds and restarts, keeping the accounts and data.
+# Sets up (or updates) a spares host on a Debian/Ubuntu VPS, or a server you run more on
+# (--no-system). Safe to re-run: it upgrades the system's packages (Tailscale's too, not with
+# --no-system), pulls, rebuilds and restarts, keeping the accounts and data.
 #
 #   sudo bash setup_vps.sh --root <local host root> --account <name> [--account-id <id>]
-#                          [--local-home <local home>] [--domain <domain> | --tailscale]
+#                          [--local-home <local home>]
+#                          [--domain <domain> | --tailscale | --public-url <url>]
 #                          [--user <name>] [--bundle <dir>] [--no-latex] [--timezone <zone>]
+#                          [--no-system]
 #   sudo bash setup_vps.sh     # update, with the arguments of the last run
 #
 # Arguments are saved, and later runs start from them. `spares deploy` on your laptop runs
@@ -22,7 +25,11 @@
 # --domain      Serve over HTTPS at this domain with Caddy. Point its DNS at this server first.
 # --tailscale   Serve over HTTPS on your tailnet only, with `tailscale serve`. No port is opened
 #               to the internet. The first run prints a link to add this server to the tailnet.
-#               Without either, the server only listens on 127.0.0.1:8080 (use an SSH tunnel).
+# --public-url  A reverse proxy you already run serves spares at this HTTPS address: no Caddy and
+#               no Tailscale are set up here, and the host is only told its address (host.toml's
+#               public_url). Point the proxy at 127.0.0.1:8080.
+#               Without any of the three, the server only listens on 127.0.0.1:8080 (use an SSH
+#               tunnel).
 # --user        The user spares runs as, and that `spares sync cloud` logs in as. Defaults to the
 #               user who ran sudo, so pass it when running as root. A missing user is created,
 #               with sudo and root's SSH keys.
@@ -34,6 +41,14 @@
 # --timezone    The server's time zone, e.g. America/New_York. Make it yours: spares counts days
 #               (what is due today, new card limits, the review heatmap and its streaks) in the
 #               server's time zone, and VPSs default to UTC. `spares deploy` passes the laptop's.
+#               With --no-system, only spares runs in it (TZ in its environment).
+# --no-system   For a server that runs more than spares, whose system you manage yourself: install
+#               the packages spares needs and leave the rest alone (no upgrade of every package,
+#               no autoremove, no Tailscale upgrade, no swap, no journal size limit, and the
+#               system's time zone unchanged).
+#
+# The service waits for the filesystem its root is on (RequiresMountsFor), so the root may be a
+# symlink to another disk.
 #
 # The host here is the root of your collection's sync chain (replica 1): your laptop's host syncs
 # with it as one of your devices (`spares sync login`).
@@ -49,6 +64,8 @@ ACCOUNT_ID=""
 LOCAL_HOME=""
 DOMAIN=""
 TAILSCALE=false
+PUBLIC_URL=""
+SYSTEM=true
 PREBUILT=false
 NO_LATEX=false
 TIMEZONE=""
@@ -87,6 +104,14 @@ while [[ $# -gt 0 ]]; do
     ;;
   --tailscale)
     TAILSCALE=true
+    shift
+    ;;
+  --public-url)
+    PUBLIC_URL="${2%/}"
+    shift 2
+    ;;
+  --no-system)
+    SYSTEM=false
     shift
     ;;
   --user)
@@ -129,8 +154,16 @@ done
   echo "--local-home must be an absolute path." >&2
   exit 1
 }
-[[ -z "$DOMAIN" || "$TAILSCALE" == false ]] || {
-  echo "Use --domain or --tailscale, not both." >&2
+SERVED_BY=0
+[[ -n "$DOMAIN" ]] && SERVED_BY=$((SERVED_BY + 1))
+[[ "$TAILSCALE" == true ]] && SERVED_BY=$((SERVED_BY + 1))
+[[ -n "$PUBLIC_URL" ]] && SERVED_BY=$((SERVED_BY + 1))
+[[ $SERVED_BY -le 1 ]] || {
+  echo "Use only one of --domain, --tailscale and --public-url." >&2
+  exit 1
+}
+[[ -z "$PUBLIC_URL" || "$PUBLIC_URL" == https://?* ]] || {
+  echo "--public-url must be an https:// address." >&2
   exit 1
 }
 [[ -z "$TIMEZONE" || -f "/usr/share/zoneinfo/$TIMEZONE" ]] || {
@@ -171,6 +204,8 @@ mkdir -p /etc/spares
   printf 'LOCAL_HOME=%q\n' "$LOCAL_HOME"
   printf 'DOMAIN=%q\n' "$DOMAIN"
   printf 'TAILSCALE=%q\n' "$TAILSCALE"
+  printf 'PUBLIC_URL=%q\n' "$PUBLIC_URL"
+  printf 'SYSTEM=%q\n' "$SYSTEM"
   printf 'SPARES_USER=%q\n' "$SPARES_USER"
   printf 'PREBUILT=%q\n' "$PREBUILT"
   printf 'NO_LATEX=%q\n' "$NO_LATEX"
@@ -195,8 +230,9 @@ ENV_FILE="/etc/spares/spares.env"
 USER_DIR="$ROOT/users/$ACCOUNT_ID"
 as_user() { sudo -u "$SPARES_USER" -H bash -c "export PATH=\$HOME/.cargo/bin:\$HOME/.bun/bin:\$PATH; $1"; }
 
-# Before the server (re)starts, as it reads the time zone then
-if [[ -n "$TIMEZONE" && "$(timedatectl show -p Timezone --value)" != "$TIMEZONE" ]]; then
+# Before the server (re)starts, as it reads the time zone then. With --no-system, only spares runs
+# in it (TZ in spares.env, below).
+if [[ "$SYSTEM" == true && -n "$TIMEZONE" && "$(timedatectl show -p Timezone --value)" != "$TIMEZONE" ]]; then
   echo "==> Setting the time zone to $TIMEZONE"
   timedatectl set-timezone "$TIMEZONE"
 fi
@@ -215,26 +251,45 @@ MISSING=()
 for package in "${PACKAGES[@]}"; do
   installed "$package" || MISSING+=("$package")
 done
-# Every run upgrades the whole system too (unattended-upgrades only applies security updates),
-# keeping config files changed here rather than asking. Not Tailscale, which waits for the end.
 APT=(apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
-echo "==> Upgrading packages"
-apt-get update -q
-[[ ${#MISSING[@]} -eq 0 ]] || "${APT[@]}" install "${MISSING[@]}"
-installed tailscale && apt-mark hold tailscale >/dev/null
-UPGRADED=true
-"${APT[@]}" upgrade --with-new-pkgs || UPGRADED=false
-installed tailscale && apt-mark unhold tailscale >/dev/null
-[[ "$UPGRADED" == true ]] || exit 1
-# Kernels older than the running one, and what nothing needs anymore. The disk is small.
-"${APT[@]}" autoremove --purge
-apt-get clean
-JOURNALD_CONF=/etc/systemd/journald.conf.d/spares.conf
-if [[ "$(cat "$JOURNALD_CONF" 2>/dev/null)" != $'[Journal]\nSystemMaxUse=50M' ]]; then
-  mkdir -p "$(dirname "$JOURNALD_CONF")"
-  printf '[Journal]\nSystemMaxUse=50M\n' >"$JOURNALD_CONF"
-  systemctl restart systemd-journald
+if [[ "$SYSTEM" == true ]]; then
+  # Every run upgrades the whole system too (unattended-upgrades only applies security updates),
+  # keeping config files changed here rather than asking. Not Tailscale, which waits for the end.
+  echo "==> Upgrading packages"
+  apt-get update -q
+  [[ ${#MISSING[@]} -eq 0 ]] || "${APT[@]}" install "${MISSING[@]}"
+  installed tailscale && apt-mark hold tailscale >/dev/null
+  UPGRADED=true
+  "${APT[@]}" upgrade --with-new-pkgs || UPGRADED=false
+  installed tailscale && apt-mark unhold tailscale >/dev/null
+  [[ "$UPGRADED" == true ]] || exit 1
+  # Kernels older than the running one, and what nothing needs anymore. The disk is small.
+  "${APT[@]}" autoremove --purge
+  apt-get clean
+elif [[ ${#MISSING[@]} -gt 0 ]]; then
+  echo "==> Installing ${MISSING[*]}"
+  apt-get update -q
+  "${APT[@]}" install "${MISSING[@]}"
 fi
+# The journal's size on a small disk. Named to sort first, so that any setting of the admin's in
+# journald.conf.d wins over it. (spares.conf is its old name, which sorted after most.)
+JOURNALD_DIR=/etc/systemd/journald.conf.d
+JOURNALD_CHANGED=false
+if [[ -f "$JOURNALD_DIR/spares.conf" ]]; then
+  rm -f "$JOURNALD_DIR/spares.conf"
+  JOURNALD_CHANGED=true
+fi
+if [[ "$SYSTEM" == true ]]; then
+  if [[ "$(cat "$JOURNALD_DIR/00-spares.conf" 2>/dev/null)" != $'[Journal]\nSystemMaxUse=50M' ]]; then
+    mkdir -p "$JOURNALD_DIR"
+    printf '[Journal]\nSystemMaxUse=50M\n' >"$JOURNALD_DIR/00-spares.conf"
+    JOURNALD_CHANGED=true
+  fi
+elif [[ -f "$JOURNALD_DIR/00-spares.conf" ]]; then
+  rm -f "$JOURNALD_DIR/00-spares.conf"
+  JOURNALD_CHANGED=true
+fi
+[[ "$JOURNALD_CHANGED" == false ]] || systemctl restart systemd-journald
 
 # pandoc from its release instead of apt, whose pandoc is too old for the HTML of markdown notes
 # (`--math-method` needs 3.11, and 3.12.0 breaks `--embed-resources`). Keep it at the version used
@@ -257,7 +312,7 @@ fi
 # LaTeX going on a 512 MB server.
 SWAP_GB=2
 [[ "$PREBUILT" == true ]] && SWAP_GB=1
-if [[ $(free -m | awk '/^Mem:/{m=$2} /^Swap:/{s=$2} END{print m+s}') -lt $((SWAP_GB * 1024 + 450)) && ! -f /swapfile ]]; then
+if [[ "$SYSTEM" == true && $(free -m | awk '/^Mem:/{m=$2} /^Swap:/{s=$2} END{print m+s}') -lt $((SWAP_GB * 1024 + 450)) && ! -f /swapfile ]]; then
   echo "==> Adding $SWAP_GB GB of swap"
   fallocate -l "${SWAP_GB}G" /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
   echo '/swapfile none swap sw 0 0' >>/etc/fstab
@@ -370,11 +425,15 @@ SPARES_ROOT=$ROOT
 RAYON_NUM_THREADS=1
 RUST_LOG=info
 EOF
+[[ "$SYSTEM" == true || -z "$TIMEZONE" ]] || echo "TZ=$TIMEZONE" >>"$ENV_FILE"
 
+# The root may be a symlink to another disk (a ZFS pool, say): start once what it resolves to is
+# mounted
 cat >/etc/systemd/system/spares.service <<EOF
 [Unit]
 Description=Spares server
 After=network.target
+RequiresMountsFor=$(realpath -m "$ROOT")
 
 [Service]
 User=$SPARES_USER
@@ -446,6 +505,9 @@ elif [[ "$TAILSCALE" == true ]]; then
   # The first time on a tailnet, this prints a link to enable HTTPS and waits until you do.
   tailscale serve --bg 8080
   URL="https://$(tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')"
+elif [[ -n "$PUBLIC_URL" ]]; then
+  # Served by the admin's own reverse proxy, which points at 127.0.0.1:8080
+  URL="$PUBLIC_URL"
 else
   URL="http://localhost:8080 (after: ssh -L 8080:127.0.0.1:8080 $SPARES_USER@<this server>)"
 fi
@@ -465,7 +527,7 @@ echo "$URL" >/etc/spares/url
 # Upgrading Tailscale restarts it, which ends the SSH sessions over the tailnet, maybe this one: so
 # last, in a unit of its own that outlives them, after a pause for this script to finish.
 # `spares deploy update` waits for it before connecting again.
-if installed tailscale && ! systemctl is-active --quiet spares-tailscale-upgrade &&
+if [[ "$SYSTEM" == true ]] && installed tailscale && ! systemctl is-active --quiet spares-tailscale-upgrade &&
   [[ "$(apt-get -s install --only-upgrade tailscale 2>/dev/null)" == *$'\nInst tailscale '* ]]; then
   echo "==> Upgrading Tailscale, in the background"
   systemd-run --quiet --collect --no-block --unit=spares-tailscale-upgrade \
@@ -473,6 +535,8 @@ if installed tailscale && ! systemctl is-active --quiet spares-tailscale-upgrade
 fi
 HOST="${DOMAIN:-$(hostname -I | awk '{print $1}')}"
 [[ "$TAILSCALE" == true ]] && HOST="${URL#https://}"
+# The proxy's address may not be the one SSH reaches
+[[ -n "$PUBLIC_URL" ]] && HOST="<this server>"
 cat <<EOF
 
 Spares is running.  Web app: $URL  (log in as $ACCOUNT)
