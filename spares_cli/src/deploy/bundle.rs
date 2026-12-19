@@ -209,7 +209,7 @@ impl Bundle {
         let bundle = Self(TempDir::new()?);
         let dir = bundle.path();
         fs::copy(
-            repo.join("target")
+            cargo_target_dir(repo)
                 .join(target.triple)
                 .join(profile.dir())
                 .join("spares_server"),
@@ -225,6 +225,15 @@ impl Bundle {
             fs::copy(pandoc, dir.join("pandoc.deb")).into_diagnostic()?;
         }
         Ok(bundle)
+    }
+}
+
+/// Where cargo, run in `repo`, puts what it builds: `CARGO_TARGET_DIR` (relative to `repo`, where
+/// [`compile`] runs it), else `repo/target`.
+fn cargo_target_dir(repo: &Path) -> PathBuf {
+    match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) if !dir.is_empty() => repo.join(dir),
+        _ => repo.join("target"),
     }
 }
 
