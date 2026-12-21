@@ -9,8 +9,8 @@ use chrono::Utc;
 use spares_core::api::queue_position::queue_positions;
 use spares_core::api::review::UnmaskedImageOcclusionFile;
 use spares_core::api::review::create_review_snapshot_tag;
-use spares_core::api::review::get_review_card;
 use spares_core::api::review::get_review_card_by_id;
+use spares_core::api::review::get_review_card_preferring;
 use spares_core::api::review::next_review_card_available_at;
 use spares_core::api::review::submit_study_action;
 use spares_core::api::review::unmasked_image_occlusion;
@@ -40,6 +40,9 @@ use crate::handlers::error_to_response;
 pub(crate) struct ReviewRequest {
     #[serde(flatten)]
     selection: GetReviewCardRequest,
+    /// The card the client already shows, to keep if the review still has it
+    #[serde(default)]
+    prefer_card_id: Option<CardId>,
     #[cfg(not(target_family = "wasm"))]
     #[serde(default)]
     include_front_html: bool,
@@ -59,7 +62,14 @@ impl ReviewRequest {
         data: &spares_core::collection::Collection,
     ) -> Result<Option<WebReviewCard>, spares_core::Error> {
         let Some(card) =
-            get_review_card(&data.db, self.selection, Utc::now(), &get_all_parsers()).await?
+            get_review_card_preferring(
+                &data.db,
+                self.selection,
+                self.prefer_card_id,
+                Utc::now(),
+                &get_all_parsers(),
+            )
+            .await?
         else {
             return Ok(None);
         };

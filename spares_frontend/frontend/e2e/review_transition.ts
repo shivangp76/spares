@@ -42,19 +42,18 @@ const userDir = join(root, "users", user);
 const files = join(root, "cache/users", user, "files");
 mkdirSync(files, { recursive: true });
 const db = new Database(join(userDir, "collection.sqlite"));
-db.exec("BEGIN; INSERT INTO parser (id,name) VALUES (1,'markdown')");
+db.exec("BEGIN; INSERT INTO parser (id,name,usn) VALUES (1,'markdown',-1)");
 db.exec(
   "INSERT INTO collection_settings (id,text,updated_at,usn) VALUES (1,'new_cards_daily_limit = 100\n',0,-1)",
 );
 for (let i = 0; i < 40; i++) {
   const name = "a" + String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26));
   const id = parseNoteId(name)!;
-  db.query("INSERT INTO note(id,data,custom_data,parser_id) VALUES (?,?,'{}',1)").run(
-    id,
-    `Prompt ${i} {{answer}}`,
-  );
   db.query(
-    `INSERT INTO card(id,note_id,"order",back_type,due,stability,difficulty,desired_retention,state,custom_data) VALUES (?,?,1,2,0,0,0,0.9,0,'{}')`,
+    "INSERT INTO note(id,data,custom_data,parser_id,created_at,updated_at,usn) VALUES (?,?,'{}',1,0,0,-1)",
+  ).run(id, `Prompt ${i} {{answer}}`);
+  db.query(
+    `INSERT INTO card(id,note_id,"order",back_type,due,stability,stability_fast,difficulty,desired_retention,state,custom_data,created_at,updated_at,usn) VALUES (?,?,1,2,0,0,0,0,0.9,0,'{}',0,0,-1)`,
   ).run(i + 1, id);
   for (const side of ["front", "back"])
     writeFileSync(join(files, `${name}-1-${side}.html`), `<p>${side}-${i}</p>`);
@@ -121,6 +120,8 @@ try {
   let selections = 0;
   let frontFiles = 0;
   let delay = 40;
+  // The search the card after a rating is chosen from, once its ready card is shown
+  let only: string | null = null;
   await page.route(/\/files\/.*-front\.html$/, async (route) => {
     frontFiles++;
     if (delay) await Bun.sleep(delay);
@@ -135,6 +136,8 @@ try {
       const body = request.postDataJSON();
       if (!body.next_review?.include_front_html)
         throw new Error("The rating did not ask for its rendered successor");
+      if (only && body.next_review.prefer_card_id && delay)
+        body.next_review.filter = { Query: only };
       if (mode === "separate") delete body.next_review;
       else if (mode === "combined") delete body.next_review.include_front_html;
       await route.continue({ postData: JSON.stringify(body) });
@@ -145,6 +148,11 @@ try {
       await route.continue({ postData: JSON.stringify(body) });
     }
   });
+  // The loading page shows only for a card that isn't ready, so none is made ready at first
+  let ready = false;
+  await page.route("**/api/review/queue/position", (route) =>
+    ready ? route.continue() : route.fulfill({ json: { positions: [] } }),
+  );
   await page.goto(origin + "/review");
   await page.getByRole("button", { name: "Start Review" }).click();
   for (let i = 0; i < 30; i++) {
@@ -188,7 +196,9 @@ try {
       || selections - before !== Number(mode === "separate")
       || frontFiles - filesBefore !== Number(mode !== "inline")
     )
-      throw new Error("Unexpected request count");
+      throw new Error(
+        `Unexpected request count (${mode} ${i}): ${submissions} submissions, ${selections - before} selections, ${frontFiles - filesBefore} front files`,
+      );
     console.log(`${mode} (${delay} ms/request) ${elapsed.toFixed(2)} ms`);
   }
 
@@ -204,6 +214,71 @@ try {
   await good.waitFor();
   if ((await shownSide.innerText()) !== back)
     throw new Error("Undo during loading restored the wrong card");
+
+  // A card made ready ahead shows without waiting for the rating, however slow the server is.
+  const front = async () => (await shownSide.innerText()).trim();
+  /** Rates the card shown Good once the next is ready. Returns the next front, shown at once. */
+  async function rateToReady() {
+    const prepared = page.waitForResponse((r) => /-front\.html$/.test(r.url()));
+    ready = true;
+    // Flipping back and forth doesn't prepare again, so a new card has to be shown
+    await good.click();
+    await answer.waitFor();
+    await prepared;
+    await page.waitForTimeout(200);
+    const old = await front();
+    await answer.click();
+    await good.waitFor();
+    delay = 1500;
+    const before = submissions;
+    const start = performance.now();
+    await good.click();
+    await answer.waitFor();
+    const elapsed = performance.now() - start;
+    const next = await front();
+    if (next === old) throw new Error("The next card did not show");
+    if (elapsed > 750) throw new Error(`A ready card waited for the rating (${elapsed} ms)`);
+    console.log(`ready (${delay} ms/request) ${elapsed.toFixed(2)} ms`);
+    return { old, next, before };
+  }
+  const { next, before: recorded } = await rateToReady();
+  // Flipping and rating it while the first rating is still being sent: both are recorded, in order
+  await page.keyboard.press("Space");
+  await good.waitFor({ timeout: 700 });
+  await page.keyboard.press("3");
+  delay = 0;
+  await page.waitForFunction(
+    (text) =>
+      ![...document.querySelectorAll("iframe")].some(
+        (f) => f.contentDocument?.body?.textContent?.trim() === text,
+      ),
+    next,
+  );
+  if (submissions !== recorded + 2) throw new Error("The second rating was lost or sent twice");
+  await answer.waitFor();
+
+  // Undo pressed while the rating is being sent brings the rated card back
+  await answer.click();
+  const undone = await rateToReady();
+  await page.keyboard.press("u");
+  await good.waitFor();
+  if ((await front()) !== undone.old.replace("front", "back"))
+    throw new Error("Undo after a ready card restored the wrong card");
+
+  // A ready card stays once the rating is recorded, unless the review no longer has it: then the
+  // one it has instead replaces it
+  delay = 0;
+  await page.waitForTimeout(500);
+  const kept = await rateToReady();
+  await page.waitForTimeout(2000);
+  if ((await front()) !== kept.next) throw new Error("A card the review still has was replaced");
+  delay = 0;
+  await answer.click();
+  only = "c.id=40";
+  const replaced = await rateToReady();
+  if (replaced.next === "front-39") throw new Error("The replacement was already shown");
+  await page.waitForTimeout(2000);
+  if ((await front()) !== "front-39") throw new Error("A card the review lost was kept");
 } finally {
   await browser?.close();
   server.kill();

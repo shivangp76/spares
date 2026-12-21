@@ -382,6 +382,11 @@ function SwipeTint({ tone, label, progress }: { tone: Tone; label: string; progr
   );
 }
 
+/** The time an event happens at, for its handlers. */
+function now(): number {
+  return Date.now();
+}
+
 function msToSeconds(ms: number): number {
   return Math.max(0, Math.floor(ms / 1000));
 }
@@ -465,11 +470,17 @@ async function landingFilter(
 }
 
 /** Prepares the next card in the background: a failure only means it isn't ready ahead of time. */
-function prepareNextCardQuietly(filter: ReviewFilter | null, shownCardId?: number): void {
-  prepareNextCard(filter, shownCardId).catch((e) => {
+async function prepareNextCardQuietly(
+  filter: ReviewFilter | null,
+  shownCardId?: number,
+): Promise<GetReviewCardResponse | null> {
+  try {
+    return await prepareNextCard(filter, shownCardId);
+  } catch (e) {
     // E.g. a query still being typed, or no server
     if (!isNetworkError(e) && !(e instanceof ApiError)) console.error(e);
-  });
+    return null;
+  }
 }
 
 /** Border, padding and line heights of a due count card on the landing page. */
@@ -545,6 +556,15 @@ export default function ReviewPage() {
   // Bumped when the card is refreshed in place, since its rendered files keep their paths when the
   // note is rendered again
   const [cardVersion, setCardVersion] = useState(0);
+  // Bumped each time a card is shown anew, even the one shown before, so its front is rendered again
+  const [showing, setShowing] = useState(0);
+  // Whether the card was ready before it was needed, so it shows without the loading page
+  const [cardWasReady, setCardWasReady] = useState(false);
+  // What is left of the review, when it was counted again after the card was shown
+  const [left, setLeft] = useState<Pick<
+    GetReviewCardResponse,
+    "card_id" | "cards_left_by_state" | "time_estimate"
+  > | null>(null);
   // What was typed into each blank of the card's typed answer
   const [typedAnswers, setTypedAnswers] = useState<string[]>([]);
   const audioPlayer = useAudioPlayer();
@@ -730,7 +750,8 @@ export default function ReviewPage() {
   useLayoutEffect(() => {
     if (phase !== "rendering" || !frontRendered) return;
     let current = true;
-    loadingPaint.current?.then(() => {
+    const painted = cardWasReady ? Promise.resolve() : loadingPaint.current;
+    painted?.then(() => {
       if (!current) return;
       recallStart.current = Date.now();
       recallDuration.current = null;
@@ -741,7 +762,7 @@ export default function ReviewPage() {
     return () => {
       current = false;
     };
-  }, [phase, frontRendered, syncStopwatch]);
+  }, [phase, frontRendered, cardWasReady, syncStopwatch]);
 
   // Phones collapse the less common actions so the card and ratings get the screen
   const isNarrow = useMediaQuery("(max-width: 640px)");
@@ -756,7 +777,10 @@ export default function ReviewPage() {
   // An undo sent in the background, resolving to whether it went through. Actions wait for it, so
   // that they don't act on what it hasn't reverted yet.
   const pendingUndo = useRef<Promise<boolean> | null>(null);
-  // A rating being sent while the review shows its loading page
+  // The card likely to come after `after`, the card shown, ready to show at once
+  const readyCard = useRef<{ after: number; card: GetReviewCardResponse } | null>(null);
+  // A rating, or another action that moves on to the next card, being sent while the review shows
+  // that card or its loading page. One is sent at a time.
   const pendingRating = useRef<Promise<void> | null>(null);
   // The rating whose sending failed, while its error shows, for Retry to send again
   const failedRating = useRef<RatingAttempt | null>(null);
@@ -794,19 +818,28 @@ export default function ReviewPage() {
   const tagId =
     activeFilter && "FilteredTag" in activeFilter ? activeFilter.FilteredTag.tag_id : null;
 
+  /** Clears what belongs to the card shown, before another is. Returns the new load's generation. */
+  const leaveCard = useCallback(() => {
+    failedRating.current = null;
+    readyCard.current = null;
+    setLeft(null);
+    setShowing((n) => n + 1);
+    setFrontRendered(false);
+    setTypedAnswers([]);
+    setPanelNote(null);
+    setKeywordResults(null);
+    setDueDatePicker(null);
+    setBuryUntilPicker(null);
+    // It would tag the next card
+    setTagBox(null);
+    return ++loadGeneration.current;
+  }, []);
+
   const loadCard = useCallback(
     async (filter: ReviewFilter | undefined, supplied?: GetReviewCardResponse | null) => {
-      const generation = ++loadGeneration.current;
-      failedRating.current = null;
+      const generation = leaveCard();
+      setCardWasReady(false);
       setPhase("loading");
-      setFrontRendered(false);
-      setTypedAnswers([]);
-      setPanelNote(null);
-      setKeywordResults(null);
-      setDueDatePicker(null);
-      setBuryUntilPicker(null);
-      // It would tag the next card
-      setTagBox(null);
       try {
         const next = supplied === undefined ? await postReview(filter) : supplied;
         if (generation !== loadGeneration.current) return;
@@ -841,7 +874,7 @@ export default function ReviewPage() {
         setPhase("error");
       }
     },
-    [],
+    [leaveCard],
   );
 
   // Autoplays the clips and text each side shows, as the card is shown and flipped. Replay plays
@@ -1059,7 +1092,9 @@ export default function ReviewPage() {
    * keeping the current filter prefilled to edit.
    */
   function switchQuery() {
-    if (sessionEnd === null) setSessionEnd(Date.now());
+    // The card of a rating still being sent isn't shown after all
+    loadGeneration.current += 1;
+    if (sessionEnd === null) setSessionEnd(now());
     setStatus(null);
     setPanelNote(null);
     // Its text is kept as a draft, restored the next time a new note is opened
@@ -1074,84 +1109,80 @@ export default function ReviewPage() {
   function showAnswer() {
     // Recall may already be recorded if the note was opened before flipping
     if (recallDuration.current === null) {
-      const d = Date.now() - recallStart.current;
+      const d = now() - recallStart.current;
       recallDuration.current = d;
       setSessionRecallMs((ms) => ms + d);
     }
-    rateStart.current = Date.now();
+    rateStart.current = now();
     rateDuration.current = null;
     syncStopwatch();
     setUnmaskedCard(null);
     setPhase("back");
   }
 
-  async function rateNow(ratingId: number) {
-    if (!card || !credentials || recallDuration.current === null) return;
-    const rateMs = rateDuration.current ?? Date.now() - rateStart.current;
-    const recallMs = recallDuration.current;
-    failedRating.current = null;
-    setPhase("submitting");
-    if (!(await undoWentThrough())) return;
-    const timeboxDue =
-      config?.timebox && Date.now() - timebox.current.start >= config.timebox * 1000;
-    await sendRating({
-      request: {
-        scheduler_name: card.read_only ? READ_SCHEDULER : credentials.schedulerName,
-        action_id: newActionId(),
-        next_review: timeboxDue ? undefined : { filter: activeFilter, include_front_html: true },
-        action: {
-          Rate: {
-            card_id: card.card_id,
-            rating: ratingId,
-            recall_duration: msToSeconds(recallMs),
-            rate_duration: msToSeconds(rateMs),
-            tag_id: tagId,
-          },
-        },
-      },
-      card,
-      recallMs,
-      rateMs,
-      typedAnswers,
-    });
+  /**
+   * Shows the card likely to come next at once, if it is ready, while the action that leads to it is
+   * sent, and returns it. `keepOrReplace` then checks it against the review.
+   */
+  function showReadyCard(): GetReviewCardResponse | null {
+    const ready = readyCard.current;
+    if (!card || ready?.after !== card.card_id) return null;
+    leaveCard();
+    setCardWasReady(true);
+    setCard(ready.card);
+    setFrontRendered(!!ready.card.cli);
+    setPhase("rendering");
+    return ready.card;
   }
 
-  async function rate(ratingId: number) {
-    // One at a time, e.g. if a rating's key is pressed twice
-    if (pendingRating.current) return;
-    const rating = rateNow(ratingId);
-    pendingRating.current = rating;
+  /**
+   * Keeps `shown`, which `showReadyCard` showed as load `generation`, with what is left now, if
+   * the review still has it. Otherwise (e.g. the rating buried it) shows `next`, what it has instead.
+   */
+  function keepOrReplace(
+    shown: GetReviewCardResponse,
+    generation: number,
+    next: GetReviewCardResponse | null,
+  ) {
+    if (generation !== loadGeneration.current) return;
+    if (next?.card_id === shown.card_id && next.note_updated_at === shown.note_updated_at) {
+      setLeft(next);
+      return;
+    }
+    // Keys pressed for the card that goes aren't for the one that comes
+    queuedKeys.current = queuedKeys.current.filter((key) => key === "u");
+    loadCard(activeFilter, next);
+  }
+
+  /** Runs `send` as the one action being sent (see `pendingRating`). */
+  async function sendAlone(send: () => Promise<void>) {
+    const sending = send();
+    pendingRating.current = sending;
     try {
-      await rating;
+      await sending;
     } finally {
-      if (pendingRating.current === rating) pendingRating.current = null;
+      if (pendingRating.current === sending) pendingRating.current = null;
       setRatingsDone((n) => n + 1);
     }
   }
 
-  const { offset: swipeOffset, canSwipeUp } = useCardSwipe(
-    backSideRef,
-    swipeEnabled && phase === "back" && !!card && !card.cli,
-    (direction) => {
-      const rating = swipeRating(ratings, direction);
-      if (rating) void rate(rating.id);
-    },
-  );
-  const swipedRating = swipeOffset.direction && swipeRating(ratings, swipeOffset.direction);
-  const swipeTone =
-    swipedRating && ratingTone(swipedRating, ratings.indexOf(swipedRating), ratings.length);
-
-  /** Sends the rating that failed again, as it was, with its `action_id`. */
-  async function retryRating() {
-    const attempt = failedRating.current;
-    if (!attempt) return;
-    failedRating.current = null;
-    setPhase("submitting");
-    await sendRating(attempt);
+  /** Waits for the rating being sent, for an action on the card shown. False if that card went. */
+  async function ratingWentThrough(): Promise<boolean> {
+    const generation = loadGeneration.current;
+    await pendingRating.current;
+    return generation === loadGeneration.current;
   }
 
-  /** Sends a rating, and shows the next card once it is recorded. */
-  async function sendRating(attempt: RatingAttempt) {
+  /** Waits for an undo sent in the background. False if it failed, after which the review shows its next card again. */
+  async function undoWentThrough(): Promise<boolean> {
+    return (await pendingUndo.current) ?? true;
+  }
+
+  /** Sends a rating, and shows the next card once it is recorded, unless `shown` already is. */
+  async function sendRating(
+    attempt: RatingAttempt,
+    shown: { card: GetReviewCardResponse; generation: number } | null = null,
+  ) {
     const { request, card, recallMs, rateMs, typedAnswers } = attempt;
     const recallSeconds = msToSeconds(recallMs);
     const rateSeconds = msToSeconds(rateMs);
@@ -1187,6 +1218,11 @@ export default function ReviewPage() {
       // At the end of a timebox, wait to go on before loading the next card, so its recall time
       // starts when it is shown
       timebox.current.cards += 1;
+      if (shown) {
+        // Without a card in the response, choosing one failed: the one shown stays
+        if (res.next_review) keepOrReplace(shown.card, shown.generation, res.next_review.card);
+        return;
+      }
       const timeboxMs = Date.now() - timebox.current.start;
       if (config?.timebox && timeboxMs >= config.timebox * 1000) {
         setTimeboxOver({ cards: timebox.current.cards, ms: timeboxMs });
@@ -1204,6 +1240,77 @@ export default function ReviewPage() {
     }
   }
 
+  async function rateNow(ratingId: number) {
+    if (!card || !credentials || recallDuration.current === null) return;
+    const rateMs = rateDuration.current ?? Date.now() - rateStart.current;
+    const recallMs = recallDuration.current;
+    failedRating.current = null;
+    const timeboxDue =
+      config?.timebox && Date.now() - timebox.current.start >= config.timebox * 1000;
+    const shown = timeboxDue ? null : showReadyCard();
+    if (!shown) setPhase("submitting");
+    const generation = loadGeneration.current;
+    if (!(await undoWentThrough())) return;
+    const attempt: RatingAttempt = {
+      request: {
+        scheduler_name: card.read_only ? READ_SCHEDULER : credentials.schedulerName,
+        action_id: newActionId(),
+        next_review: timeboxDue
+          ? undefined
+          : {
+              filter: activeFilter,
+              include_front_html: true,
+              prefer_card_id: shown?.card_id,
+            },
+        action: {
+          Rate: {
+            card_id: card.card_id,
+            rating: ratingId,
+            recall_duration: msToSeconds(recallMs),
+            rate_duration: msToSeconds(rateMs),
+            tag_id: tagId,
+          },
+        },
+      },
+      card,
+      recallMs,
+      rateMs,
+      typedAnswers,
+    };
+    await sendRating(attempt, shown && { card: shown, generation });
+  }
+
+  async function rate(ratingId: number) {
+    if (pendingRating.current) {
+      // One at a time: the next card, if it is already flipped, is rated once this is recorded
+      const index = ratings.findIndex((r) => r.id === ratingId);
+      if (phase === "back") queuedKeys.current.push(String(index + 1));
+      return;
+    }
+    await sendAlone(() => rateNow(ratingId));
+  }
+
+  const { offset: swipeOffset, canSwipeUp } = useCardSwipe(
+    backSideRef,
+    swipeEnabled && phase === "back" && !!card && !card.cli,
+    (direction) => {
+      const rating = swipeRating(ratings, direction);
+      if (rating) void rate(rating.id);
+    },
+  );
+  const swipedRating = swipeOffset.direction && swipeRating(ratings, swipeOffset.direction);
+  const swipeTone =
+    swipedRating && ratingTone(swipedRating, ratings.indexOf(swipedRating), ratings.length);
+
+  /** Sends the rating that failed again, as it was, with its `action_id`. */
+  async function retryRating() {
+    const attempt = failedRating.current;
+    if (!attempt) return;
+    failedRating.current = null;
+    setPhase("submitting");
+    await sendRating(attempt);
+  }
+
   /** Starts the next timebox and shows the next card. */
   function continueAfterTimebox() {
     timebox.current = { start: Date.now(), cards: 0 };
@@ -1213,19 +1320,38 @@ export default function ReviewPage() {
 
   /** Runs an action that removes the current card from today's queue, then advances. */
   async function runCardAction(action: () => Promise<number | null>, message?: string) {
-    if (!card) return;
-    setPhase("submitting");
-    if (!(await undoWentThrough())) return;
-    try {
-      lastEventId.current = await action();
+    if (!card || !(await ratingWentThrough())) return;
+    await sendAlone(async () => {
+      const shown = showReadyCard();
+      if (!shown) setPhase("submitting");
+      const generation = loadGeneration.current;
+      if (!(await undoWentThrough())) return;
+      try {
+        lastEventId.current = await action();
+      } catch (e) {
+        setStatus(errorMessage(e));
+        if (!shown) setPhase(phase);
+        // The card is still in the review
+        else if (generation === loadGeneration.current) {
+          queuedKeys.current = [];
+          loadCard(activeFilter);
+        }
+        return;
+      }
       lastActionWasRating.current = false;
       setLastUndo(null);
       setStatus(message ?? null);
-      loadCard(activeFilter);
-    } catch (e) {
-      setStatus(errorMessage(e));
-      setPhase(phase);
-    }
+      if (!shown) {
+        loadCard(activeFilter);
+        return;
+      }
+      try {
+        keepOrReplace(shown, generation, await postReview(activeFilter, shown.card_id));
+      } catch (e) {
+        // The card shown stays: its own rating says if the server can't be reached
+        if (!isNetworkError(e) && !(e instanceof ApiError)) console.error(e);
+      }
+    });
   }
 
   function buryCard() {
@@ -1323,7 +1449,7 @@ export default function ReviewPage() {
 
   function setDueDateIn(target: "card" | "note") {
     if (!config) return;
-    setDueDate(target, new Date(Date.now() + config.set_card_due_date_duration * 1000));
+    setDueDate(target, new Date(now() + config.set_card_due_date_duration * 1000));
   }
 
   /** Pushes the card past the session's bury-until date, e.g. an exam's, asking for it if unset. */
@@ -1353,6 +1479,7 @@ export default function ReviewPage() {
 
   async function markNote() {
     if (!card || !config) return;
+    if (!(await ratingWentThrough())) return;
     if (!(await undoWentThrough())) return;
     try {
       lastEventId.current = await tagNote(card.note_id, config.marked_tag_name);
@@ -1372,6 +1499,7 @@ export default function ReviewPage() {
   /** Tags the card shown, or its note, then shows it again, e.g. as read-only now. */
   async function tagShown(tag: string, target: ReviewTagTarget) {
     if (!card || !tag) return;
+    if (!(await ratingWentThrough())) return;
     if (!(await undoWentThrough())) return;
     try {
       lastEventId.current =
@@ -1398,6 +1526,7 @@ export default function ReviewPage() {
 
   async function setCardFlag(flag: import("../types/spares").CardFlag) {
     if (!card) return;
+    if (!(await ratingWentThrough())) return;
     if (!(await undoWentThrough())) return;
     const next = card.card_flag === flag ? "none" : flag;
     try {
@@ -1420,9 +1549,10 @@ export default function ReviewPage() {
       // Pressed while the card is being rated: undo the rating, not the flip, once it is recorded
       await pendingRating.current;
       const rated = ratedCard.current;
-      if (lastActionWasRating.current && rated && rated.eventId === lastEventId.current)
-        undoRatingAtOnce(rated);
-      return;
+      if (lastActionWasRating.current) {
+        if (rated && rated.eventId === lastEventId.current) undoRatingAtOnce(rated);
+        return;
+      }
     }
     if (phase === "back") {
       // Undo the flip: discard the recorded recall duration and restart the recall timer
@@ -1432,7 +1562,7 @@ export default function ReviewPage() {
       }
       recallDuration.current = null;
       rateDuration.current = null;
-      recallStart.current = Date.now();
+      recallStart.current = now();
       syncStopwatch();
       setPhase("front");
       return;
@@ -1473,11 +1603,6 @@ export default function ReviewPage() {
     }
   }
 
-  /** Waits for an undo sent in the background. False if it failed, after which the review shows its next card again. */
-  async function undoWentThrough(): Promise<boolean> {
-    return (await pendingUndo.current) ?? true;
-  }
-
   /**
    * Undoes the rating of `rated`, the card rated last, showing it again on its back at once with
    * the recall time it had, to rate it again, while the undo is sent. Without waiting for the
@@ -1485,6 +1610,10 @@ export default function ReviewPage() {
    */
   function undoRatingAtOnce(rated: RatedCard) {
     loadGeneration.current += 1;
+    readyCard.current = null;
+    setLeft(null);
+    setShowing((n) => n + 1);
+    setCardWasReady(false);
     ratedCard.current = null;
     lastEventId.current = null;
     lastActionWasRating.current = false;
@@ -1506,7 +1635,7 @@ export default function ReviewPage() {
     setCard(rated.card);
     setTypedAnswers(rated.typedAnswers);
     recallDuration.current = rated.recallMs;
-    rateStart.current = Date.now();
+    rateStart.current = now();
     rateDuration.current = null;
     syncStopwatch();
     setPhase("back");
@@ -1585,9 +1714,9 @@ export default function ReviewPage() {
     // freeze the rate timer since editing the note isn't representative of a normal review.
     if (card && noteId === card.note_id) {
       if (phase === "back") {
-        if (rateDuration.current === null) rateDuration.current = Date.now() - rateStart.current;
+        if (rateDuration.current === null) rateDuration.current = now() - rateStart.current;
       } else if (recallDuration.current === null) {
-        const d = Date.now() - recallStart.current;
+        const d = now() - recallStart.current;
         recallDuration.current = d;
         setSessionRecallMs((ms) => ms + d);
       }
@@ -1672,7 +1801,7 @@ export default function ReviewPage() {
     const timer = setTimeout(() => {
       landingFilter(filterMode, filterInput).then(
         (filter) => {
-          if (!cancelled && filter !== undefined) prepareNextCardQuietly(filter);
+          if (!cancelled && filter !== undefined) void prepareNextCardQuietly(filter);
         },
         () => {
           // A tag that doesn't exist (yet), or no server
@@ -1691,8 +1820,20 @@ export default function ReviewPage() {
   const shownCardId = reviewing && frontRendered ? card?.card_id : undefined;
   useEffect(() => {
     if (shownCardId === undefined) return;
-    prepareNextCardQuietly(activeFilter ?? null, shownCardId);
-  }, [shownCardId, activeFilter]);
+    let current = true;
+    readyCard.current = null;
+    // Until the last rating is recorded, its card is still in the queue
+    Promise.resolve(pendingRating.current)
+      .catch(() => {})
+      .then(() => (current ? prepareNextCardQuietly(activeFilter ?? null, shownCardId) : null))
+      .then((next) => {
+        if (current && next) readyCard.current = { after: shownCardId, card: next };
+      });
+    return () => {
+      current = false;
+    };
+    // Again when the card is refreshed, since the note changed may be the next card's too
+  }, [shownCardId, activeFilter, cardVersion]);
 
   // A Markdown card of a note changed on this device: its back is converted with pandoc while the
   // front is shown, so showing the answer doesn't wait for it (see src/local/pandoc.ts)
@@ -2087,7 +2228,14 @@ export default function ReviewPage() {
   // then, e.g. u then 2 undoes the rating and rates the card again. One per render, so that each
   // sees what the one before did.
   useEffect(() => {
-    if (pendingRating.current) return;
+    if (pendingRating.current) {
+      // The next card may already be shown, and flipping it needs nothing recorded
+      if (phase === "front" && queuedKeys.current[0] === "Space") {
+        queuedKeys.current.shift();
+        runKey("Space");
+      }
+      return;
+    }
     if ((phase === "loading" || phase === "rendering") && queuedKeys.current[0] !== "u") return;
     let key;
     while ((key = queuedKeys.current.shift()) !== undefined) if (runKey(key)) return;
@@ -2126,7 +2274,8 @@ export default function ReviewPage() {
         e.preventDefault();
       if (pendingRating.current) {
         if (key === "Space") e.preventDefault();
-        queuedKeys.current.push(key);
+        if (key === "Space" && phase === "front" && queuedKeys.current.length === 0) runKey(key);
+        else queuedKeys.current.push(key);
         return;
       }
       // A handled key does nothing else: Space doesn't scroll, and a key that opens a box, as N
@@ -2137,8 +2286,9 @@ export default function ReviewPage() {
     return () => window.removeEventListener("keydown", handleKey);
   });
 
-  const cardCounts = card
-    ? Object.entries(card.cards_left_by_state)
+  const reviewLeft = left !== null && left.card_id === card?.card_id ? left : card;
+  const cardCounts = reviewLeft
+    ? Object.entries(reviewLeft.cards_left_by_state)
         .filter(([, count]) => count > 0)
         .map(([stateId, count]) => `${stateName(Number(stateId))}: ${count}`)
         .join(" · ")
@@ -2576,7 +2726,7 @@ export default function ReviewPage() {
 
       {loadingCard && (
         <Skeleton
-          immediate
+          immediate={!cardWasReady}
           block={220}
           lines={2}
         />
@@ -2596,7 +2746,7 @@ export default function ReviewPage() {
               hour: "2-digit",
               minute: "2-digit",
             })}{" "}
-            (in {formatWait(waitingUntil - Date.now())}), and will be once it can.
+            (in {formatWait(waitingUntil - now())}), and will be once it can.
           </p>
           <p
             style={{
@@ -2828,7 +2978,7 @@ export default function ReviewPage() {
               className="review-meta-right"
               style={{ marginLeft: "auto" }}
             >
-              Reviewed {reviewedCount} · ~{formatDuration(card.time_estimate)} left
+              Reviewed {reviewedCount} · ~{formatDuration((reviewLeft ?? card).time_estimate)} left
             </span>
             {showTimer && stopwatch && (
               <ReviewTimer
@@ -2935,7 +3085,7 @@ export default function ReviewPage() {
                   }}
                 >
                   <CardRenderer
-                    key={`${card.card_id}-${previousCard?.version ?? 0}`}
+                    key={`${card.card_id}-${showing}`}
                     path={card.card_front_rendered_path}
                     source={card.browser_sources?.card_front}
                     deviceSource={card.device_sources?.card_front}

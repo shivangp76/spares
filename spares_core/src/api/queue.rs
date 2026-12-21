@@ -1426,7 +1426,9 @@ mod learn_ahead_tests {
     use super::tests::set_card;
     use super::*;
     use crate::api::review::get_review_card;
+    use crate::api::review::get_review_card_preferring;
     use crate::api::review::next_review_card_available_at;
+    use crate::model::CardId;
     use crate::parsers::get_all_parsers;
     use crate::schema::review::GetReviewCardFilterRequest;
     use crate::schema::review::GetReviewCardRequest;
@@ -1474,6 +1476,44 @@ mod learn_ahead_tests {
         };
         assert_eq!(first("c.id>0").await, ids[0]);
         assert_eq!(first("c.id>0 sort_by_desc=c.difficulty").await, ids[1]);
+    }
+
+    /// A client keeps the card it already shows, wherever it is in the order, until the review no
+    /// longer has it.
+    #[sqlx::test]
+    async fn a_preferred_card_is_kept_while_the_review_has_it(pool: SqlitePool) {
+        let now = Utc::now();
+        let ids = create_cards(&pool, 3, now - Duration::days(30)).await;
+        for (id, days) in ids.iter().zip([3, 2, 1]) {
+            set_card(&pool, *id, REVIEW, now - Duration::days(days), 5.0, 5.0).await;
+        }
+        let preferring = async |preferred: Option<CardId>| {
+            get_review_card_preferring(
+                &pool,
+                GetReviewCardRequest { filter: None },
+                preferred,
+                now,
+                &get_all_parsers(),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+        };
+        assert_eq!(preferring(None).await.card_id, ids[0]);
+        let kept = preferring(Some(ids[2])).await;
+        assert_eq!(kept.card_id, ids[2]);
+        assert_eq!(kept.cards_left_by_state.values().sum::<u32>(), 3);
+
+        // Buried, e.g. by rating a sibling, or not due any more
+        sqlx::query("UPDATE card SET special_state = ? WHERE id = ?")
+            .bind(SpecialState::SchedulerBuried)
+            .bind(ids[2])
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(preferring(Some(ids[2])).await.card_id, ids[0]);
+        set_card(&pool, ids[1], REVIEW, now + Duration::days(9), 5.0, 5.0).await;
+        assert_eq!(preferring(Some(ids[1])).await.card_id, ids[0]);
     }
 
     #[sqlx::test]

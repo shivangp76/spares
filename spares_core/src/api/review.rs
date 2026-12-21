@@ -1116,6 +1116,19 @@ pub async fn get_review_card(
     requested_date: DateTime<Utc>,
     all_parsers: &[fn() -> Box<dyn Parseable>],
 ) -> Result<Option<GetReviewCardResponse>, Error> {
+    get_review_card_preferring(db, body, None, requested_date, all_parsers).await
+}
+
+/// [`get_review_card`], except that `preferred` is the card given if the review can still show it,
+/// wherever it is in the order. A client that already shows the card it expects next, while a
+/// rating is recorded, keeps it unless the rating took it out of the review (e.g. by burying it).
+pub async fn get_review_card_preferring(
+    db: &SqlitePool,
+    body: GetReviewCardRequest,
+    preferred: Option<CardId>,
+    requested_date: DateTime<Utc>,
+    all_parsers: &[fn() -> Box<dyn Parseable>],
+) -> Result<Option<GetReviewCardResponse>, Error> {
     let GetReviewCardRequest { filter } = body;
 
     let config = read_external_config()?;
@@ -1145,6 +1158,9 @@ pub async fn get_review_card(
         &caps.showable(&cards_left_by_state),
         &query_sort,
     );
+    let preferred_first = preferred
+        .map(|id| format!("c.id = {id} DESC,\n    "))
+        .unwrap_or_default();
     let query_str = formatdoc! {"
         {matching}
         SELECT {REVIEW_CARD_COLUMNS}
@@ -1152,7 +1168,7 @@ pub async fn get_review_card(
         JOIN note n ON c.note_id = n.id
         JOIN parser p ON n.parser_id = p.id
         ORDER BY
-            {order_by}
+            {preferred_first}{order_by}
         LIMIT 1"
     };
     info!("{}", query_str);

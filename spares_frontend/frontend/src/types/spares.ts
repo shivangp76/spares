@@ -170,7 +170,12 @@ export interface SubmitStudyActionRequest {
    * a retry gets the first attempt's response. Make one with `newActionId`.
    */
   action_id?: string;
-  next_review?: { filter?: ReviewFilter; include_front_html?: boolean };
+  next_review?: {
+    filter?: ReviewFilter;
+    include_front_html?: boolean;
+    /** The card already shown, to get again unless the review no longer has it. */
+    prefer_card_id?: number;
+  };
 }
 
 export interface SubmitStudyActionResponse {

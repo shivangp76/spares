@@ -625,10 +625,14 @@ export async function updateNoteImageOcclusion(
   return body.notes[0];
 }
 
-export async function postReview(filter?: ReviewFilter): Promise<GetReviewCardResponse | null> {
+/** The next card of a review: `preferCardId`, if given and the review still has it, else the first. */
+export async function postReview(
+  filter?: ReviewFilter,
+  preferCardId?: number,
+): Promise<GetReviewCardResponse | null> {
   return apiFetch("Review fetch", "/api/review", {
     method: "POST",
-    body: JSON.stringify({ filter, include_front_html: true }),
+    body: JSON.stringify({ filter, include_front_html: true, prefer_card_id: preferCardId }),
   });
 }
 
