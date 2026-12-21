@@ -30,6 +30,7 @@ import { useGoalName } from "../hooks/useGoalSearches";
 import { usePageKeys } from "../hooks/usePageKeys";
 import { sameQuery, useRecentSearches } from "../hooks/useRecentSearches";
 import { useSavedSearches } from "../hooks/useSavedSearches";
+import { useSearchBox } from "../hooks/useSearchBox";
 import { loginPath } from "../login";
 import { readGraphSettings, storeGraphSettings } from "../preferences";
 import type { GraphNode, GraphRelation, NoteGraphResponse, NoteResponse } from "../types/spares";
@@ -320,7 +321,7 @@ export default function GraphPage() {
     setGroupDrafts(groups);
   }, [groups]);
 
-  const [query, setQuery] = useState(searchQuery);
+  const { query, setQuery, submit } = useSearchBox(searchQuery);
   const [searchError, setSearchError] = useState<SearchInputError | null>(null);
   const [groupErrors, setGroupErrors] = useState<Record<number, SearchInputError>>({});
   const [graph, setGraph] = useState<NoteGraphResponse | null>(null);
@@ -367,8 +368,7 @@ export default function GraphPage() {
       navigate(loginPath());
       return;
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the input follows the URL, e.g. on back
-    setQuery(searchQuery);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new search starts loading
     setLoading(true);
     let cancelled = false;
     const groupQueries = groups.map((g) => g.query);
@@ -463,7 +463,7 @@ export default function GraphPage() {
   }, [find, shown]);
 
   function search(q = query) {
-    setQuery(q);
+    submit(q);
     setParam("q", q.trim() ? q : null);
   }
 

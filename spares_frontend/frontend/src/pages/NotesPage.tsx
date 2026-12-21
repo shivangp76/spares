@@ -43,6 +43,7 @@ import { useListKeys } from "../hooks/useListKeys";
 import { sameQuery, useRecentSearches } from "../hooks/useRecentSearches";
 import { useRowSelection } from "../hooks/useRowSelection";
 import { useSavedSearches } from "../hooks/useSavedSearches";
+import { useSearchBox } from "../hooks/useSearchBox";
 import { useTableSort } from "../hooks/useTableSort";
 import { useTableWidths } from "../hooks/useTableWidths";
 import { runOnServer } from "../local/copy";
@@ -244,7 +245,7 @@ export default function NotesPage() {
   const [loading, setLoading] = useState(true);
   // The search is kept in the URL so it survives navigating away and back
   const searchQuery = searchParams.get("q");
-  const [query, setQuery] = useState(searchQuery ?? "");
+  const { query, setQuery, submit } = useSearchBox(searchQuery ?? "");
   // The page of search results, how many there are in all, and where each note matches
   const [searchResults, setSearchResults] = useState<NoteResponse[] | null>(null);
   const [searchTotal, setSearchTotal] = useState(0);
@@ -393,9 +394,8 @@ export default function NotesPage() {
 
   useEffect(() => {
     if (!credentials) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the input follows the URL, e.g. on back
-    setQuery(searchQuery ?? "");
     if (searchQuery === null) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- no search, so no results
       setSearchResults(null);
       return;
     }
@@ -447,7 +447,7 @@ export default function NotesPage() {
 
   function handleSearch(q = query) {
     if (!q.trim()) return;
-    setQuery(q);
+    submit(q);
     setSearchParams((prev) => withPage(withSearch(prev, q), null));
     setSearchCount((n) => n + 1);
   }
@@ -496,6 +496,7 @@ export default function NotesPage() {
   }
 
   function handleClear() {
+    submit("");
     setSearchParams((prev) => withPage(withSearch(prev, null), null));
   }
 

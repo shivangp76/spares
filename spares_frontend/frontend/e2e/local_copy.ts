@@ -775,6 +775,19 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     await page.keyboard.press("Enter");
     await see(page, /No notes match this search/);
     check("another account opens only its own collection offline", true);
+    // Typed in the same moment as Enter, before the search reaches the URL
+    await page.getByPlaceholder("Search notes…").fill('"First card"');
+    await page.getByPlaceholder("Search notes…").evaluate((input: HTMLInputElement) => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setValue.call(input, "typed next");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await see(page, /1 result for/);
+    check(
+      "what is typed right after a search stays in the box",
+      (await page.getByPlaceholder("Search notes…").inputValue()) === "typed next",
+    );
     await context.setOffline(false);
     await logIn(page);
     await page.goto(`${ORIGIN}/settings`);

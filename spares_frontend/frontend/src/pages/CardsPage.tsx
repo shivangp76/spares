@@ -43,6 +43,7 @@ import { useListKeys } from "../hooks/useListKeys";
 import { sameQuery, useRecentSearches } from "../hooks/useRecentSearches";
 import { useRowSelection } from "../hooks/useRowSelection";
 import { useSavedSearches } from "../hooks/useSavedSearches";
+import { useSearchBox } from "../hooks/useSearchBox";
 import { useTableSort } from "../hooks/useTableSort";
 import { useTableWidths } from "../hooks/useTableWidths";
 import { loginPath } from "../login";
@@ -440,7 +441,7 @@ export default function CardsPage() {
   const [loading, setLoading] = useState(true);
   // The search is kept in the URL so it survives navigating away and back
   const searchQuery = searchParams.get("q");
-  const [query, setQuery] = useState(searchQuery ?? "");
+  const { query, setQuery, submit } = useSearchBox(searchQuery ?? "");
   // The page of search results, and how many there are in all
   const [searchResults, setSearchResults] = useState<CardResponse[] | null>(null);
   const [searchTotal, setSearchTotal] = useState(0);
@@ -561,9 +562,8 @@ export default function CardsPage() {
 
   useEffect(() => {
     if (!credentials) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the input follows the URL, e.g. on back
-    setQuery(searchQuery ?? "");
     if (searchQuery === null) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- no search, so no results
       setSearchResults(null);
       return;
     }
@@ -613,10 +613,11 @@ export default function CardsPage() {
     sortDescending,
   ]);
 
-  function handleSearch(q = query) {
-    if (!q.trim()) return;
-    setQuery(q);
-    setSearchParams((prev) => withPage(withSearch(prev, q.trim()), null));
+  function handleSearch(text = query) {
+    const q = text.trim();
+    if (!q) return;
+    submit(q);
+    setSearchParams((prev) => withPage(withSearch(prev, q), null));
     setSearchCount((n) => n + 1);
   }
 
@@ -638,6 +639,7 @@ export default function CardsPage() {
   }
 
   function handleClear() {
+    submit("");
     setSearchParams((prev) => withPage(withSearch(prev, null), null));
     setBrowse(null);
   }
