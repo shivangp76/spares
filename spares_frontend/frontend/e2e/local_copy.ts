@@ -373,7 +373,9 @@ async function deviceMarkdownFronts(page: Page, query: string): Promise<ShownCar
     // The previous card's front until this one's loads
     const shown = () =>
       frame.evaluate((iframe) => {
-        const doc = (iframe as HTMLIFrameElement).contentDocument!;
+        // None for a moment while another card's frame replaces it
+        const doc = (iframe as HTMLIFrameElement).contentDocument;
+        if (!doc) return { marks: 0, math: 0, text: "", images: [] };
         return {
           marks: doc.querySelectorAll("mark").length,
           math: doc.querySelectorAll("math").length,
@@ -407,7 +409,9 @@ async function deviceMathFront(page: Page, query: string): Promise<ShownCard> {
   const frame = page.locator('iframe[title="Rendered card"]').first();
   for (let tries = 0; ; tries++) {
     const front = await frame.evaluate((iframe) => {
-      const doc = (iframe as HTMLIFrameElement).contentDocument!;
+      // None for a moment while another card's frame replaces it
+      const doc = (iframe as HTMLIFrameElement).contentDocument;
+      if (!doc) return { marks: 0, math: 0, text: "", images: [] };
       return {
         marks: doc.querySelectorAll("mark").length,
         math: doc.querySelectorAll("math").length,
