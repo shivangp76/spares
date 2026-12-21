@@ -14,6 +14,9 @@ const response = (fields: Partial<ImportApkgResponse>): ImportApkgResponse => ({
   parsers_added: [],
   event_ids: [],
   warnings: [],
+  settings_set: [],
+  settings_kept: [],
+  settings_notes: [],
   ...fields,
 });
 
@@ -39,6 +42,12 @@ describe("apkgSummary", () => {
     ).toBe(
       "Would import 11 note(s), 20 card(s), 6 review(s), and 4 media file(s) from deck.apkg. Would add the parser(s) `markdown`. Would leave out 3 note(s) imported from it before. Would skip 1 note(s).",
     );
+  });
+
+  test("counts the settings an import set, which a preview lists", () => {
+    const fields = { settings_set: ["day_starts_at = 5", "load_balance = false"] };
+    expect(apkgSummary(response(fields), "a.colpkg")).toEndWith("Set 2 setting(s) from Anki's.");
+    expect(apkgSummary(response(fields), "a.colpkg", true)).not.toContain("setting(s)");
   });
 
   test("names the first warnings after an import", () => {

@@ -52,10 +52,14 @@ pub mod apkg;
 mod apkg_fields;
 #[cfg(not(target_family = "wasm"))]
 mod apkg_occlusion;
+#[cfg(not(target_family = "wasm"))]
+mod apkg_settings;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod apkg_tests;
 pub mod backend;
 mod database;
+#[cfg(not(target_family = "wasm"))]
+pub mod profile;
 pub use database::AnkiNote;
 mod types;
 mod utils;

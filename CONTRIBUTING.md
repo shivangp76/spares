@@ -131,7 +131,7 @@ cd spares_frontend/frontend && bun run build && SPARES_SERVER_BIN=$PWD/../../tar
 
 ### Anki packages
 
-The `.apkg` import's tests (`spares_core/src/adapters/impls/anki/apkg_tests.rs`) read packages that Anki made, in `spares_core/tests/fixtures/anki`: every stock note type, with media, flags, suspended, buried and filtered-deck cards and FSRS reviews, in Anki's default format, its "Support older Anki versions" format, and without scheduling. `make_fixtures.py` there makes them again with Anki's own Python library, which Anki's launcher installs (on macOS, `~/Library/Application Support/AnkiProgramFiles/.venv/bin/python3`); a note added there needs its checks in `apkg_tests.rs`. The tests build packages Anki can't be made to write, such as broken ones, row by row (`LegacyPackage`).
+The `.apkg` import's tests (`spares_core/src/adapters/impls/anki/apkg_tests.rs`) read packages that Anki made, in `spares_core/tests/fixtures/anki`: every stock note type, with media, flags, suspended, buried and filtered-deck cards and FSRS reviews, in Anki's default format, its "Support older Anki versions" format, and without scheduling; and a collection with deck options and preferences of its own, as `.colpkg` in both formats and as `.apkg`. `make_fixtures.py` there makes them again with Anki's own Python library, which Anki's launcher installs (on macOS, `~/Library/Application Support/AnkiProgramFiles/.venv/bin/python3`); a note added there needs its checks in `apkg_tests.rs`. The tests build packages Anki can't be made to write, such as broken ones, row by row (`LegacyPackage`).
 
 To check that Anki takes the packages spares exports, write one and import it with Anki's library:
 

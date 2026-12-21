@@ -124,6 +124,42 @@ async fn a_package_imports_through_the_server() {
 }
 
 #[tokio::test]
+async fn a_collection_brings_its_settings_through_the_server() {
+    const COLLECTION: &[u8] =
+        include_bytes!("../../../spares_core/tests/fixtures/anki/settings.colpkg");
+    let (router, token, _host, _root) = host("all").await;
+    let day_starts_at = async || {
+        let request = Request::builder()
+            .uri("/api/settings")
+            .header(AUTHORIZATION, &token)
+            .body(Body::empty())
+            .unwrap();
+        let (_, body) = respond(&router, request).await;
+        body["values"]["day_starts_at"].clone()
+    };
+    // A preview lists them, and leaves them
+    let preview = import(Some(&token), "?collection=true&dry_run=true", COLLECTION);
+    let (status, body) = respond(&router, preview).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let set = body["settings_set"].as_array().unwrap();
+    assert!(set.contains(&json!("day_starts_at = 5")), "{body}");
+    assert_eq!(day_starts_at().await, 4);
+
+    // Notes alone, then the settings of the same package
+    let query = "?collection=true&with_settings=false";
+    let (_, body) = respond(&router, import(Some(&token), query, COLLECTION)).await;
+    assert_eq!(body["note_count"], 7, "{body}");
+    assert_eq!(day_starts_at().await, 4);
+    let (_, body) = respond(
+        &router,
+        import(Some(&token), "?collection=true", COLLECTION),
+    )
+    .await;
+    assert_eq!(body["note_count"], 0, "{body}");
+    assert_eq!(day_starts_at().await, 5);
+}
+
+#[tokio::test]
 async fn a_bad_package_says_what_is_wrong() {
     let (router, token, host, _root) = host("all").await;
     let (status, body) = respond(&router, import(Some(&token), "", b"not a zip")).await;

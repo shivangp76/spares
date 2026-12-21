@@ -1163,6 +1163,12 @@ export interface ImportApkgResponse {
   parsers_added: string[];
   event_ids: number[];
   warnings: string[];
+  /** The settings it set from Anki's, as `key = value` */
+  settings_set: string[];
+  /** The settings it left as they were, which Anki has another value for */
+  settings_kept: string[];
+  /** Anki's settings spares has no place for */
+  settings_notes: string[];
 }
 
 /** One week of a {@link GoalPartStatus}. */

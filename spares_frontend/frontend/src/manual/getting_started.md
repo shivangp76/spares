@@ -142,14 +142,29 @@ Notes created on the device get ids that follow your machine's newest note, with
 
 ### Migration (optional)
 
-Import an Anki `.apkg` package directly — including Basic, Reversed, Typed, Cloze and Image Occlusion notes, embedded images and audio, deck tags, flags, suspended and buried cards, and review history — from the web app (**Import** on the Notes page, where **Preview** says what it would import first) or the CLI:
+To move everything over from Anki on the same machine, close Anki and run:
 ```sh
-spares migrate --apkg deck.apkg --dry-run   # what it would import
+spares migrate --profile --dry-run   # what it would import, and the settings it would set
+spares migrate --profile             # or --profile "User 1", if Anki has several
+```
+It only reads Anki's files. From another machine or a phone, export from Anki with **File → Export… → Anki Collection Package (.colpkg)**, with media, and import the file in the web app (**Import** on the Notes page, where **Preview** says what it would import first) or with the CLI. Single decks (`.apkg`) work the same way:
+```sh
+spares migrate --apkg collection.colpkg
 spares migrate --apkg deck.apkg
 # or:
 spares import deck.apkg
 ```
-Pass `--no-history` to import every card as new (it keeps its flag, and stays suspended or buried), or `--tag <name>` to tag every imported note. Both Anki's default export (`collection.anki21b`, which needs `zstd` on the server's `PATH`) and "Support older Anki versions" packages work. The notes become Markdown notes showing what Anki showed: Anki's `{{c1::...}}` clozes become spares clozes (a number written twice is one card), MathJax becomes `$...$`, and text Markdown would read as markup is escaped. Importing the same deck again leaves out the notes it imported before, and one undo takes back a whole import. Note types with more than two card templates are imported as a front and a back, and the import's warnings say which notes it skipped and why. To migrate directly from a live Anki database and link notes for ongoing two-way sync via AnkiConnect, run `spares migrate --adapter anki` (see `spares migrate --help`).
+
+What comes over:
+
+- **Notes**: Basic, Reversed, Typed, Cloze and Image Occlusion, with their images, audio and tags, and the day they were created. A deck becomes a tag (`Languages::French` is `Languages:French`).
+- **Cards**: their review history, the day each is due, desired retention, flags, and whether they are suspended or buried. A card reset in Anki is new, with its past reviews kept.
+- **Deck options**: a [preset](concepts.md#scheduling) for the tag of each deck with options or limits of its own: daily limits, steps, orders and sibling burying. A subdeck with its parent's options shares its preset.
+- **Settings of the whole collection**, from a profile or a `.colpkg`: FSRS parameters, the longest interval, leeches, easy days, the longest answer time and how new cards mix with reviews, from the deck options most cards use; and the day's start, the learn ahead limit, the timebox and load balancing, from Anki's preferences.
+
+Settings you have already set in spares are never changed; the import lists the ones Anki has other values for, and what it couldn't carry over. Pass `--no-settings` to leave all of them out. A due date kept from Anki stays until the card's next review, even when you reschedule for new FSRS parameters, unless `reschedule_moved_cards` is on. A collection can be up to 1 GB with its media; export a larger one a deck at a time.
+
+Pass `--no-history` to import every card as new (it keeps its flag, and stays suspended or buried), or `--tag <name>` to tag every imported note. Both Anki's default export (`collection.anki21b`) and "Support older Anki versions" packages work. The notes become Markdown notes showing what Anki showed: Anki's `{{c1::...}}` clozes become spares clozes (a number written twice is one card), MathJax becomes `$...$`, and text Markdown would read as markup is escaped. Importing the same deck again leaves out the notes it imported before, and one undo takes back a whole import. Note types with more than two card templates are imported as a front and a back, and the import's warnings say which notes it skipped and why. To migrate directly from a live Anki database and link notes for ongoing two-way sync via AnkiConnect, run `spares migrate --adapter anki` (see `spares migrate --help`).
 
 ## Adding notes
 

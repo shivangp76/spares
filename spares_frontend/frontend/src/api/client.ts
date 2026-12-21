@@ -1385,13 +1385,16 @@ export async function importShared(file: File): Promise<ImportSharedResponse> {
   });
 }
 
-/** Imports an Anki `.apkg` deck directly (Basic, Reversed, Typed, and Cloze notes, media, and optionally review history). */
+/** Imports an Anki package directly, of decks (`.apkg`) or a whole collection (`.colpkg`): its
+    notes, media, and optionally its review history and settings. */
 export async function importApkg(
   file: File,
-  options: { withHistory?: boolean; tag?: string; dryRun?: boolean } = {},
+  options: { withHistory?: boolean; withSettings?: boolean; tag?: string; dryRun?: boolean } = {},
 ): Promise<ImportApkgResponse> {
   const params = new URLSearchParams();
   if (options.withHistory !== undefined) params.set("with_history", String(options.withHistory));
+  if (options.withSettings !== undefined) params.set("with_settings", String(options.withSettings));
+  if (file.name.toLowerCase().endsWith(".colpkg")) params.set("collection", "true");
   if (options.tag && options.tag.trim()) params.set("tag", options.tag.trim());
   if (options.dryRun !== undefined) params.set("dry_run", String(options.dryRun));
   const qs = params.toString();

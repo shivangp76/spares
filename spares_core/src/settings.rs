@@ -520,7 +520,7 @@ pub fn validate(text: &str) -> Result<(), Error> {
 /// [`validate`], tolerating unknown future fields or enum variants that were already present in
 /// `before` (for example, synced from a newer version of Spares) while still rejecting any new
 /// unknown key or typo introduced by `after`.
-fn validate_edit(before: &str, after: &str) -> Result<(), Error> {
+pub(crate) fn validate_edit(before: &str, after: &str) -> Result<(), Error> {
     let doc = parse_document(after, "the collection's settings")?;
     if let Some((key, _)) = doc.iter().find(|(key, _)| is_local_key(key)) {
         return Err(invalid(format!(
@@ -968,7 +968,7 @@ fn toml_values(request: UpdateSettingsRequest, prefix: &[&str]) -> Result<Vec<To
 }
 
 /// A JSON value written as TOML.
-fn json_to_toml(json: &Value) -> Result<String, String> {
+pub(crate) fn json_to_toml(json: &Value) -> Result<String, String> {
     use serde::Serialize as _;
     json.serialize(toml_edit::ser::ValueSerializer::new())
         .map(|value| value.to_string().trim().to_string())

@@ -1412,6 +1412,16 @@ mod tests {
                 ..
             })
         ));
+        // A profile by name, or the only one
+        for (args, expected) in [(&["--profile", "Work"][..], "Work"), (&["--profile"], "")] {
+            let cli = Cli::try_parse_from([&["spares", "migrate"], args].concat()).unwrap();
+            let Commands::Migrate(MigrateArgs { profile, .. }) = cli.command else {
+                panic!("not migrate");
+            };
+            assert_eq!(profile.as_deref(), Some(expected));
+        }
+        let both = ["spares", "migrate", "--profile", "--apkg", "deck.apkg"];
+        assert!(Cli::try_parse_from(both).is_err());
     }
 
     #[test]

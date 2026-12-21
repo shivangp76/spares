@@ -1,8 +1,9 @@
-//! Direct import of Anki packages (`.apkg`), without a running Anki or `AnkiConnect`.
+//! Direct import of Anki packages, of decks (`.apkg`) or a whole collection (`.colpkg`), without
+//! a running Anki or `AnkiConnect`.
 //!
 //! Supports:
 //! - Anki 2.0 (`collection.anki2`, including spares' own `--format apkg` exports), Anki 2.1
-//!   (`collection.anki21`), and Anki 23.10+ (`collection.anki21b` when `zstd` is on `PATH`).
+//!   (`collection.anki21`), and Anki 23.10+ (`collection.anki21b`).
 //! - **Cloze** note types (`{{c1::answer}}` and `{{c1::answer::hint}}`), **Basic**, **Basic
 //!   (and reversed card)**, **Basic (optional reversed card)**, **Basic (type in the answer)**,
 //!   **Image Occlusion** (see `apkg_occlusion`), and custom multi-field note types. Fields become
@@ -11,7 +12,10 @@
 //!   media directory under spares' content-hashed names so they sync across devices.
 //! - Deck hierarchy mapped to hierarchical tags (`Parent::Child` -> `Parent:Child`), a filtered
 //!   deck's cards by their home deck, Anki tags (`a::b` -> `a:b`), flags, suspended and buried
-//!   cards, and optional review history / scheduling replay (`with_history`).
+//!   cards, when notes were created, and optional review history / scheduling replay
+//!   (`with_history`): each card is due the day it was in Anki, and one reset there is new.
+//! - Deck options and preferences, as spares' settings (`with_settings`, see `apkg_settings`), and
+//!   the desired retention they give cards.
 //!
 //! An import is one undo, and all or nothing: if it fails partway, what it imported is undone. A
 //! dry run counts what it would import. Notes keep their Anki note's id and guid in their custom
@@ -27,6 +31,10 @@ fn default_true() -> bool {
 
 /// Options for importing an Anki `.apkg` archive.
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is an independent option"
+)]
 pub struct ImportApkgOptions {
     /// Replay each card's Anki review history, and keep its desired retention. When `false`,
     /// every imported card starts as new. Either way, a card keeps its flag, and is suspended or
@@ -36,6 +44,14 @@ pub struct ImportApkgOptions {
     /// Optional tag added to every imported note (e.g. `"imported:anki"`).
     #[serde(default)]
     pub tag: Option<String>,
+    /// Carry Anki's deck options over as presets and, for a whole collection, its preferences
+    /// (see `apkg_settings`). Settings the collection has are never changed.
+    #[serde(default = "default_true")]
+    pub with_settings: bool,
+    /// Whether the package is a whole Anki collection (`.colpkg`) rather than decks of one, so its
+    /// settings for all of them are carried over too.
+    #[serde(default)]
+    pub collection: bool,
     /// Parse the package and return counts without writing notes, media, or reviews.
     #[serde(default)]
     pub dry_run: bool,
@@ -46,6 +62,8 @@ impl Default for ImportApkgOptions {
         Self {
             with_history: true,
             tag: None,
+            with_settings: true,
+            collection: false,
             dry_run: false,
         }
     }
@@ -69,6 +87,15 @@ pub struct ImportApkgResponse {
     pub parsers_added: Vec<String>,
     pub event_ids: Vec<i64>,
     pub warnings: Vec<String>,
+    /// The settings it set from Anki's, as `key = value`
+    #[serde(default)]
+    pub settings_set: Vec<String>,
+    /// The settings it left as they were, which Anki has another value for
+    #[serde(default)]
+    pub settings_kept: Vec<String>,
+    /// Anki's settings spares has no place for
+    #[serde(default)]
+    pub settings_notes: Vec<String>,
 }
 
 /// Where an imported note keeps the id of the Anki note it was made from, in its custom data.
@@ -90,10 +117,7 @@ mod native {
     use std::collections::HashSet;
     use std::io::Cursor;
     use std::io::Read;
-    use std::io::Write;
     use std::path::Path;
-    use std::process::Command;
-    use std::process::Stdio;
 
     use chrono::DateTime;
     use chrono::Utc;
@@ -114,16 +138,23 @@ mod native {
     use crate::adapters::impls::anki::apkg_fields::FieldContext;
     use crate::adapters::impls::anki::apkg_fields::field_to_markdown;
     use crate::adapters::impls::anki::apkg_occlusion;
+    use crate::adapters::impls::anki::apkg_settings;
+    use crate::adapters::impls::anki::apkg_settings::AnkiSettings;
+    use crate::adapters::impls::anki::apkg_settings::DeckNode;
+    use crate::adapters::impls::anki::apkg_settings::SettingsReport;
     use crate::adapters::impls::anki::database::parse_anki_revlog_rows;
     use crate::adapters::impls::anki::types::DbRevLogRow;
+    use crate::api::card::forget_card;
     use crate::api::card::update_cards;
     use crate::api::note::create_notes;
     use crate::api::note::share_bundle::parser_id;
     use crate::api::review::submit_study_action;
     use crate::api::undo::undo_event;
     use crate::helpers::get_or_compile_regex;
+    use crate::helpers::study_date;
     use crate::model::Card;
     use crate::model::DEFAULT_DESIRED_RETENTION;
+    use crate::model::NEW_CARD_STATE;
     use crate::parsers::BackReveal;
     use crate::parsers::get_all_parsers;
     use crate::parsers::image_occlusion::ConstructImageOcclusionType;
@@ -143,15 +174,15 @@ mod native {
     use crate::sync::media::MediaKind;
     use crate::sync::media::store_media;
 
-    /// Maximum decompressed SQLite size read from an `.apkg` archive (256 MiB).
-    const MAX_APKG_DB_SIZE: u64 = 256 * 1024 * 1024;
+    /// Maximum decompressed SQLite size read from an `.apkg` archive (1 GiB).
+    const MAX_APKG_DB_SIZE: u64 = 1024 * 1024 * 1024;
     /// Maximum single media file size extracted from an `.apkg` archive (64 MiB).
     const MAX_APKG_MEDIA_FILE_SIZE: u64 = 64 * 1024 * 1024;
-    /// Maximum total extracted media bytes per `.apkg` archive (512 MiB).
-    const MAX_APKG_TOTAL_MEDIA_SIZE: u64 = 512 * 1024 * 1024;
+    /// Maximum total extracted media bytes per `.apkg` archive (2 GiB).
+    const MAX_APKG_TOTAL_MEDIA_SIZE: u64 = 2 * 1024 * 1024 * 1024;
     const HASH_PREFIX_LEN: usize = 12;
 
-    fn adapter_error(msg: impl Into<String>) -> Error {
+    pub(in crate::adapters::impls::anki) fn adapter_error(msg: impl Into<String>) -> Error {
         Error::Library(LibraryError::Adapter(AdapterErrorKind::Custom {
             adapter_name: ANKI_ADAPTER_NAME.to_string(),
             error: msg.into(),
@@ -238,14 +269,6 @@ mod native {
         }
     }
 
-    /// An Anki deck: its name (`Parent::Child`), and whether it is a filtered deck, which holds
-    /// cards borrowed from their home decks for a while.
-    #[derive(Clone, Debug)]
-    struct AnkiDeck {
-        name: String,
-        is_filtered: bool,
-    }
-
     #[derive(Debug, FromRow)]
     struct ApkgNoteRow {
         id: i64,
@@ -263,9 +286,31 @@ mod native {
         /// The home deck of a card in a filtered deck, else 0
         odid: i64,
         ord: i64,
+        /// 0 new, 1 learning, 2 review, 3 relearning
+        r#type: i64,
         queue: i64,
+        /// Of a review card, the day it is due, counted from the collection's first
+        due: i64,
+        /// `due` before the card was in a filtered deck, else 0
+        odue: i64,
         flags: i64,
         data: String,
+    }
+
+    impl ApkgCardRow {
+        /// Its deck, or its home deck if it is in a filtered deck
+        fn home_deck(&self) -> i64 {
+            if self.odid == 0 { self.did } else { self.odid }
+        }
+
+        /// The day it is due, counted from the collection's first, if it is in review
+        fn review_day(&self) -> Option<i64> {
+            (self.r#type == 2).then_some(if self.odid != 0 && self.odue != 0 {
+                self.odue
+            } else {
+                self.due
+            })
+        }
     }
 
     struct ExtractedApkg {
@@ -298,9 +343,9 @@ mod native {
                 }
                 Err(zstd_err) => {
                     return Err(adapter_error(format!(
-                        "This .apkg uses Anki's zstd-compressed format (collection.anki21b), \
-                         which needs `zstd` installed on PATH ({zstd_err}). Install `zstd`, \
-                         or re-export from Anki with \"Support older Anki versions\" enabled."
+                        "Failed to read the package's collection.anki21b, which should be \
+                         zstd-compressed ({zstd_err}). Export it from Anki again, or with \
+                         \"Support older Anki versions\" enabled."
                     )));
                 }
             }
@@ -373,53 +418,44 @@ mod native {
     }
 
     fn decompress_zstd(input: &[u8], limit: u64) -> Result<Vec<u8>, Error> {
-        let mut child = Command::new("zstd")
-            .args(["-d", "-q", "-c"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| adapter_error(format!("Failed to run `zstd`: {e}")))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(input)
-                .map_err(|e| adapter_error(format!("Failed writing to `zstd`: {e}")))?;
-        }
+        let failed = |e: &dyn std::fmt::Display| adapter_error(format!("Not valid zstd: {e}"));
+        let mut rest = input;
         let mut out = Vec::new();
-        if let Some(stdout) = child.stdout.take() {
-            stdout
-                .take(limit + 1)
+        // A file may have several frames, one after another
+        while !rest.is_empty() {
+            let mut decoder =
+                ruzstd::decoding::StreamingDecoder::new(&mut rest).map_err(|e| failed(&e))?;
+            let left = (limit + 1).saturating_sub(out.len() as u64);
+            decoder
+                .by_ref()
+                .take(left)
                 .read_to_end(&mut out)
-                .map_err(|e| adapter_error(format!("Failed reading `zstd` output: {e}")))?;
-        }
-        let status = child
-            .wait()
-            .map_err(|e| adapter_error(format!("Failed waiting for `zstd`: {e}")))?;
-        if !status.success() {
-            return Err(adapter_error(format!("`zstd -d` exited with {status}")));
-        }
-        if out.len() as u64 > limit {
-            return Err(adapter_error(format!(
-                "Decompressed .apkg entry exceeds {} MiB limit",
-                limit / (1024 * 1024)
-            )));
+                .map_err(|e| failed(&e))?;
+            if out.len() as u64 > limit {
+                return Err(adapter_error(format!(
+                    "Decompressed .apkg entry exceeds {} MiB limit",
+                    limit / (1024 * 1024)
+                )));
+            }
         }
         Ok(out)
     }
 
     /// A field of a protobuf message, as [`proto_fields`] reads it.
     #[derive(Clone, Copy, Debug, PartialEq)]
-    pub(super) enum ProtoValue<'a> {
+    pub(in crate::adapters::impls::anki) enum ProtoValue<'a> {
         Varint(u64),
         /// A string, bytes or a message
         Bytes(&'a [u8]),
-        /// A fixed-width number, which nothing here reads
-        Fixed,
+        /// A 32-bit number, such as a float, little-endian
+        Fixed32([u8; 4]),
+        /// A 64-bit number, which nothing here reads
+        Fixed64,
     }
 
     /// The top-level fields of the protobuf message `buf`, as (field number, value), in order.
     /// Stops at the first malformed field, keeping those before it.
-    pub(super) fn proto_fields(buf: &[u8]) -> Vec<(u64, ProtoValue<'_>)> {
+    pub(in crate::adapters::impls::anki) fn proto_fields(buf: &[u8]) -> Vec<(u64, ProtoValue<'_>)> {
         fn read_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
             let mut result = 0u64;
             let mut shift = 0u32;
@@ -449,12 +485,14 @@ mod native {
             };
             let value = match tag & 0x7 {
                 0 => read_varint(buf, &mut pos).map(ProtoValue::Varint),
-                1 => take(buf, &mut pos, 8).map(|_| ProtoValue::Fixed),
+                1 => take(buf, &mut pos, 8).map(|_| ProtoValue::Fixed64),
                 2 => read_varint(buf, &mut pos)
                     .and_then(|len| usize::try_from(len).ok())
                     .and_then(|len| take(buf, &mut pos, len))
                     .map(ProtoValue::Bytes),
-                5 => take(buf, &mut pos, 4).map(|_| ProtoValue::Fixed),
+                5 => take(buf, &mut pos, 4)
+                    .and_then(|bytes| bytes.try_into().ok())
+                    .map(ProtoValue::Fixed32),
                 _ => None,
             };
             let Some(value) = value else {
@@ -511,7 +549,10 @@ mod native {
     /// Whether the collection has the table `name`: Anki 2.1.28+ keeps note types and decks in
     /// tables of their own (`notetypes`, `fields`, `templates`, `decks`), older versions as JSON
     /// in `col`.
-    async fn has_table(pool: &SqlitePool, name: &str) -> Result<bool, Error> {
+    pub(in crate::adapters::impls::anki) async fn has_table(
+        pool: &SqlitePool,
+        name: &str,
+    ) -> Result<bool, Error> {
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
         )
@@ -605,7 +646,7 @@ mod native {
         Ok(models)
     }
 
-    async fn load_decks(pool: &SqlitePool) -> Result<HashMap<i64, AnkiDeck>, Error> {
+    async fn load_decks(pool: &SqlitePool) -> Result<HashMap<i64, DeckNode>, Error> {
         if has_table(pool, "decks").await? {
             let rows: Vec<(i64, String, Vec<u8>)> =
                 sqlx::query_as("SELECT id, name, kind FROM decks")
@@ -617,9 +658,38 @@ mod native {
                 .map(|(id, name, kind)| {
                     // `Deck.kind` is a oneof of `normal` (1) and `filtered` (2), and a name's
                     // levels are separated by `\x1f`.
-                    let is_filtered = proto_fields(&kind).iter().any(|(n, _)| *n == 2);
-                    let name = name.replace('\u{1f}', "::");
-                    (id, AnkiDeck { name, is_filtered })
+                    let kind = proto_fields(&kind);
+                    let normal = kind.iter().find_map(|(n, value)| match value {
+                        ProtoValue::Bytes(bytes) if *n == 1 => Some(proto_fields(bytes)),
+                        _ => None,
+                    });
+                    let field = |number: u64| {
+                        let fields = normal.as_deref().unwrap_or_default();
+                        fields
+                            .iter()
+                            .find_map(|(n, v)| (*n == number).then_some(*v))
+                    };
+                    // `Deck.Normal`: `config_id` (1), `review_limit` (6), `new_limit` (7) and
+                    // `desired_retention` (10), the last three only if the deck has its own
+                    let int = |number: u64| match field(number) {
+                        Some(ProtoValue::Varint(v)) => Some(v),
+                        _ => None,
+                    };
+                    let limit = |number: u64| int(number).and_then(|v| u32::try_from(v).ok());
+                    let deck = DeckNode {
+                        name: name.replace('\u{1f}', "::"),
+                        is_filtered: kind.iter().any(|(n, _)| *n == 2),
+                        options_id: int(1).and_then(|v| i64::try_from(v).ok()).unwrap_or(1),
+                        new_limit: limit(7),
+                        review_limit: limit(6),
+                        desired_retention: match field(10) {
+                            Some(ProtoValue::Fixed32(bytes)) => {
+                                apkg_settings::valid_retention(f64::from(f32::from_le_bytes(bytes)))
+                            }
+                            _ => None,
+                        },
+                    };
+                    (id, deck)
                 })
                 .collect());
         }
@@ -634,12 +704,22 @@ mod native {
                 id_str.parse::<i64>(),
                 deck.get("name").and_then(Value::as_str),
             ) {
-                let is_filtered = deck.get("dyn").and_then(Value::as_i64).unwrap_or(0) != 0;
+                let int = |key: &str| deck.get(key).and_then(Value::as_i64);
+                let limit = |key: &str| int(key).and_then(|v| u32::try_from(v).ok());
                 decks.insert(
                     id,
-                    AnkiDeck {
+                    DeckNode {
                         name: name.to_string(),
-                        is_filtered,
+                        is_filtered: int("dyn").unwrap_or(0) != 0,
+                        options_id: int("conf").unwrap_or(1),
+                        new_limit: limit("newLimit"),
+                        review_limit: limit("reviewLimit"),
+                        desired_retention: deck
+                            .get("desiredRetention")
+                            .and_then(Value::as_f64)
+                            // A percentage in some versions
+                            .map(|dr| if dr > 1.0 { dr / 100.0 } else { dr })
+                            .and_then(apkg_settings::valid_retention),
                     },
                 );
             }
@@ -647,7 +727,7 @@ mod native {
         Ok(decks)
     }
 
-    fn normalize_tag(raw: &str) -> Option<String> {
+    pub(in crate::adapters::impls::anki) fn normalize_tag(raw: &str) -> Option<String> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return None;
@@ -771,7 +851,7 @@ mod native {
             self.total_bytes = self.total_bytes.saturating_add(bytes.len() as u64);
             if self.total_bytes > MAX_APKG_TOTAL_MEDIA_SIZE {
                 self.warnings.push(format!(
-                    "Skipped media `{original_name}`: package media exceeds 512 MiB limit"
+                    "Skipped media `{original_name}`: package media exceeds 2 GiB limit"
                 ));
                 return None;
             }
@@ -925,7 +1005,7 @@ mod native {
         row: &ApkgNoteRow,
         model: Option<&AnkiModel>,
         note_cards: &[&ApkgCardRow],
-        decks: &HashMap<i64, AnkiDeck>,
+        decks: &HashMap<i64, DeckNode>,
         extra_tag: Option<&str>,
         media: &mut MediaStore<'_>,
     ) -> Result<ConvertedNote, Skipped> {
@@ -1073,17 +1153,13 @@ mod native {
         }
         // Map deck names (skipping Default and spares) to tags. A card in a filtered deck is there
         // for a while, so its home deck counts.
-        let mut deck_ids: Vec<i64> = note_cards
-            .iter()
-            .map(|c| if c.odid != 0 { c.odid } else { c.did })
-            .collect();
+        let mut deck_ids: Vec<i64> = note_cards.iter().map(|c| c.home_deck()).collect();
         deck_ids.sort_unstable();
         deck_ids.dedup();
         for did in deck_ids {
             if let Some(deck) = decks.get(&did)
                 && !deck.is_filtered
-                && !deck.name.eq_ignore_ascii_case("default")
-                && !deck.name.eq_ignore_ascii_case("spares")
+                && !apkg_settings::is_untagged(&deck.name)
             {
                 push_tag(&deck.name);
             }
@@ -1182,6 +1258,7 @@ mod native {
 
         let models = load_models(&anki_pool).await?;
         let decks = load_decks(&anki_pool).await?;
+        let settings = apkg_settings::load(&anki_pool).await?;
 
         let note_rows: Vec<ApkgNoteRow> =
             sqlx::query_as("SELECT id, guid, mid, flds, tags FROM notes ORDER BY id ASC")
@@ -1189,7 +1266,7 @@ mod native {
                 .await
                 .map_err(|e| Error::Sqlx { source: e })?;
         let card_rows: Vec<ApkgCardRow> = sqlx::query_as(
-            "SELECT id, nid, did, odid, ord, queue, flags, data FROM cards ORDER BY nid ASC, ord ASC, id ASC",
+            "SELECT id, nid, did, odid, ord, type, queue, due, odue, flags, data FROM cards ORDER BY nid ASC, ord ASC, id ASC",
         )
         .fetch_all(&anki_pool)
         .await
@@ -1277,16 +1354,6 @@ mod native {
         let media_count = media.stored.len() + media.occlusions;
         let mut warnings = note_warnings;
         warnings.extend(media.warnings);
-        if converted.is_empty() {
-            anki_pool.close().await;
-            return Ok(ImportApkgResponse {
-                skipped_notes,
-                duplicate_notes,
-                warnings,
-                ..ImportApkgResponse::default()
-            });
-        }
-
         let all_parsers = get_all_parsers();
         // Notes whose text makes no cards are left out, rather than failing the whole package,
         // in a dry run as in an import
@@ -1324,15 +1391,32 @@ mod native {
             }
         }
 
-        if options.dry_run || valid.is_empty() {
+        let mut settings_cards: HashMap<i64, usize> = HashMap::new();
+        for card in &card_rows {
+            *settings_cards.entry(card.home_deck()).or_default() += 1;
+        }
+        let source = SettingsSource {
+            settings: &settings,
+            decks: &decks,
+            cards: &settings_cards,
+            collection: options.collection,
+        };
+
+        if options.dry_run {
             // The reviews an import would replay: those of cards it makes
             let mut review_count = 0usize;
+            let mut without_reviews = 0usize;
             if options.with_history {
                 for note in &valid {
                     for anki_card in cards_by_note.get(&note.anki_note_id).into_iter().flatten() {
                         if note.ord_to_order.contains_key(&anki_card.ord) {
                             match anki_reviews(&anki_pool, anki_card.id, 0).await? {
-                                Ok(reviews) => review_count += reviews.len(),
+                                Ok(reviews) => {
+                                    review_count += reviews.len();
+                                    if reviews.is_empty() && anki_card.r#type == 2 {
+                                        without_reviews += 1;
+                                    }
+                                }
                                 Err(e) => warnings.push(format!(
                                     "Skipped reviews for Anki card {}: {e}",
                                     anki_card.id
@@ -1342,6 +1426,7 @@ mod native {
                     }
                 }
             }
+            warnings.extend(without_reviews_warning(without_reviews));
             // The parser an import would add
             let has_markdown: Option<i64> =
                 sqlx::query_scalar("SELECT id FROM parser WHERE name = 'markdown'")
@@ -1354,6 +1439,11 @@ mod native {
                 Vec::new()
             };
             anki_pool.close().await;
+            let report = if options.with_settings {
+                preview_settings(db, &source, &mut warnings).await?
+            } else {
+                SettingsReport::default()
+            };
             return Ok(ImportApkgResponse {
                 note_count: valid.len(),
                 card_count,
@@ -1365,6 +1455,31 @@ mod native {
                 event_ids: Vec::new(),
                 note_ids: Vec::new(),
                 warnings,
+                settings_set: report.set,
+                settings_kept: report.kept,
+                settings_notes: report.notes,
+            });
+        }
+
+        if valid.is_empty() {
+            anki_pool.close().await;
+            // Its notes may have been imported before, without its settings
+            let mut event_ids = Vec::new();
+            let report = if options.with_settings {
+                import_settings(db, &source, &mut event_ids, &mut warnings).await?
+            } else {
+                SettingsReport::default()
+            };
+            return Ok(ImportApkgResponse {
+                media_count,
+                skipped_notes,
+                duplicate_notes,
+                event_ids,
+                warnings,
+                settings_set: report.set,
+                settings_kept: report.kept,
+                settings_notes: report.notes,
+                ..ImportApkgResponse::default()
             });
         }
 
@@ -1385,22 +1500,34 @@ mod native {
 
         // Every change the import makes is one undo, led by the notes' creation
         let mut events: Vec<i64> = created.event_id.into_iter().collect();
-        let applied = apply_cards(
-            db,
-            &anki_pool,
-            &valid,
-            &created.notes,
-            &cards_by_note,
-            options,
-            at,
-            &mut events,
-            &mut warnings,
-        )
+        let applied = async {
+            // Settings first, as the reviews are replayed with them
+            let report = if options.with_settings {
+                import_settings(db, &source, &mut events, &mut warnings).await?
+            } else {
+                SettingsReport::default()
+            };
+            keep_creation_dates(db, &valid, &created.notes, at).await?;
+            let counts = apply_cards(
+                db,
+                &anki_pool,
+                &valid,
+                &created.notes,
+                &cards_by_note,
+                &source,
+                options,
+                at,
+                &mut events,
+                &mut warnings,
+            )
+            .await?;
+            Ok((counts, report))
+        }
         .await;
         anki_pool.close().await;
         let grouped = group_events(db, &events).await;
         match applied.and_then(|counts| grouped.map(|()| counts)) {
-            Ok((card_count, review_count)) => Ok(ImportApkgResponse {
+            Ok(((card_count, review_count), report)) => Ok(ImportApkgResponse {
                 note_count: created.notes.len(),
                 card_count,
                 review_count,
@@ -1411,6 +1538,9 @@ mod native {
                 event_ids: events.first().copied().into_iter().collect(),
                 note_ids: created.notes.iter().map(|note| note.id).collect(),
                 warnings,
+                settings_set: report.set,
+                settings_kept: report.kept,
+                settings_notes: report.notes,
             }),
             // All or nothing: what it imported is undone
             Err(error) => {
@@ -1437,6 +1567,134 @@ mod native {
         }
     }
 
+    /// Anki's settings, with what tells where they go (see [`apkg_settings::carry_over`])
+    struct SettingsSource<'a> {
+        settings: &'a AnkiSettings,
+        decks: &'a HashMap<i64, DeckNode>,
+        cards: &'a HashMap<i64, usize>,
+        collection: bool,
+    }
+
+    impl SettingsSource<'_> {
+        fn carry_over(&self, doc: &mut toml_edit::DocumentMut) -> Result<SettingsReport, Error> {
+            let Self {
+                settings,
+                decks,
+                cards,
+                collection,
+            } = self;
+            apkg_settings::carry_over(doc, settings, decks, cards, *collection)
+        }
+
+        /// The desired retention Anki schedules the cards of deck `id` with
+        fn desired_retention(&self, id: i64) -> Option<f64> {
+            let deck = self.decks.get(&id)?;
+            deck.desired_retention.or_else(|| {
+                self.settings
+                    .options
+                    .get(&deck.options_id)?
+                    .desired_retention
+            })
+        }
+    }
+
+    /// What [`import_settings`] would do. Settings that wouldn't be valid are left out, with a
+    /// warning, rather than failing the import.
+    async fn preview_settings(
+        db: &SqlitePool,
+        source: &SettingsSource<'_>,
+        warnings: &mut Vec<String>,
+    ) -> Result<SettingsReport, Error> {
+        crate::settings::load(db).await?;
+        let text = crate::settings::cached();
+        let mut doc = crate::settings::parse_document(
+            text.as_deref().unwrap_or_default(),
+            "the collection's settings",
+        )?;
+        let report = source.carry_over(&mut doc)?;
+        if !report.set.is_empty()
+            && let Err(e) = crate::settings::validate_edit(
+                text.as_deref().unwrap_or_default(),
+                &doc.to_string(),
+            )
+        {
+            warnings.push(format!("Anki's settings aren't carried over: {e}"));
+            return Ok(SettingsReport::default());
+        }
+        Ok(report)
+    }
+
+    /// Carries Anki's settings over to the collection's, as one change logged in `events`
+    async fn import_settings(
+        db: &SqlitePool,
+        source: &SettingsSource<'_>,
+        events: &mut Vec<i64>,
+        warnings: &mut Vec<String>,
+    ) -> Result<SettingsReport, Error> {
+        let report = preview_settings(db, source, warnings).await?;
+        if !report.set.is_empty() {
+            let change = crate::settings::edit(db, true, |doc| {
+                source.carry_over(doc)?;
+                Ok(())
+            })
+            .await?;
+            events.extend(change.event_id);
+        }
+        Ok(report)
+    }
+
+    /// Gives notes and their cards the time Anki's were created, which an Anki note's id is, so
+    /// they are learned in that order
+    async fn keep_creation_dates(
+        db: &SqlitePool,
+        notes: &[ConvertedNote],
+        created: &[crate::schema::note::NoteResponse],
+        at: DateTime<Utc>,
+    ) -> Result<(), Error> {
+        // Before 2001, an id is no time: some tools number notes from 1
+        const EARLIEST_MS: i64 = 1_000_000_000_000;
+        let mut tx = db.begin().await.map_err(|e| Error::Sqlx { source: e })?;
+        for (note, created) in notes.iter().zip(created) {
+            if !(EARLIEST_MS..at.timestamp_millis()).contains(&note.anki_note_id) {
+                continue;
+            }
+            for sql in [
+                "UPDATE note SET created_at = ? WHERE id = ?",
+                "UPDATE card SET created_at = ? WHERE note_id = ?",
+            ] {
+                sqlx::query(sql)
+                    .bind(note.anki_note_id / 1000)
+                    .bind(created.id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| Error::Sqlx { source: e })?;
+            }
+        }
+        tx.commit().await.map_err(|e| Error::Sqlx { source: e })
+    }
+
+    /// `due` moved by whole days to the day `day` of an Anki collection begun at `crt`, so it keeps
+    /// its time of day
+    fn moved_to_anki_day(
+        due: DateTime<Utc>,
+        day: i64,
+        crt: i64,
+        zone: crate::api::statistics::local_time::Zone,
+    ) -> Option<DateTime<Utc>> {
+        // The middle of the day, as Anki's days start at another hour after a clock change
+        let seconds = day.checked_mul(86_400)?.checked_add(crt + 43_200)?;
+        let target = study_date(DateTime::from_timestamp(seconds, 0)?, zone);
+        let days = (target - study_date(due, zone)).num_days();
+        let moved = due.checked_add_signed(chrono::Duration::days(days))?;
+        if study_date(moved, zone) == target {
+            Some(moved)
+        } else {
+            // A clock change on the way moved it past the day's start
+            zone.start_of(target)
+                .checked_add_signed(chrono::Duration::hours(12))
+        }
+    }
+
     /// The reviews of the Anki card `anki_card_id` to replay on the card `card_id`, or why they
     /// can't be
     async fn anki_reviews(
@@ -1445,12 +1703,26 @@ mod native {
         card_id: i64,
     ) -> Result<Result<Vec<(RatingSubmission, DateTime<Utc>)>, String>, Error> {
         let revlog_rows: Vec<DbRevLogRow> =
-            sqlx::query_as("SELECT * FROM revlog WHERE cid = ? ORDER BY id ASC")
-                .bind(anki_card_id)
-                .fetch_all(anki_pool)
-                .await
-                .map_err(|e| Error::Sqlx { source: e })?;
+            // Without those of a filtered deck that doesn't reschedule (type 3 with no ease
+            // factor), which Anki doesn't schedule by either
+            sqlx::query_as(
+                "SELECT * FROM revlog WHERE cid = ? AND NOT (type = 3 AND factor = 0) \
+                 ORDER BY id ASC",
+            )
+            .bind(anki_card_id)
+            .fetch_all(anki_pool)
+            .await
+            .map_err(|e| Error::Sqlx { source: e })?;
         Ok(parse_anki_revlog_rows(&revlog_rows, card_id))
+    }
+
+    fn without_reviews_warning(cards: usize) -> Option<String> {
+        (cards > 0).then(|| {
+            format!(
+                "{cards} card(s) have a due date in Anki but no reviews, as when it was set by \
+                 hand, so they are new"
+            )
+        })
     }
 
     /// Puts `events` in the group of the first, so undoing it undoes them all, with the groups
@@ -1487,6 +1759,7 @@ mod native {
     /// adds the events it made to `events`.
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "the import's state, passed down once"
     )]
     async fn apply_cards(
@@ -1495,13 +1768,21 @@ mod native {
         notes: &[ConvertedNote],
         created: &[crate::schema::note::NoteResponse],
         cards_by_note: &HashMap<i64, Vec<&ApkgCardRow>>,
+        source: &SettingsSource<'_>,
         options: &ImportApkgOptions,
         at: DateTime<Utc>,
         events: &mut Vec<i64>,
         warnings: &mut Vec<String>,
     ) -> Result<(usize, usize), Error> {
+        let zone = crate::config::read_external_config()?.zone();
+        let crt: i64 = sqlx::query_scalar("SELECT crt FROM col")
+            .fetch_one(anki_pool)
+            .await
+            .map_err(|e| Error::Sqlx { source: e })?;
         let mut card_count = 0usize;
         let mut review_count = 0usize;
+        // Cards Anki has in review without a review to replay
+        let mut without_reviews = 0usize;
         for (conv, created_note) in notes.iter().zip(created) {
             let spares_cards: Vec<Card> =
                 sqlx::query_as(r#"SELECT * FROM card WHERE note_id = ? ORDER BY "order" ASC"#)
@@ -1516,57 +1797,89 @@ mod native {
             let anki_cards = cards_by_note
                 .get(&conv.anki_note_id)
                 .map_or(&[][..], Vec::as_slice);
-            for anki_card in anki_cards {
-                // A card of a cloze merged into another has none of its own
-                let Some(card) = conv
-                    .ord_to_order
-                    .get(&anki_card.ord)
-                    .and_then(|o| by_order.get(o).copied())
-                else {
-                    continue;
-                };
+            // A card of a cloze merged into another has none of its own
+            let pairs: Vec<(&ApkgCardRow, &Card)> = anki_cards
+                .iter()
+                .filter_map(|anki_card| {
+                    let order = conv.ord_to_order.get(&anki_card.ord)?;
+                    Some((*anki_card, by_order.get(order).copied()?))
+                })
+                .collect();
 
-                // Reviews first: a card is suspended or buried after them, as in Anki
-                if options.with_history {
+            // The reviews of all of the note's cards first, since one's can bury another
+            let mut replayed: HashSet<i64> = HashSet::new();
+            if options.with_history {
+                for (anki_card, card) in &pairs {
                     #[cfg(test)]
                     fail_point::reached(review_count)?;
-                    match anki_reviews(anki_pool, anki_card.id, card.id).await? {
-                        Ok(reviews) => {
-                            for (rating_submission, reviewed_at) in reviews {
-                                let response = submit_study_action(
-                                    db,
-                                    SubmitStudyActionRequest {
-                                        scheduler_name: "fsrs".to_string(),
-                                        action: StudyAction::Rate(rating_submission),
-                                        action_id: Some(crate::api::review::new_action_id()),
-                                    },
-                                    reviewed_at,
-                                )
-                                .await?;
-                                events.extend(response.event_id);
-                                review_count += 1;
-                            }
+                    let reviews = match anki_reviews(anki_pool, anki_card.id, card.id).await? {
+                        Ok(reviews) => reviews,
+                        Err(e) => {
+                            warnings.push(format!(
+                                "Skipped reviews for Anki card {}: {e}",
+                                anki_card.id
+                            ));
+                            continue;
                         }
-                        Err(e) => warnings.push(format!(
-                            "Skipped reviews for Anki card {}: {e}",
-                            anki_card.id
-                        )),
+                    };
+                    let last = reviews.last().map(|(_, reviewed_at)| *reviewed_at);
+                    for (rating_submission, reviewed_at) in reviews {
+                        let response = submit_study_action(
+                            db,
+                            SubmitStudyActionRequest {
+                                scheduler_name: "fsrs".to_string(),
+                                action: StudyAction::Rate(rating_submission),
+                                action_id: Some(crate::api::review::new_action_id()),
+                            },
+                            reviewed_at,
+                        )
+                        .await?;
+                        events.extend(response.event_id);
+                        review_count += 1;
+                    }
+                    match last {
+                        // Reset in Anki since
+                        Some(last) if anki_card.r#type == 0 => {
+                            let forgotten_at = last + chrono::Duration::seconds(1);
+                            let response = forget_card(db, card.id, forgotten_at, true).await?;
+                            events.extend(response.event_id);
+                        }
+                        Some(_) => {
+                            replayed.insert(card.id);
+                        }
+                        None if anki_card.r#type == 2 => without_reviews += 1,
+                        None => {}
                     }
                 }
+            }
 
-                // A card's desired retention comes with its reviews (Anki writes its preset's
-                // into a card it schedules); its flag, and whether it's suspended or buried, are
-                // the card's own, kept either way.
+            for (anki_card, card) in pairs {
+                let card: Card = sqlx::query_as("SELECT * FROM card WHERE id = ?")
+                    .bind(card.id)
+                    .fetch_one(db)
+                    .await
+                    .map_err(|e| Error::Sqlx { source: e })?;
+                // Anki writes the desired retention it scheduled a card with into it, which comes
+                // with its reviews. Other cards have their deck's.
                 let card_data: Value = serde_json::from_str(&anki_card.data).unwrap_or(Value::Null);
                 let desired_retention = card_data
                     .get("dr")
                     .and_then(Value::as_f64)
-                    .filter(|dr| options.with_history && (0.7..=0.99).contains(dr))
+                    .filter(|_| options.with_history)
+                    .and_then(apkg_settings::valid_retention)
+                    .or_else(|| {
+                        let deck = options.with_settings.then(|| anki_card.home_deck())?;
+                        source.desired_retention(deck)
+                    })
                     .filter(|dr| (dr - DEFAULT_DESIRED_RETENTION).abs() > 1e-9);
+                // Its flag, and whether it's suspended or buried, are the card's own, kept with
+                // or without its reviews
                 let special_state = match anki_card.queue {
                     -1 => Some(Some(SpecialStateUpdate::Suspended)),
                     // Buried with its siblings (-2) or by hand (-3)
                     -2 | -3 => Some(Some(SpecialStateUpdate::Buried)),
+                    // Replaying its reviews made it a leech, or buried it with a sibling
+                    _ if card.special_state.is_some() => Some(None),
                     _ => None,
                 };
                 let flag = u8::try_from(anki_card.flags & 7)
@@ -1590,8 +1903,43 @@ mod native {
                     .await?;
                     events.extend(response.event_id);
                 }
+                // Due the day it is in Anki, whatever replaying its reviews made of it. After its
+                // desired retention, which moves it.
+                if let Some(day) = anki_card.review_day()
+                    && replayed.contains(&card.id)
+                {
+                    let (state, due): (crate::model::StateId, i64) =
+                        sqlx::query_as("SELECT state, due FROM card WHERE id = ?")
+                            .bind(card.id)
+                            .fetch_one(db)
+                            .await
+                            .map_err(|e| Error::Sqlx { source: e })?;
+                    let due = DateTime::from_timestamp(due, 0).unwrap_or(at);
+                    if state != NEW_CARD_STATE
+                        && let Some(moved) = moved_to_anki_day(due, day, crt, zone)
+                        && moved != due
+                    {
+                        // Logged, so that an undo takes back its row in the review log
+                        let response = update_cards(
+                            db,
+                            UpdateCardsRequest {
+                                selector: CardsSelector::Ids(vec![card.id]),
+                                desired_retention: None,
+                                special_state: None,
+                                due: Some(moved),
+                                flag: None,
+                                tags: UpdateTags::None,
+                            },
+                            at,
+                            true,
+                        )
+                        .await?;
+                        events.extend(response.event_id);
+                    }
+                }
             }
         }
+        warnings.extend(without_reviews_warning(without_reviews));
         Ok((card_count, review_count))
     }
 
@@ -1622,6 +1970,8 @@ mod native {
 
     #[cfg(test)]
     mod tests {
+        use std::io::Write as _;
+
         use super::*;
         use crate::api::note::export_cards::CardExportFormat;
         use crate::api::note::export_cards::ExportCardsRequest;
@@ -1885,7 +2235,7 @@ mod native {
                 &ImportApkgOptions {
                     with_history: true,
                     tag: Some("from-anki".to_string()),
-                    dry_run: false,
+                    ..ImportApkgOptions::default()
                 },
                 Utc::now(),
             )
@@ -2048,7 +2398,17 @@ mod native {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub(in crate::adapters::impls::anki) use native::ProtoValue;
+#[cfg(not(target_family = "wasm"))]
+pub(in crate::adapters::impls::anki) use native::adapter_error;
 #[cfg(all(test, not(target_family = "wasm")))]
 pub(in crate::adapters::impls::anki) use native::fail_point;
 #[cfg(not(target_family = "wasm"))]
+pub(in crate::adapters::impls::anki) use native::has_table;
+#[cfg(not(target_family = "wasm"))]
 pub use native::import_apkg;
+#[cfg(not(target_family = "wasm"))]
+pub(in crate::adapters::impls::anki) use native::normalize_tag;
+#[cfg(not(target_family = "wasm"))]
+pub(in crate::adapters::impls::anki) use native::proto_fields;

@@ -110,7 +110,18 @@ async fn every_stock_note_type_imports_from_every_format(_pool: SqlitePool) {
         let (pool, response) = import(bytes, &ImportApkgOptions::default()).await;
         assert_eq!(response.note_count, 11, "{format}: {response:?}");
         assert_eq!(response.skipped_notes, 0, "{format}: {response:?}");
-        assert!(response.warnings.is_empty(), "{format}: {response:?}");
+        // The cloze note's fourth card, whose due date was set by hand before any review
+        let expected = usize::from(bytes != EVERYTHING_NO_SCHEDULING);
+        assert_eq!(response.warnings.len(), expected, "{format}: {response:?}");
+        assert!(
+            response
+                .warnings
+                .iter()
+                .all(|w| w.starts_with("1 card(s) have a due date")),
+            "{format}: {response:?}"
+        );
+        // A deck's package with Anki's default options has no settings to bring
+        assert!(response.settings_set.is_empty(), "{format}: {response:?}");
         assert_eq!(response.media_count, 4, "{format}: {response:?}");
         assert_eq!(response.parsers_added, ["markdown"], "{format}");
         let notes = notes(&pool).await;
@@ -558,6 +569,8 @@ async fn without_history_cards_are_new_but_keep_their_flags_and_states(_pool: Sq
             bytes,
             &ImportApkgOptions {
                 with_history: false,
+                // Which would give them their deck's desired retention
+                with_settings: false,
                 ..ImportApkgOptions::default()
             },
         )
@@ -582,6 +595,314 @@ async fn without_history_cards_are_new_but_keep_their_flags_and_states(_pool: Sq
             "{format}"
         );
     }
+}
+
+/// A whole collection with options and preferences of its own (`build_settings` in
+/// `make_fixtures.py`), in both of Anki's formats, and its decks as a package of decks
+const COLLECTION: &[u8] = include_bytes!("../../../../tests/fixtures/anki/settings.colpkg");
+const COLLECTION_LEGACY: &[u8] =
+    include_bytes!("../../../../tests/fixtures/anki/settings_legacy.colpkg");
+const DECKS_WITH_OPTIONS: &[u8] = include_bytes!("../../../../tests/fixtures/anki/settings.apkg");
+
+const COLLECTIONS: [(&str, &[u8]); 2] = [("default", COLLECTION), ("legacy", COLLECTION_LEGACY)];
+
+fn whole_collection() -> ImportApkgOptions {
+    ImportApkgOptions {
+        collection: true,
+        ..ImportApkgOptions::default()
+    }
+}
+
+async fn settings_text(pool: &SqlitePool) -> String {
+    let mut conn = pool.acquire().await.unwrap();
+    crate::settings::read_text(&mut conn)
+        .await
+        .unwrap()
+        .unwrap_or_default()
+}
+
+#[sqlx::test]
+async fn a_collection_brings_its_settings(_pool: SqlitePool) {
+    for (format, bytes) in COLLECTIONS {
+        let (pool, response) = import(bytes, &whole_collection()).await;
+        assert_eq!(response.note_count, 7, "{format}: {response:?}");
+        assert!(response.settings_kept.is_empty(), "{format}: {response:?}");
+        assert!(response.warnings.is_empty(), "{format}: {response:?}");
+        let text = settings_text(&pool).await;
+        let config = crate::config::parse_external_config(&text).unwrap();
+        let seconds = chrono::Duration::seconds;
+
+        // Preferences
+        assert_eq!(config.day_starts_at, 5, "{format}");
+        assert_eq!(config.queue.learn_ahead_limit, seconds(1800), "{format}");
+        assert_eq!(config.queue.timebox, Some(seconds(900)), "{format}");
+        assert!(config.new_cards_ignore_review_limit, "{format}");
+        assert!(!config.load_balance, "{format}");
+
+        // The options most cards use, for what is set once
+        assert_eq!(config.fsrs_parameters.len(), 21, "{format}");
+        assert!((config.fsrs_parameters[0] - 0.3).abs() < 1e-6, "{format}");
+        assert!(text.contains("fsrs_parameters = [0.3, 1.2931, "), "{text}");
+        assert_eq!(
+            config.learning_steps,
+            [seconds(60), seconds(300), seconds(1800)],
+            "{format}"
+        );
+        // Without its step of a day
+        assert_eq!(config.relearning_steps, [seconds(600)], "{format}");
+        assert_eq!(config.maximum_interval, chrono::Duration::days(365));
+        assert_eq!(config.maximum_answer_time, Some(seconds(45)), "{format}");
+        assert_eq!(config.leech.lapses_threshold, 6, "{format}");
+        assert_eq!(config.leech.action, crate::config::LeechAction::Suspend);
+        assert_eq!(
+            config.queue.review_order,
+            crate::config::ReviewOrder::Retrievability
+        );
+        assert_eq!(
+            config.queue.new_order,
+            crate::config::NewCardOrder::RandomNote
+        );
+        assert_eq!(
+            config.queue.new_review_mix,
+            crate::config::NewReviewMix::ReviewsFirst
+        );
+        let days = &config.easy_days.days_to_workload_percentage;
+        // A normal day is the default, so it isn't written
+        assert_eq!(
+            (
+                days.get(&chrono::Weekday::Fri),
+                days.get(&chrono::Weekday::Sat)
+            ),
+            (None, Some(&0.5)),
+            "{format}"
+        );
+        assert!(days[&chrono::Weekday::Sun].abs() < 1e-9, "{format}");
+        assert_eq!(
+            config.fsrs_optimizer_ignore_reviews_before,
+            chrono::NaiveDate::from_ymd_opt(2024, 1, 31)
+        );
+        // 30 + 5 + 3, which caps the presets'
+        assert_eq!(config.new_cards_daily_limit, 38, "{format}");
+        assert_eq!(config.reviews_daily_limit, u32::MAX, "{format}");
+
+        // A preset for each deck whose options aren't its parent's, subdecks first
+        let presets = &config.queue.presets;
+        assert_eq!(
+            presets.keys().collect::<Vec<_>>(),
+            ["Languages:German:Exam", "History", "Languages"],
+            "{format}: {text}"
+        );
+        let exam = &presets["Languages:German:Exam"];
+        assert_eq!(exam.tags, ["Languages:German:Exam"], "{format}");
+        assert_eq!(
+            (exam.new_cards_daily_limit, exam.reviews_daily_limit),
+            (Some(5), Some(50)),
+            "{format}"
+        );
+        assert_eq!(exam.learning_steps, Some(vec![seconds(900)]), "{format}");
+        assert_eq!(exam.review_order, None, "{format}: no such order");
+        // Its own limit, over its options' 20
+        assert_eq!(presets["History"].new_cards_daily_limit, Some(3));
+        assert_eq!(presets["History"].reviews_daily_limit, Some(200));
+        // What the collection's settings say isn't repeated, and 9999 reviews are no limit
+        let languages = &presets["Languages"];
+        assert_eq!(languages.new_cards_daily_limit, Some(30), "{format}");
+        assert_eq!(
+            (languages.reviews_daily_limit, &languages.learning_steps),
+            (None, &None),
+            "{format}"
+        );
+
+        // What spares has no place for is said
+        let notes = response.settings_notes.join("\n");
+        for said in [
+            "FSRS parameters for 2",
+            "Steps of a day",
+            "ascending intervals",
+            "taken from the deck options `Languages`, and `Exam` has others: maximum interval",
+        ] {
+            assert!(notes.contains(said), "{format}: {said}: {notes}");
+        }
+        assert!(
+            response
+                .settings_set
+                .contains(&"fsrs_parameters = [21 numbers]".to_string()),
+            "{format}: {response:?}"
+        );
+    }
+}
+
+#[sqlx::test]
+async fn cards_keep_their_decks_retention_due_day_and_creation(_pool: SqlitePool) {
+    for (format, bytes) in COLLECTIONS {
+        let (pool, _) = import(bytes, &whole_collection()).await;
+        let imported = notes(&pool).await;
+        let retention = |needle: &str| find(&imported, needle).cards[0].desired_retention;
+        // Of new cards, and of a subdeck with other options
+        assert!((retention("eins") - 0.92).abs() < 1e-9, "{format}");
+        assert!((retention("Prüfung") - 0.95).abs() < 1e-9, "{format}");
+        assert!((retention("1066") - 0.9).abs() < 1e-9, "{format}");
+
+        // Reviewed once, then set to be due 40 days later
+        let (reviewed_at, due, state): (i64, i64, i64) = sqlx::query_as(
+            "SELECT rl.reviewed_at, c.due, c.state FROM card c JOIN note n ON n.id = c.note_id
+             JOIN review_log rl ON rl.card_id = c.id AND rl.kind = 0
+             WHERE n.data LIKE 'un%'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((due - reviewed_at + 43_200) / 86_400, 40, "{format}");
+        assert_ne!(state, 0, "{format}");
+        // Reviewed, then reset: new, with its review kept
+        let reset = &find(&imported, "deux").cards[0];
+        assert_eq!((reset.state, reset.reviews), (0, 1), "{format}: {reset:?}");
+
+        // Created when Anki's was
+        let created: Vec<(i64, i64, String)> = sqlx::query_as(
+            "SELECT n.created_at, c.created_at, n.custom_data ->> '$.\"anki-apkg-note-id\"'
+             FROM note n JOIN card c ON c.note_id = n.id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        for (note, card, anki_id) in created {
+            assert_eq!(note, anki_id.parse::<i64>().unwrap() / 1000, "{format}");
+            assert_eq!(card, note, "{format}");
+        }
+    }
+}
+
+#[sqlx::test]
+async fn a_package_of_decks_only_brings_presets(_pool: SqlitePool) {
+    let (pool, response) = import(DECKS_WITH_OPTIONS, &ImportApkgOptions::default()).await;
+    let config = crate::config::parse_external_config(&settings_text(&pool).await).unwrap();
+    let default = crate::config::SparesExternalConfig::default();
+    assert_eq!(config.day_starts_at, default.day_starts_at);
+    assert_eq!(config.maximum_interval, default.maximum_interval);
+    assert_eq!(config.new_cards_daily_limit, default.new_cards_daily_limit);
+    assert!(config.fsrs_parameters.is_empty(), "{response:?}");
+    let languages = &config.queue.presets["Languages"];
+    // Compared with the collection's settings, not Anki's
+    assert_eq!(
+        languages.learning_steps.as_ref().map(Vec::len),
+        Some(3),
+        "{response:?}"
+    );
+    assert!(config.queue.presets.contains_key("Languages:German:Exam"));
+    // The collection's limit of 20 is under the deck's 30
+    assert!(
+        response
+            .settings_notes
+            .iter()
+            .any(|n| n.contains("new_cards_daily_limit")),
+        "{response:?}"
+    );
+
+    // Or none at all
+    let options = ImportApkgOptions {
+        with_settings: false,
+        ..whole_collection()
+    };
+    let (pool, response) = import(COLLECTION, &options).await;
+    assert_eq!(settings_text(&pool).await, "");
+    assert!(
+        response.settings_set.is_empty() && response.settings_notes.is_empty(),
+        "{response:?}"
+    );
+    let imported = notes(&pool).await;
+    let eins = &find(&imported, "eins").cards[0];
+    assert!((eins.desired_retention - 0.9).abs() < 1e-9, "{eins:?}");
+}
+
+#[sqlx::test]
+async fn settings_the_collection_has_are_kept(_pool: SqlitePool) {
+    let pool = collection().await;
+    let mine = "# mine\nday_starts_at = 3\nload_balance = false\n\n[queue.presets.first]\n\
+                tags = [\"x\"]\n\n[queue.presets.History]\ntags = [\"past\"]\n";
+    crate::settings::replace(&pool, mine).await.unwrap();
+
+    // A dry run says the same, and changes nothing
+    let dry_run = ImportApkgOptions {
+        dry_run: true,
+        ..whole_collection()
+    };
+    let dry = import_apkg(&pool, COLLECTION, &dry_run, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(settings_text(&pool).await, mine);
+    let real = import_apkg(&pool, COLLECTION, &whole_collection(), Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(dry.settings_set, real.settings_set);
+    assert_eq!(dry.settings_kept, real.settings_kept);
+    assert_eq!(dry.settings_notes, real.settings_notes);
+
+    assert_eq!(
+        real.settings_kept,
+        ["day_starts_at = 3 (Anki has 5)", "queue.presets.History"]
+    );
+    let text = settings_text(&pool).await;
+    assert!(text.starts_with("# mine\nday_starts_at = 3\n"), "{text}");
+    let config = crate::config::parse_external_config(&text).unwrap();
+    assert_eq!(config.queue.presets["History"].tags, ["past"]);
+    // The collection's presets still come first
+    assert_eq!(
+        config.queue.presets.keys().collect::<Vec<_>>(),
+        ["first", "History", "Languages:German:Exam", "Languages"],
+        "{text}"
+    );
+
+    // One undo takes back the notes and the settings
+    assert_eq!(real.event_ids.len(), 1, "{real:?}");
+    let undo = |event_id| crate::schema::undo::UndoEventRequest {
+        event_id: Some(event_id),
+        undo_group: true,
+    };
+    crate::api::undo::undo_event(&pool, undo(real.event_ids[0]))
+        .await
+        .unwrap();
+    assert_eq!(counts(&pool).await, (0, 0, 0));
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM review_log")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0, "due dates and resets are taken back too");
+    let after = crate::config::parse_external_config(&settings_text(&pool).await).unwrap();
+    assert_eq!(after.queue.presets.len(), 2);
+    assert_eq!((after.day_starts_at, after.maximum_answer_time), (3, None));
+}
+
+#[sqlx::test]
+async fn settings_come_with_notes_imported_before(_pool: SqlitePool) {
+    let pool = collection().await;
+    let without = ImportApkgOptions {
+        with_settings: false,
+        ..whole_collection()
+    };
+    import_apkg(&pool, COLLECTION, &without, Utc::now())
+        .await
+        .unwrap();
+    let again = import_apkg(&pool, COLLECTION, &whole_collection(), Utc::now())
+        .await
+        .unwrap();
+    assert_eq!((again.note_count, again.duplicate_notes), (0, 7));
+    assert!(!again.settings_set.is_empty(), "{again:?}");
+    // Undone on their own
+    assert_eq!(again.event_ids.len(), 1, "{again:?}");
+}
+
+#[sqlx::test]
+async fn an_import_failing_partway_leaves_no_settings(_pool: SqlitePool) {
+    let pool = collection().await;
+    super::apkg::fail_point::fail_after_reviews(Some(1));
+    let failed = import_apkg(&pool, COLLECTION, &whole_collection(), Utc::now()).await;
+    super::apkg::fail_point::fail_after_reviews(None);
+    assert!(failed.is_err());
+    assert_eq!(counts(&pool).await, (0, 0, 0));
+    let config = crate::config::parse_external_config(&settings_text(&pool).await).unwrap();
+    assert_eq!(config.day_starts_at, 4);
+    assert!(config.queue.presets.is_empty());
 }
 
 /// A card of a [`LegacyPackage`]: (id, note, deck, home deck, ord, queue, flags, data)

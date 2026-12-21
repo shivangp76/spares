@@ -19,6 +19,9 @@ export function apkgSummary(imported: ImportApkgResponse, name: string, dryRun =
     );
   if (imported.skipped_notes > 0)
     parts.push(`${dryRun ? "Would skip" : "Skipped"} ${imported.skipped_notes} note(s).`);
+  // A preview lists them
+  if (!dryRun && imported.settings_set.length > 0)
+    parts.push(`Set ${imported.settings_set.length} setting(s) from Anki's.`);
   if (!dryRun && imported.warnings.length > 0) parts.push(imported.warnings.slice(0, 3).join(" "));
   return parts.join(" ");
 }

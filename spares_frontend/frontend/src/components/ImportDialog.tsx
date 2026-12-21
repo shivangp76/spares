@@ -32,8 +32,8 @@ const SOURCES: { source: Source; label: string }[] = [
  * - `shared`: notes someone shared, added as new notes (`spares_core::api::note::share_bundle`)
  * - `collection`: files of this collection's notes, which may update and delete notes by id and
  *   hold live notes, as `spares import` imports them (`spares_core::api::note::import`)
- * - `apkg`: Anki package (`.apkg`), importing Basic, Reversed, Typed and Cloze notes, media and
- *   optionally review history
+ * - `apkg`: Anki package, of decks (`.apkg`) or a whole collection (`.colpkg`), importing Basic,
+ *   Reversed, Typed and Cloze notes, media, and optionally review history and Anki's settings
  */
 type Mode = "shared" | "collection" | "apkg";
 
@@ -102,6 +102,42 @@ function Notices({ imported }: { imported: ImportResponse }) {
       ))}
     </ul>
   );
+}
+
+/** What a preview of an Anki package lists under its summary: what becomes of Anki's settings, and
+    the warnings. */
+function ApkgDetails({ result }: { result: ImportApkgResponse }) {
+  const lists = [
+    { title: "Settings it would set from Anki's", items: result.settings_set, code: true },
+    { title: "Your settings it would keep", items: result.settings_kept, code: true },
+    { title: "Not carried over as they are", items: result.settings_notes, code: false },
+    { title: "Warnings", items: result.warnings, code: false },
+  ].filter(({ items }) => items.length > 0);
+  return lists.map(({ title, items, code }) => (
+    <details
+      key={title}
+      open={items.length <= 8}
+      style={{ marginTop: 6, fontSize: 13 }}
+    >
+      <summary>
+        {title} ({items.length})
+      </summary>
+      <ul
+        style={{
+          margin: "4px 0 0",
+          paddingLeft: 20,
+          color: "var(--text-muted)",
+          maxHeight: 160,
+          overflowY: "auto",
+          overflowWrap: "anywhere",
+        }}
+      >
+        {items.map((item, i) => (
+          <li key={i}>{code ? <code>{item}</code> : item}</li>
+        ))}
+      </ul>
+    </details>
+  ));
 }
 
 /** The notes of an import, one row each. */
@@ -182,6 +218,7 @@ export default function ImportDialog({
   const [toParser, setToParser] = useState("");
   const [stripLiveness, setStripLiveness] = useState(false);
   const [apkgWithHistory, setApkgWithHistory] = useState(true);
+  const [apkgWithSettings, setApkgWithSettings] = useState(true);
   const [apkgTag, setApkgTag] = useState("");
   const [parsers, setParsers] = useState<string[]>([]);
   const [preview, setPreview] = useState<ImportResponse | null>(null);
@@ -224,7 +261,7 @@ export default function ImportDialog({
       setFiles(picked);
       // Auto-select mode based on picked file extensions
       if (picked.length > 0) {
-        if (picked.every((f) => f.name.toLowerCase().endsWith(".apkg"))) {
+        if (picked.every((f) => /\.(apkg|colpkg)$/i.test(f.name))) {
           setMode("apkg");
         } else if (picked.every((f) => f.name.toLowerCase().endsWith(".zip"))) {
           setMode("shared");
@@ -256,6 +293,7 @@ export default function ImportDialog({
             name: file.name,
             result: await importApkg(file, {
               withHistory: apkgWithHistory,
+              withSettings: apkgWithSettings,
               tag: apkgTag,
               dryRun: true,
             }),
@@ -275,6 +313,7 @@ export default function ImportDialog({
           for (const file of files) {
             const result = await importApkg(file, {
               withHistory: apkgWithHistory,
+              withSettings: apkgWithSettings,
               tag: apkgTag,
             });
             messages.push(apkgSummary(result, file.name));
@@ -382,7 +421,7 @@ export default function ImportDialog({
             <input
               type="file"
               multiple
-              accept=".zip,.apkg,.md,.typ,.tex"
+              accept=".zip,.apkg,.colpkg,.md,.typ,.tex"
               aria-label="Files to import"
               disabled={busy !== null}
               onChange={(e) => pickFiles([...(e.target.files ?? [])])}
@@ -448,11 +487,11 @@ export default function ImportDialog({
                   onChange={() => change(() => setMode("apkg"))}
                 />
                 <span>
-                  Anki package (<code>.apkg</code>)
+                  Anki package (<code>.apkg</code> or <code>.colpkg</code>)
                   <span style={hint}>
-                    Basic, Reversed, Typed, Cloze, and Image Occlusion notes, embedded images and
-                    audio, deck tags, flags, and optional review history. Notes imported before are
-                    left out.
+                    Notes with their images and audio, deck tags, flags, review history and deck
+                    options. To move everything, export an <b>Anki Collection Package</b> from Anki,
+                    which has its preferences too. Notes imported before are left out.
                   </span>
                 </span>
               </label>
@@ -478,8 +517,24 @@ export default function ImportDialog({
                   <span>
                     Import review history
                     <span style={hint}>
-                      Replays Anki reviews into FSRS. Uncheck to import every card as new. Either
-                      way, cards keep their flags and stay suspended or buried.
+                      Replays Anki reviews into FSRS, and keeps the day each card is due. Uncheck to
+                      import every card as new. Either way, cards keep their flags and stay
+                      suspended or buried.
+                    </span>
+                  </span>
+                </label>
+                <label style={{ display: "flex", gap: 6, alignItems: "baseline" }}>
+                  <input
+                    type="checkbox"
+                    checked={apkgWithSettings}
+                    onChange={(e) => change(() => setApkgWithSettings(e.target.checked))}
+                  />
+                  <span>
+                    Import deck options and preferences
+                    <span style={hint}>
+                      Daily limits, steps, orders and desired retention, as a preset for each
+                      deck&rsquo;s tag. A <code>.colpkg</code> also brings FSRS parameters, the
+                      day&rsquo;s start and the like. Settings you changed here are kept.
                     </span>
                   </span>
                 </label>
@@ -607,22 +662,7 @@ export default function ImportDialog({
                     style={{ marginTop: 8 }}
                   >
                     {apkgSummary(result, name, true)}
-                    {result.warnings.length > 0 && (
-                      <ul
-                        style={{
-                          margin: "4px 0 0",
-                          paddingLeft: 20,
-                          fontSize: 13,
-                          color: "var(--text-muted)",
-                          maxHeight: 160,
-                          overflowY: "auto",
-                        }}
-                      >
-                        {result.warnings.map((warning, i) => (
-                          <li key={i}>{warning}</li>
-                        ))}
-                      </ul>
-                    )}
+                    <ApkgDetails result={result} />
                   </div>
                 ))}
               </div>

@@ -9,6 +9,9 @@
 // 4. The server rendered the notes after the import: a card shows on the Review page, and the
 //    image occlusion spares made of Anki's shows on its note.
 //
+// 5. Preview and import a whole collection (.colpkg): the preview lists the settings it would set
+//    from Anki's, which the import sets.
+//
 // Run after building the frontend and server (see CONTRIBUTING.md):
 //
 //   bun e2e/anki_import.ts chromium   # or webkit, firefox
@@ -31,6 +34,10 @@ const shots = process.env.SPARES_E2E_SHOTS;
 const fixture = join(
   import.meta.dir,
   "../../../spares_core/tests/fixtures/anki/everything_legacy.apkg",
+);
+const collection = join(
+  import.meta.dir,
+  "../../../spares_core/tests/fixtures/anki/settings.colpkg",
 );
 const env = { ...process.env, SPARES_ROOT: root };
 const user = "anki";
@@ -190,6 +197,29 @@ try {
     await Bun.sleep(3000);
     await shot("8-occlusion-editor");
   }
+
+  // 5. A whole collection, with its settings
+  const setting = async (key: string) => {
+    const response = await context.request.get(origin + "/api/settings");
+    if (!response.ok()) throw new Error(`Settings failed (${response.status()})`);
+    const body: { values: Record<string, unknown> } = await response.json();
+    return body.values[key];
+  };
+  await page.goto(origin + "/notes");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await dialog.getByLabel("Files to import").setInputFiles(collection);
+  await dialog.getByRole("button", { name: "Preview" }).click();
+  await dialog.getByText(/Would import 7 note\(s\).* from settings\.colpkg/).waitFor();
+  const settings = dialog.getByText(/Settings it would set from Anki's \(\d+\)/);
+  await settings.click();
+  await dialog.getByText("day_starts_at = 5").waitFor();
+  await settings.scrollIntoViewIfNeeded();
+  await shot("9-collection");
+  if ((await setting("day_starts_at")) !== 4) throw new Error("The preview changed the settings");
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByText(/Imported 7 note\(s\).*Set \d+ setting\(s\) from Anki's/).waitFor();
+  await shot("10-collection-imported");
+  if ((await setting("day_starts_at")) !== 5) throw new Error("The settings weren't imported");
   console.log(`anki_import: ok in ${engine}`);
 } finally {
   await browser?.close();

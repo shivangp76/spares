@@ -67,7 +67,7 @@ Spares was built to address the numerous drawbacks of Anki. See [this](spares_fr
   - Note editor with Vim mode, image occlusion, image and audio uploads
   - Statistics graphs and a built-in manual
 - **Neovim Plugin**: Tag and keyword completion (see [nvim](nvim/README.md))
-- **Anki Migration**: Direct `.apkg` deck import (Basic, Reversed, Typed, Cloze, and Image Occlusion notes, media, and review history) in the CLI and web app, plus live AnkiConnect sync and `.apkg` export
+- **Anki Migration**: `spares migrate --profile` brings over a whole Anki collection: notes, media, review history, due dates, deck options and preferences. Also imports `.colpkg` and `.apkg` packages in the CLI and web app, plus live AnkiConnect sync and `.apkg` export
 - **Customizable**: Create your own parsers and workflows
 
 ## Quick Start

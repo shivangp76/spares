@@ -52,10 +52,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM debian:${DEBIAN}-slim
 ARG LATEX=false
 # bubblewrap is the sandbox every render runs in; git keeps each account's notes repository; tar,
-# gzip and zstd make and read backups, exports and Anki packages; curl is for the health check
+# gzip makes and reads backups and exports; curl is for the health check
 RUN apt-get update -q \
     && apt-get install -y -q --no-install-recommends \
-        bubblewrap ca-certificates curl git gzip tar tzdata zstd \
+        bubblewrap ca-certificates curl git gzip tar tzdata \
     && rm -rf /var/lib/apt/lists/*
 # pandoc and LaTeX render markdown and LaTeX notes; Typst notes need neither. pandoc is its
 # release rather than Debian's (too old), at the version setup_vps.sh installs (its

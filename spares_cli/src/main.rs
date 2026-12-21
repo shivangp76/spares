@@ -161,34 +161,49 @@ async fn process_args(args: Cli) -> Result<(), Error> {
         }
         Commands::Migrate(migrate::MigrateArgs {
             adapter: adapter_string,
-            apkg: Some(apkg_path),
+            profile,
+            apkg,
             no_history,
+            no_settings,
             tag,
             dry_run,
-        }) => {
+        }) if profile.is_some() || apkg.is_some() => {
             if adapter_string != "anki" {
                 return Err(miette!(
-                    "`--apkg` is only supported with `--adapter anki`, not `{adapter_string}`"
+                    "`--profile` and `--apkg` are only supported with `--adapter anki`, not \
+                     `{adapter_string}`"
                 ));
             }
-            migrate::import_apkg_file(
-                &base_url,
-                &client,
-                &apkg_path,
-                !no_history,
-                tag.as_deref(),
+            let options = migrate::PackageOptions {
+                with_history: !no_history,
+                with_settings: !no_settings,
+                tag: tag.as_deref(),
                 dry_run,
-            )
-            .await
-            .map_err(|e| miette!("{e}"))?;
-            Ok(())
+            };
+            match (profile, apkg) {
+                (Some(profile), _) => {
+                    migrate::import_profile(&base_url, &client, &profile, &options).await
+                }
+                (None, Some(path)) => {
+                    migrate::import_apkg_file(&base_url, &client, &path, &options).await
+                }
+                (None, None) => unreachable!("checked above"),
+            }
+            .map_err(|e| miette!("{e}"))
         }
         Commands::Migrate(migrate::MigrateArgs {
             adapter: adapter_string,
-            apkg: None,
+            no_history,
+            no_settings,
+            tag,
             dry_run,
             ..
         }) => {
+            if no_history || no_settings || tag.is_some() {
+                return Err(miette!(
+                    "`--no-history`, `--no-settings` and `--tag` go with `--profile` or `--apkg`"
+                ));
+            }
             let mut adapter =
                 get_adapter_from_string(adapter_string.as_str()).map_err(|e| miette!("{:?}", e))?;
             let env_config = local_env()?;
@@ -219,10 +234,16 @@ async fn process_args(args: Cli) -> Result<(), Error> {
             dry_run,
             strip_liveness,
         }) => {
-            // Route `.apkg` files directly to Anki package import.
+            // Route Anki packages directly to their import.
             if migrate::are_anki_packages(&files).map_err(|e| miette!("{e}"))? {
                 for path in &files {
-                    migrate::import_apkg_file(&base_url, &client, path, true, None, dry_run)
+                    let options = migrate::PackageOptions {
+                        with_history: true,
+                        with_settings: true,
+                        tag: None,
+                        dry_run,
+                    };
+                    migrate::import_apkg_file(&base_url, &client, path, &options)
                         .await
                         .map_err(|e| miette!("{e}"))?;
                 }

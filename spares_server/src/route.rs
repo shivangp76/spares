@@ -215,11 +215,11 @@ fn media_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
                 crate::handlers::share::IMPORT_BODY_LIMIT,
             )),
         )
-        // Direct Anki `.apkg` package import
+        // Direct import of Anki packages, `.apkg` and `.colpkg`
         .route(
             "/api/notes/import/apkg",
             post(crate::handlers::share::import_apkg_handler).layer(DefaultBodyLimit::max(
-                crate::handlers::share::IMPORT_BODY_LIMIT,
+                crate::handlers::share::APKG_BODY_LIMIT,
             )),
         )
 }

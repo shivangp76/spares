@@ -13,6 +13,16 @@ It writes, from one collection:
   (and the `collection.anki2` placeholder), JSON media.
 - `everything_no_scheduling.apkg`: the default export without scheduling, as a shared deck is.
 
+And from another collection, with deck options and preferences of its own (`build_settings`):
+
+- `settings.colpkg`: the whole collection, `collection.anki21b`.
+- `settings_legacy.colpkg`: the same with "Support older Anki versions".
+- `settings.apkg`: its decks with their options, as a package of decks.
+
+    <python with anki> -I make_fixtures.py [out_dir] [everything|settings]
+
+makes only one collection's.
+
 `spares_core/src/adapters/impls/anki/apkg_tests.rs` says what each note is for and checks what
 spares makes of it: keep the two in step. The packages' ids and timestamps change on every run,
 which the tests don't depend on; the notes and cards don't.
@@ -55,6 +65,37 @@ def main() -> None:
     out_dir = os.path.abspath(
         sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(__file__)
     )
+    which = sys.argv[2] if len(sys.argv) > 2 else None
+    if which in (None, "everything"):
+        make_everything(out_dir)
+    if which in (None, "settings"):
+        make_settings(out_dir)
+
+
+def make_settings(out_dir: str) -> None:
+    work = tempfile.mkdtemp(prefix="spares-anki-fixtures-")
+    try:
+        path = os.path.join(work, "collection.anki2")
+        col = Collection(path)
+        build_settings(col)
+        options = ExportAnkiPackageOptions(
+            with_scheduling=True, with_deck_configs=True, with_media=True, legacy=False
+        )
+        col.export_anki_package(
+            out_path=os.path.join(out_dir, "settings.apkg"), options=options, limit=None
+        )
+        for name, legacy in [("settings.colpkg", False), ("settings_legacy.colpkg", True)]:
+            # Exporting closes the collection
+            col.export_collection_package(
+                os.path.join(out_dir, name), include_media=True, legacy=legacy
+            )
+            col = Collection(path)
+        col.close()
+    finally:
+        shutil.rmtree(work)
+
+
+def make_everything(out_dir: str) -> None:
     work = tempfile.mkdtemp(prefix="spares-anki-fixtures-")
     try:
         col = Collection(os.path.join(work, "collection.anki2"))
@@ -258,6 +299,87 @@ def build(col: Collection, work: str) -> None:
     deck["terms"] = [[f"cid:{forward.id}", 10, 0]]
     col.decks.save(deck)
     col.sched.rebuild_filtered_deck(did)
+
+
+def build_settings(col: Collection) -> None:
+    for key, value in [
+        ("fsrs", True),
+        ("rollover", 5),
+        ("collapseTime", 1800),
+        ("timeLim", 900),
+        ("newCardsIgnoreReviewLimit", True),
+        ("loadBalancerEnabled", False),
+    ]:
+        col.set_config(key, value)
+
+    def options(name: str, **changes) -> int:
+        conf = col.decks.add_config(name)
+        for key, value in changes.items():
+            if isinstance(value, dict):
+                conf[key].update(value)
+            else:
+                conf[key] = value
+        col.decks.update_config(conf)
+        return conf["id"]
+
+    # FSRS-6's default parameters, with the first changed to tell the two apart
+    fsrs6 = [
+        0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796,
+        1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542,
+    ]  # fmt: skip
+    languages = options(
+        "Languages",
+        new={"perDay": 30, "delays": [1.0, 5.0, 30.0], "bury": True},
+        rev={"perDay": 9999, "maxIvl": 365, "bury": True},
+        lapse={"delays": [10.0, 1440.0], "leechFails": 6, "leechAction": 0},
+        maxTaken=45,
+        desiredRetention=0.92,
+        fsrsParams6=[0.3, *fsrs6[1:]],
+        easyDaysPercentages=[1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.0],
+        ignoreRevlogsBeforeDate="2024-01-31",
+        newSortOrder=3,  # random notes
+        reviewOrder=7,  # ascending retrievability
+        newMix=1,  # after reviews
+    )
+    exam = options(
+        "Exam",
+        new={"perDay": 5, "delays": [15.0]},
+        rev={"perDay": 50},
+        desiredRetention=0.95,
+        fsrsParams6=[0.4, *fsrs6[1:]],
+        reviewOrder=3,  # ascending intervals, which spares doesn't have
+    )
+
+    notes = {}
+    for deck, fronts in [
+        ("Languages::French", ["un", "deux"]),
+        ("Languages::German", ["eins", "zwei", "drei"]),
+        ("Languages::German::Exam", ["Prüfung"]),
+        ("History", ["1066"]),
+    ]:
+        for front in fronts:
+            notes[front] = add(col, "Basic", [front, "back"], deck)
+    for deck, config in [
+        ("Languages", languages),
+        ("Languages::French", languages),
+        ("Languages::German", languages),
+        ("Languages::German::Exam", exam),
+    ]:
+        deck = col.decks.by_name(deck)
+        deck["conf"] = config
+        col.decks.save(deck)
+    # A limit of a deck's own
+    history = col.decks.by_name("History")
+    history["newLimit"] = 3
+    col.decks.save(history)
+
+    # Reviewed, then due on a day of its own; and reviewed, then reset
+    due = notes["un"].cards()[0]
+    answer(col, due, 4)
+    col.sched.set_due_date([due.id], "40")
+    reset = notes["deux"].cards()[0]
+    answer(col, reset, 4)
+    col.sched.schedule_cards_as_new([reset.id])
 
 
 if __name__ == "__main__":

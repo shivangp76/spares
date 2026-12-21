@@ -34,6 +34,10 @@ type HandlerError = (StatusCode, Json<serde_json::Value>);
 /// uploads applies too (see `host::limits`).
 pub(crate) const IMPORT_BODY_LIMIT: usize = 512 * 1024 * 1024;
 
+/// The largest Anki package that can be imported: a whole collection, with its media. As much as
+/// `[limits] sync_body_mb` allows by default.
+pub(crate) const APKG_BODY_LIMIT: usize = 1024 * 1024 * 1024;
+
 async fn export_to_share(
     db: &sqlx::SqlitePool,
     query: String,
@@ -165,10 +169,19 @@ pub(crate) async fn import_files_handler(
 }
 
 #[derive(Debug, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is an independent option"
+)]
 pub(crate) struct ImportApkgQuery {
     #[serde(default = "default_true")]
     with_history: bool,
     tag: Option<String>,
+    #[serde(default = "default_true")]
+    with_settings: bool,
+    /// The package is a whole Anki collection (`.colpkg`)
+    #[serde(default)]
+    collection: bool,
     #[serde(default)]
     dry_run: bool,
 }
@@ -177,8 +190,9 @@ fn default_true() -> bool {
     true
 }
 
-/// `POST /api/notes/import/apkg`: imports an Anki `.apkg` archive directly (Basic, Reversed,
-/// Typed, and Cloze notes, embedded media, deck tags, and optionally review history).
+/// `POST /api/notes/import/apkg`: imports an Anki `.apkg` or `.colpkg` archive directly (Basic,
+/// Reversed, Typed, and Cloze notes, embedded media, deck tags, and optionally review history and
+/// Anki's settings).
 pub(crate) async fn import_apkg_handler(
     Coll(data): Coll,
     Query(query): Query<ImportApkgQuery>,
@@ -187,6 +201,8 @@ pub(crate) async fn import_apkg_handler(
     let options = ImportApkgOptions {
         with_history: query.with_history,
         tag: query.tag.filter(|t| !t.trim().is_empty()),
+        with_settings: query.with_settings,
+        collection: query.collection,
         dry_run: query.dry_run,
     };
     let db = data.db.clone();
@@ -195,8 +211,8 @@ pub(crate) async fn import_apkg_handler(
     }))
     .await
     .map_err(|e| match e {
-        // What is wrong with the package, such as a format that needs `zstd`, which the user can
-        // act on: not an internal error
+        // What is wrong with the package, such as a file cut short, which the user can act
+        // on: not an internal error
         spares_core::Error::Library(spares_core::LibraryError::Adapter(_)) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "message": e.to_string() })),
