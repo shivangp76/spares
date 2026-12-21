@@ -461,7 +461,9 @@ pub(crate) fn waiting_on_links(
         return None;
     }
     let in_query = query_card_ids
-        .map(|ids| format!(" AND lc.id IN ({ids})"))
+        // The `+` keeps SQLite from looking cards up by `lc.id`: with thousands of ids, it would try
+        // each of them for every link, instead of checking the linked note's few cards.
+        .map(|ids| format!(" AND +lc.id IN ({ids})"))
         .unwrap_or_default();
     // Only notes earlier in the order of positions hold later ones back, which is a strict
     // order, so there are no cycles. A card waits for its note's prerequisites: the notes its
@@ -484,6 +486,24 @@ pub(crate) fn waiting_on_links(
         buried_until_later_today = SpecialState::BuriedUntilLaterToday as u8,
         holds = holds.join(" OR "),
     })
+}
+
+/// A `WITH` clause naming the cards that match `filter`, with their presets, `matching`, to order
+/// with [`queue_order_by`]. SQLite would otherwise merge
+/// [`cards_with_preset`](crate::api::preset::cards_with_preset) into the query and look a card's
+/// preset up again at each of the many places the order refers to it.
+pub(crate) fn matching_cards_sql(filter: &ReviewFilterQuery) -> String {
+    formatdoc! {"
+        WITH matching AS MATERIALIZED (
+            SELECT c.*
+            FROM {cards} c
+            JOIN note n ON c.note_id = n.id
+            JOIN parser p ON n.parser_id = p.id
+            WHERE {where_clause}
+        )",
+        cards = filter.cards,
+        where_clause = filter.where_clause,
+    }
 }
 
 /// A card of [`ordered_queue`].
@@ -540,16 +560,15 @@ pub(crate) async fn ordered_queue(
         &filter.query_sort,
     );
     let query_str = formatdoc! {"
+        {matching}
         SELECT {REVIEW_CARD_COLUMNS}, c.due as due, {preset_sql} as preset
-        FROM {cards} c
+        FROM matching c
         JOIN note n ON c.note_id = n.id
         JOIN parser p ON n.parser_id = p.id
-        WHERE {where_clause}
         ORDER BY
             {order_by}",
+        matching = matching_cards_sql(filter),
         preset_sql = filter.preset_sql,
-        cards = filter.cards,
-        where_clause = filter.where_clause,
     };
     let mut query = sqlx::query_as(AssertSqlSafe(query_str));
     if !filter.is_filtered_tag {

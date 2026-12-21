@@ -51,6 +51,7 @@ use crate::api::preset::preset_index;
 use crate::api::preset::resolve_preset_queries;
 use crate::api::queue::QueueCaps;
 use crate::api::queue::linked_notes_clause;
+use crate::api::queue::matching_cards_sql;
 use crate::api::queue::queue_order_by;
 use crate::api::queue::waiting_on_links;
 use crate::api::statistics::local_time::Zone;
@@ -1129,9 +1130,8 @@ pub async fn get_review_card(
     };
     let (cards_left_by_state, time_estimate) =
         get_cards_left_by_state_and_time_estimate(db, &review_filter).await?;
+    let matching = matching_cards_sql(&review_filter);
     let ReviewFilterQuery {
-        cards,
-        where_clause,
         is_filtered_tag,
         card_due_limit,
         caps,
@@ -1146,11 +1146,11 @@ pub async fn get_review_card(
         &query_sort,
     );
     let query_str = formatdoc! {"
+        {matching}
         SELECT {REVIEW_CARD_COLUMNS}
-        FROM {cards} c
+        FROM matching c
         JOIN note n ON c.note_id = n.id
         JOIN parser p ON n.parser_id = p.id
-        WHERE {where_clause}
         ORDER BY
             {order_by}
         LIMIT 1"
