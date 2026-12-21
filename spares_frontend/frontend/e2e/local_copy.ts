@@ -1100,9 +1100,26 @@ async function run(engine: keyof typeof ENGINES): Promise<void> {
     await page.getByLabel("Name").fill(USER);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Log in" }).click();
-    await page.getByRole("button", { name: /^Sync/ }).click();
+    // Clicked during a sync the app started by itself, whose result the click then shows
+    await page.locator("[data-sync-button]").waitFor();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const clickDuringSync = () => {
+            const button = document.querySelector<HTMLButtonElement>("[data-sync-button]");
+            if (button?.textContent !== "Syncing…") return;
+            observer.disconnect();
+            button.click();
+            resolve();
+          };
+          const observer = new MutationObserver(clickDuringSync);
+          observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+          window.dispatchEvent(new Event("online"));
+          clickDuringSync();
+        }),
+    );
     await see(page, /Synced: received|Already in sync/);
-    check("synced after logging out and back in", true);
+    check("synced after logging out and back in, with a click during a sync", true);
     const rendered = (await serverNotes(engine)).find((note) => note.data.startsWith("# Offline"))!;
     await page.waitForFunction(
       async ([letters, suffix]) => {

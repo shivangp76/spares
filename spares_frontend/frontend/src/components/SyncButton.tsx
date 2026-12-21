@@ -188,8 +188,10 @@ function LocalSyncButton({ onStatus }: { onStatus: OnStatus }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center" }}>
       <button
+        // Not disabled during a sync, as one starts by itself too, e.g. on opening the app: a click
+        // then would do nothing, and instead says what that sync did (`syncLocalCopy` joins it)
         onClick={() => sync("normal")}
-        disabled={local.syncing}
+        aria-busy={local.syncing}
         className="navbar-button"
         data-sync-button
         title={title}
